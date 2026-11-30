@@ -29,14 +29,11 @@ async function renderPage(pdf: pdfjs.PDFDocumentProxy, pageNumber: number): Prom
 }
 
 /**
- * Word export uses the completed original-template PDF as six full-page backgrounds.
- * PDF remains the editable, authoritative export; DOCX preserves the same page artwork.
+ * Word export preserves the page flow of the structured HTML document PDF.
  */
 export async function exportToDocx(record: HealingRecord): Promise<Blob> {
   const filledPdf = await exportToPdf(record);
   const pdf = await pdfjs.getDocument({ data: filledPdf }).promise;
-  if (pdf.numPages !== 6) throw new Error(`Expected six ACPH pages, received ${pdf.numPages}`);
-
   const children: Paragraph[] = [];
   for (let page = 1; page <= pdf.numPages; page += 1) {
     const image = await renderPage(pdf, page);

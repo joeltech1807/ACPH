@@ -108,6 +108,7 @@ export function createBlankHealingRecord(): HealingRecord {
       declarationReleaseLiability: false,
       declarationTestimonialConsent: false,
       signatureOfPatient: '',
+      signatureOfPatientImage: '',
       declarationDate: '',
       nameOfHealer: '',
       healingDetails: '',

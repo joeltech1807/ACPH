@@ -12,6 +12,8 @@ interface DocumentPreviewProps {
   isExporting: boolean;
 }
 
+const choiceMark = (selected: boolean) => selected ? '☑' : '☐';
+
 const FeedbackPagePreview: React.FC<{
   sheet: FeedbackSheet;
   footerText: string;
@@ -68,14 +70,14 @@ const FeedbackPagePreview: React.FC<{
             const entry = sheet.entries[idx];
             return (
               <tr key={idx}>
-                <td className="border border-slate-700 px-2 py-1.5 text-center min-h-[24px]">
+                <td className="border border-slate-700 px-2 py-1.5 text-center align-middle">
                   {entry?.healingNo || '\u00A0'}
                 </td>
-                <td className="border border-slate-700 px-2 py-1.5 text-center">
+                <td className="border border-slate-700 px-2 py-1.5 text-center align-middle">
                   {entry?.healingDate || '\u00A0'}
                 </td>
                 {[0, 1, 2, 3].map((c) => (
-                  <td key={c} className="border border-slate-700 px-2 py-1.5 text-center">
+                  <td key={c} className="border border-slate-700 px-2 py-1.5 text-center align-middle">
                     {entry?.scales[c] || '\u00A0'}
                   </td>
                 ))}
@@ -102,7 +104,7 @@ const FeedbackPagePreview: React.FC<{
                   </div>
                   <div className="text-xs whitespace-pre-wrap text-slate-900">{b.feedback}</div>
                 </div>
-                <div className="border-t border-slate-700 px-2.5 py-1.5 flex justify-between text-[10px]">
+                <div className="border-t border-slate-700 px-2.5 py-1.5 grid grid-cols-2 text-center text-[10px]">
                   <span>
                     <strong>HEALING NO.:</strong> {b.healingNo || '____'}
                   </span>
@@ -130,7 +132,7 @@ const FeedbackPagePreview: React.FC<{
               I actually stepped out for a walk. I am feeling peaceful&rdquo; OR &ldquo;Today, I was
               about to get into a physical fight, but I walked away&rdquo;
             </p>
-            <div className="border-t border-slate-700 px-2.5 py-1.5 flex justify-between text-[10px]">
+            <div className="border-t border-slate-700 px-2.5 py-1.5 grid grid-cols-2 text-center text-[10px]">
               <span>
                 <strong>HEALING NO.:</strong> {sheet.qualitativeBoxes[2].healingNo || '____'}
               </span>
@@ -247,10 +249,18 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
                   <strong>AGE:</strong> {p.age || '—'}
                 </span>
                 <span>
-                  <strong>GENDER:</strong> {p.gender || '—'}
+                  <strong>GENDER:</strong>{' '}
+                  {choiceMark(p.gender === 'M')} M&nbsp;&nbsp;
+                  {choiceMark(p.gender === 'F')} F&nbsp;&nbsp;
+                  {choiceMark(p.gender === 'Other')} Other
                 </span>
                 <span>
-                  <strong>MARITAL STATUS:</strong> {p.maritalStatus || '—'}
+                  <strong>MARITAL STATUS:</strong>{' '}
+                  {(['SINGLE', 'MARRIED', 'OTHERS'] as const).map((status) => (
+                    <React.Fragment key={status}>
+                      {choiceMark(p.maritalStatus === status)} {status}{' '}
+                    </React.Fragment>
+                  ))}
                 </span>
               </div>
               <div>
@@ -334,28 +344,37 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
           </h3>
           <div className="space-y-1.5 text-xs mb-4">
             <p>
-              {p.declarationComplementMedicine ? '☑' : '☐'} I understand that Pranic Healing is
+              {choiceMark(p.declarationComplementMedicine)} I understand that Pranic Healing is
               not meant to replace conventional medicine but rather to complement it
             </p>
             <p>
-              {p.declarationReleaseLiability ? '☑' : '☐'} I hereby release the person or
+              {choiceMark(p.declarationReleaseLiability)} I hereby release the person or
               organizations providing Pranic Healing from any liabilities as a result of the
               services received by me.
             </p>
             <p>
-              {p.declarationTestimonialConsent ? '☑' : '☐'} I hereby give my consent to the healer
+              {choiceMark(p.declarationTestimonialConsent)} I hereby give my consent to the healer
               to use this testimonial for his Pranic Healing Certification program
             </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 border-t border-slate-300 pt-3 mb-4 text-xs">
-            <div>
-              <strong>SIGNATURE OF THE PATIENT:</strong> {p.signatureOfPatient || '—'}
+            <div className="document-field border border-slate-300 rounded-md p-2.5 text-center">
+              <strong className="block">SIGNATURE OF THE PATIENT</strong>
+              {p.signatureOfPatientImage && (
+                <img
+                  src={p.signatureOfPatientImage}
+                  alt="Patient signature"
+                  className="mx-auto mt-2 max-h-14 max-w-full object-contain"
+                />
+              )}
+              {p.signatureOfPatient && <div className="mt-1 break-words">{p.signatureOfPatient}</div>}
+              {!p.signatureOfPatient && !p.signatureOfPatientImage && <div className="mt-1">—</div>}
             </div>
-            <div>
+            <div className="document-field border border-slate-300 rounded-md p-2.5 text-center">
               <strong>DATE:</strong> {p.declarationDate || '—'}
             </div>
-            <div>
+            <div className="document-field border border-slate-300 rounded-md p-2.5 text-center">
               <strong>NAME OF THE HEALER:</strong> {p.nameOfHealer || '—'}
             </div>
           </div>
@@ -539,7 +558,7 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
             <tbody>
               {record.protocolRows.map((row) => (
                 <tr key={row.id}>
-                  <td className="border border-slate-700 px-2.5 py-2 whitespace-pre-wrap align-top min-h-[42px]">
+                  <td className="border border-slate-700 px-2.5 py-2 whitespace-pre-wrap align-top">
                     {row.chakrasOrgansReason || '\u00A0'}
                   </td>
                   <td className="border border-slate-700 px-2.5 py-2 whitespace-pre-wrap align-top">
@@ -584,27 +603,27 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
                     ac.isHealingStillContinued === 'YES' ? 'bg-slate-900 text-white' : ''
                   }`}
                 >
-                  YES
+                  {choiceMark(ac.isHealingStillContinued === 'YES')} YES
                 </span>
                 <span
                   className={`border border-slate-700 px-3 py-0.5 text-[11px] font-bold ${
                     ac.isHealingStillContinued === 'NO' ? 'bg-slate-900 text-white' : ''
                   }`}
                 >
-                  NO
+                  {choiceMark(ac.isHealingStillContinued === 'NO')} NO
                 </span>
               </div>
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 border-t border-slate-300 pt-3 text-xs">
-            <div>
+            <div className="text-center">
               <strong>LAST HEALING DATE:</strong> {ac.lastHealingDate || '—'}
             </div>
-            <div>
+            <div className="text-center">
               <strong>LAST FEEDBACK DATE:</strong> {ac.lastFeedbackDate || '—'}
             </div>
-            <div>
+            <div className="text-center">
               <strong>SIGNATURE OF THE HEALER:</strong> {ac.signatureOfHealer || '—'}
             </div>
           </div>

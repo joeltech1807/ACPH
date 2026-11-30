@@ -20,21 +20,15 @@ export const PdfPreview: React.FC<Props> = ({ record, activePage = 1, onPageChan
   const [scale, setScale] = useState(1.2);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [overflowWarnings, setOverflowWarnings] = useState<string[]>([]);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  const recordOverflow = useCallback((warning: string) => {
-    setOverflowWarnings((previous) => previous.includes(warning) ? previous : [...previous, warning]);
-  }, []);
 
   useEffect(() => {
     let cancelled = false;
     let loadingTask: pdfjs.PDFDocumentLoadingTask | undefined;
     setLoading(true);
     setError(null);
-    setOverflowWarnings([]);
     setPdfDoc(null);
-    exportToPdf(record, recordOverflow)
+    exportToPdf(record)
       .then((bytes) => {
         if (!cancelled) loadingTask = pdfjs.getDocument({ data: bytes });
         return loadingTask?.promise;
@@ -52,7 +46,7 @@ export const PdfPreview: React.FC<Props> = ({ record, activePage = 1, onPageChan
       cancelled = true;
       void loadingTask?.destroy();
     };
-  }, [record, recordOverflow]);
+  }, [record]);
 
   useEffect(() => {
     if (!pdfDoc || !canvasRef.current) return;
@@ -83,7 +77,7 @@ export const PdfPreview: React.FC<Props> = ({ record, activePage = 1, onPageChan
   const pageCount = pdfDoc?.numPages ?? 6;
   const changePage = useCallback((next: number) => onPageChange?.(next), [onPageChange]);
 
-  if (loading) return <div className="p-10 text-center text-sm text-gray-500">Preparing original document preview…</div>;
+  if (loading) return <div className="p-10 text-center text-sm text-gray-500">Preparing structured document preview…</div>;
   if (error) return <div role="alert" className="p-6 text-center text-sm text-red-700">{error}</div>;
 
   return (
@@ -98,14 +92,6 @@ export const PdfPreview: React.FC<Props> = ({ record, activePage = 1, onPageChan
           </select>
         </label>
       </div>
-      {overflowWarnings.length > 0 && (
-        <div role="alert" aria-live="polite" className="w-full max-w-3xl rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-          <p className="font-semibold">Some entries exceed their original writing areas.</p>
-          <ul className="mt-1 list-disc pl-5">
-            {overflowWarnings.map((warning) => <li key={warning}>{warning}</li>)}
-          </ul>
-        </div>
-      )}
       <nav aria-label="Document pages" className="flex flex-wrap justify-center gap-1">
         {Array.from({ length: pageCount }, (_, index) => index + 1).map((page) => (
           <button key={page} type="button" onClick={() => changePage(page)} aria-current={page === activePage ? 'page' : undefined} className={`rounded border px-2 py-1 text-xs ${page === activePage ? 'border-blue-600 bg-blue-600 text-white' : 'border-gray-300 bg-white text-gray-700'}`}>{page}</button>

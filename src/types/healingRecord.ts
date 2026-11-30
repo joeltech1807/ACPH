@@ -78,6 +78,7 @@ export interface PatientSectionData {
   declarationReleaseLiability: boolean;
   declarationTestimonialConsent: boolean;
   signatureOfPatient: string;
+  signatureOfPatientImage: string;
   declarationDate: string;
   nameOfHealer: string;
   healingDetails: string;

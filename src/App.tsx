@@ -162,15 +162,11 @@ export function App() {
     if (!rec) return;
     setIsExporting(true);
     try {
-      const fitWarnings: string[] = [];
-      const pdfBytes = await exportToPdf(rec, (warning) => fitWarnings.push(warning));
-      if (fitWarnings.length > 0) {
-        window.alert(`Some entries exceed the available writing areas and were not placed in the PDF:\n\n${fitWarnings.join('\n')}\n\nShorten those entries and export again.`);
-      }
+      const pdfBytes = await exportToPdf(rec);
       const blob = new Blob([pdfBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
       const base = sanitizeFilename(rec.patientSection.patientName || 'ACPH_Healing_Data_Sheet');
       downloadBlob(blob, `${base}_ACPH_Healing_Sheet.pdf`);
-      showToast('PDF exported — original ACPH document with your data overlaid.');
+      showToast('PDF exported from the structured document layout.');
     } catch (err) {
       console.error(err);
       showToast(`Failed to export PDF: ${err instanceof Error ? err.message : String(err)}`, 'error');
@@ -203,11 +199,7 @@ export function App() {
   const generateShareFile = async (record: HealingRecord, format: 'pdf' | 'docx'): Promise<File> => {
     const base = sanitizeFilename(record.patientSection.patientName || 'ACPH_Healing_Data_Sheet');
     if (format === 'pdf') {
-      const warnings: string[] = [];
-      const bytes = await exportToPdf(record, (warning) => warnings.push(warning));
-      if (warnings.length) {
-        window.alert(`Some entries exceed the available writing areas and were not placed in the PDF:\n\n${warnings.join('\n')}\n\nShorten those entries and share again.`);
-      }
+      const bytes = await exportToPdf(record);
       return new File([bytes.buffer as ArrayBuffer], `${base}_ACPH_Healing_Sheet.pdf`, { type: 'application/pdf' });
     }
     const blob = await exportToDocx(record);

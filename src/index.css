@@ -6,6 +6,155 @@
     color: #0f172a;
     background-color: #f8fafc;
   }
+
+  /* Keep the data-entry controls visually consistent across all form sections. */
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  textarea,
+  select {
+    box-sizing: border-box;
+    max-width: 100%;
+    padding: 7px 9px !important;
+    font-size: 10pt !important;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+
+  textarea {
+    field-sizing: content;
+    min-height: 2.6em;
+    height: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  label {
+    font-size: 9pt;
+    font-weight: 700;
+  }
+
+  h2 {
+    font-size: 14pt !important;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  th,
+  td {
+    padding: 7px 9px !important;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    vertical-align: top;
+  }
+
+  input[type='checkbox'],
+  input[type='radio'] {
+    accent-color: #1d4ed8;
+    width: 1rem;
+    height: 1rem;
+    flex: 0 0 auto;
+  }
+
+  th.text-center,
+  td.text-center,
+  th.align-middle,
+  td.align-middle {
+    vertical-align: middle;
+  }
+}
+
+/* The printable document is also the source DOM for PDF export. */
+.print-page {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 10pt;
+  line-height: 1.35;
+  overflow: visible;
+}
+
+.print-page * {
+  font-size: 10pt !important;
+  font-weight: 400;
+}
+
+.print-page h2 {
+  font-size: 13pt !important;
+  line-height: 1.25;
+}
+
+.print-page h3,
+.print-page th,
+.print-page strong,
+.print-page .field-label,
+.print-page .font-bold:not(td):not(span) {
+  font-size: 8.5pt !important;
+  font-weight: 700 !important;
+}
+
+.print-page td.font-bold,
+.print-page td .font-bold {
+  font-size: 10pt !important;
+  font-weight: 400 !important;
+}
+
+.print-page p,
+.print-page td,
+.print-page .data-value {
+  font-size: 10pt !important;
+  font-weight: 400;
+}
+
+.print-page table {
+  width: 100%;
+  table-layout: auto;
+  border-collapse: collapse;
+}
+
+.print-page tr {
+  display: table-row;
+  height: auto;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.print-page th,
+.print-page td {
+  display: table-cell;
+}
+
+.print-page th,
+.print-page td {
+  height: auto;
+  max-height: none;
+  min-height: 44px;
+  padding: 8px 10px !important;
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+  vertical-align: top;
+}
+
+.print-page td.text-center,
+.print-page th.text-center,
+.print-page .text-center .data-value {
+  text-align: center;
+  vertical-align: middle;
+}
+
+.print-page .border:not(td):not(th) {
+  height: auto;
+  max-height: none;
+  padding: 8px 10px !important;
+  overflow: visible;
+}
+
+.print-page .data-value {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
 }
 
 @media print {
@@ -39,6 +188,24 @@
     margin: 0 !important;
     padding: 4mm !important;
     width: 100% !important;
+    height: auto !important;
+    box-sizing: border-box !important;
+    overflow-wrap: anywhere;
+    break-inside: avoid-page;
+    page-break-inside: avoid;
+  }
+
+  .print-page table,
+  .print-page tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-page td,
+  .print-page th,
+  .print-page [class*='border'] {
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
 
   .print-page:last-child {

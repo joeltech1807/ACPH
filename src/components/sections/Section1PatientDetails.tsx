@@ -1,4 +1,6 @@
-import React, { useRef } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
+import Cropper, { Area } from 'react-easy-crop';
+import 'react-easy-crop/react-easy-crop.css';
 import { FileText, Paperclip, Trash2, Upload, Eye } from 'lucide-react';
 import { AttachmentMeta, PatientSectionData } from '../../types/healingRecord';
 import { createId, formatFileSize } from '../../utils/recordFactory';
@@ -17,12 +19,78 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
 }) => {
   const reportInputRef = useRef<HTMLInputElement | null>(null);
   const protocolInputRef = useRef<HTMLInputElement | null>(null);
+  const signatureImageInputRef = useRef<HTMLInputElement | null>(null);
+  const [cropImageUrl, setCropImageUrl] = useState('');
+  const [crop, setCrop] = useState({ x: 0, y: 0 });
+  const [zoom, setZoom] = useState(1);
+  const [croppedAreaPixels, setCroppedAreaPixels] = useState<Area | null>(null);
+  const [signatureImageError, setSignatureImageError] = useState('');
 
   const updateField = <K extends keyof PatientSectionData>(
     key: K,
     value: PatientSectionData[K]
   ) => {
     onChange({ ...data, [key]: value });
+  };
+
+  const onCropComplete = useCallback((_area: Area, areaPixels: Area) => {
+    setCroppedAreaPixels(areaPixels);
+  }, []);
+
+  const chooseSignatureImage = (file: File | undefined) => {
+    if (!file) return;
+    if (!['image/png', 'image/jpeg'].includes(file.type)) {
+      setSignatureImageError('Choose a PNG or JPEG image.');
+      return;
+    }
+    setSignatureImageError('');
+    setCropImageUrl((current) => {
+      if (current) URL.revokeObjectURL(current);
+      return URL.createObjectURL(file);
+    });
+    setCrop({ x: 0, y: 0 });
+    setZoom(1);
+    setCroppedAreaPixels(null);
+  };
+
+  const applySignatureCrop = async () => {
+    if (!cropImageUrl || !croppedAreaPixels) return;
+    try {
+      const image = new Image();
+      image.src = cropImageUrl;
+      await new Promise<void>((resolve, reject) => {
+        image.onload = () => resolve();
+        image.onerror = () => reject(new Error('Could not load the selected image.'));
+      });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(croppedAreaPixels.width);
+      canvas.height = Math.round(croppedAreaPixels.height);
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Image cropping is unavailable in this browser.');
+      context.drawImage(
+        image,
+        croppedAreaPixels.x,
+        croppedAreaPixels.y,
+        croppedAreaPixels.width,
+        croppedAreaPixels.height,
+        0,
+        0,
+        canvas.width,
+        canvas.height,
+      );
+      updateField('signatureOfPatientImage', canvas.toDataURL('image/png'));
+      URL.revokeObjectURL(cropImageUrl);
+      setCropImageUrl('');
+      if (signatureImageInputRef.current) signatureImageInputRef.current.value = '';
+    } catch (error) {
+      setSignatureImageError(error instanceof Error ? error.message : 'Could not crop the selected image.');
+    }
+  };
+
+  const cancelSignatureCrop = () => {
+    if (cropImageUrl) URL.revokeObjectURL(cropImageUrl);
+    setCropImageUrl('');
+    if (signatureImageInputRef.current) signatureImageInputRef.current.value = '';
   };
 
   const handleFileUpload = async (
@@ -523,6 +591,44 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
               placeholder="Patient signature / full name"
               className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
             />
+            <input
+              ref={signatureImageInputRef}
+              type="file"
+              accept="image/png,image/jpeg"
+              className="hidden"
+              aria-label="Upload patient signature image"
+              onChange={(event) => {
+                chooseSignatureImage(event.target.files?.[0]);
+                event.target.value = '';
+              }}
+            />
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => signatureImageInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                {data.signatureOfPatientImage ? 'Replace signature image' : 'Upload PNG/JPEG'}
+              </button>
+              {data.signatureOfPatientImage && (
+                <button
+                  type="button"
+                  onClick={() => updateField('signatureOfPatientImage', '')}
+                  className="text-xs font-medium text-red-700 underline hover:text-red-800"
+                >
+                  Remove image
+                </button>
+              )}
+            </div>
+            {signatureImageError && <p role="alert" className="mt-1 text-xs text-red-700">{signatureImageError}</p>}
+            {data.signatureOfPatientImage && (
+              <img
+                src={data.signatureOfPatientImage}
+                alt="Uploaded patient signature"
+                className="mt-2 max-h-14 max-w-full object-contain object-left"
+              />
+            )}
           </div>
 
           <div>
@@ -704,6 +810,36 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
           </div>
         </div>
       </div>
+      {cropImageUrl && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true" aria-labelledby="signature-crop-title">
+          <div className="w-full max-w-xl rounded-xl bg-white p-5 shadow-2xl">
+            <h3 id="signature-crop-title" className="text-base font-bold text-slate-900">Crop patient signature</h3>
+            <p className="mt-1 text-sm text-slate-600">Drag to position the signature and adjust the crop before adding it to the document.</p>
+            <div className="crop-container relative mt-4 h-72 overflow-hidden rounded-lg bg-slate-950">
+              <Cropper
+                image={cropImageUrl}
+                crop={crop}
+                zoom={zoom}
+                aspect={3.4}
+                onCropChange={setCrop}
+                onZoomChange={setZoom}
+                onCropComplete={onCropComplete}
+                restrictPosition
+                showGrid
+              />
+            </div>
+            <label className="mt-4 flex items-center gap-3 text-sm font-medium text-slate-700">
+              Zoom
+              <input type="range" min={1} max={3} step={0.05} value={zoom} onChange={(event) => setZoom(Number(event.target.value))} className="flex-1 accent-blue-700" />
+            </label>
+            {signatureImageError && <p role="alert" className="mt-2 text-sm text-red-700">{signatureImageError}</p>}
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" onClick={cancelSignatureCrop} className="rounded-md border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
+              <button type="button" onClick={() => void applySignatureCrop()} disabled={!croppedAreaPixels} className="rounded-md bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50">Use cropped image</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
