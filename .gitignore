@@ -1,0 +1,12 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+Healing Data sheet - edited by adobe.pdf
+acph-pdf-analysis.json
+analyze-pdf.cjs
+clean-*.png
+diff-page-*.png
+crop.png
