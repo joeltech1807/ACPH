@@ -50,20 +50,36 @@ export async function exportToPdf(record: HealingRecord, _onOverflow?: (warning:
         logging: false,
         windowWidth: 852,
         onclone: (clonedDocument) => {
-          // Tailwind v4 emits OKLCH colors that html2canvas cannot parse. Set
-          // legacy colors explicitly on every cloned node before rasterization.
+          // Tailwind v4 emits OKLCH tokens that html2canvas cannot parse. Replace
+          // only computed color values, including on page ancestors and pseudo-elements.
           const clonedPage = clonedDocument.getElementById(page.id);
           if (!clonedPage) return;
-          for (const element of [clonedPage, ...clonedPage.querySelectorAll<HTMLElement>('*')]) {
-            element.style.setProperty('color', '#0f172a', 'important');
-            element.style.setProperty('background-color', 'transparent', 'important');
-            element.style.setProperty('border-color', '#334155', 'important');
-            element.style.setProperty('outline-color', '#334155', 'important');
-            element.style.setProperty('text-decoration-color', '#0f172a', 'important');
-            element.style.setProperty('fill', '#0f172a', 'important');
-            element.style.setProperty('stroke', '#334155', 'important');
-            element.style.setProperty('box-shadow', 'none', 'important');
+          const nodes = new Set<HTMLElement>();
+          for (let ancestor: HTMLElement | null = clonedPage; ancestor; ancestor = ancestor.parentElement) nodes.add(ancestor);
+          clonedPage.querySelectorAll<HTMLElement>('*').forEach((element) => nodes.add(element));
+          const colorProperties = [
+            'color', 'backgroundColor', 'backgroundImage', 'borderTopColor',
+            'borderRightColor', 'borderBottomColor', 'borderLeftColor',
+            'outlineColor', 'textDecorationColor', 'textShadow', 'boxShadow', 'fill', 'stroke',
+          ] as const;
+          for (const element of nodes) {
+            const computed = clonedDocument.defaultView?.getComputedStyle(element);
+            if (!computed) continue;
+            for (const property of colorProperties) {
+              let value = computed[property];
+              if (!value) continue;
+              if (/oklch\(|oklab\(/i.test(value)) {
+                if (property === 'backgroundColor') value = 'transparent';
+                else if (property === 'backgroundImage' || property === 'textShadow' || property === 'boxShadow') value = 'none';
+                else if (property.includes('border') || property.includes('outline') || property === 'stroke') value = '#334155';
+                else value = '#0f172a';
+              }
+              if (/oklch\(|oklab\(/i.test(computed[property])) element.style.setProperty(property.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`), value, 'important');
+            }
           }
+          const legacyColors = clonedDocument.createElement('style');
+          legacyColors.textContent = `#${page.id}, #${page.id} * { color: #0f172a !important; border-color: #334155 !important; } #${page.id} *, #${page.id} *::before, #${page.id} *::after { box-shadow: none !important; text-shadow: none !important; }`;
+          clonedDocument.head.appendChild(legacyColors);
         },
       });
 
