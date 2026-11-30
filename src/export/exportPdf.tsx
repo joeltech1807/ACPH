@@ -50,28 +50,19 @@ export async function exportToPdf(record: HealingRecord, _onOverflow?: (warning:
         logging: false,
         windowWidth: 852,
         onclone: (clonedDocument) => {
-          // Tailwind v4 uses OKLCH tokens; html2canvas currently expects RGB
-          // colors. Resolve those tokens through the browser's own CSS parser.
-          const colorProperties = [
-            'color', 'backgroundColor', 'borderTopColor', 'borderRightColor',
-            'borderBottomColor', 'borderLeftColor', 'outlineColor',
-            'textDecorationColor', 'fill', 'stroke',
-          ] as const;
+          // Tailwind v4 emits OKLCH colors that html2canvas cannot parse. Set
+          // legacy colors explicitly on every cloned node before rasterization.
           const clonedPage = clonedDocument.getElementById(page.id);
           if (!clonedPage) return;
           for (const element of [clonedPage, ...clonedPage.querySelectorAll<HTMLElement>('*')]) {
-            const computed = clonedDocument.defaultView?.getComputedStyle(element);
-            if (!computed) continue;
-            for (const property of colorProperties) {
-              const value = computed[property];
-              if (!value.includes('oklch(') && !value.includes('oklab(')) continue;
-              element.style[property] = property === 'backgroundColor'
-                ? '#f8fafc'
-                : property === 'color' || property === 'outlineColor' || property === 'textDecorationColor'
-                  ? '#0f172a'
-                  : '#334155';
-            }
-            element.style.boxShadow = 'none';
+            element.style.setProperty('color', '#0f172a', 'important');
+            element.style.setProperty('background-color', 'transparent', 'important');
+            element.style.setProperty('border-color', '#334155', 'important');
+            element.style.setProperty('outline-color', '#334155', 'important');
+            element.style.setProperty('text-decoration-color', '#0f172a', 'important');
+            element.style.setProperty('fill', '#0f172a', 'important');
+            element.style.setProperty('stroke', '#334155', 'important');
+            element.style.setProperty('box-shadow', 'none', 'important');
           }
         },
       });

@@ -78,6 +78,18 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
         canvas.width,
         canvas.height,
       );
+      const imagePixels = context.getImageData(0, 0, canvas.width, canvas.height);
+      for (let offset = 0; offset < imagePixels.data.length; offset += 4) {
+        const luminance = Math.round(
+          imagePixels.data[offset] * 0.299 +
+          imagePixels.data[offset + 1] * 0.587 +
+          imagePixels.data[offset + 2] * 0.114,
+        );
+        imagePixels.data[offset] = luminance;
+        imagePixels.data[offset + 1] = luminance;
+        imagePixels.data[offset + 2] = luminance;
+      }
+      context.putImageData(imagePixels, 0, 0);
       updateField('signatureOfPatientImage', canvas.toDataURL('image/png'));
       URL.revokeObjectURL(cropImageUrl);
       setCropImageUrl('');

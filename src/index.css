@@ -105,6 +105,10 @@
   font-weight: 400;
 }
 
+.crop-container .reactEasyCrop_Image {
+  filter: grayscale(1);
+}
+
 .print-page table {
   width: 100%;
   table-layout: auto;
