@@ -188,8 +188,8 @@ export const PROTOCOL_TABLE = {
   col2_width: 160,
   col3_width: 160,
   firstRowY: 684.0,
-  rowHeight: 20.0,
-  maxRows: 25,
+  rowHeight: 49.4,
+  maxRows: 12,
   fontSize: 8,
 };
 

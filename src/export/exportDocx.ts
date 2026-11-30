@@ -29,7 +29,7 @@ async function renderPage(pdf: pdfjs.PDFDocumentProxy, pageNumber: number): Prom
 }
 
 /**
- * Word export preserves the page flow of the structured HTML document PDF.
+ * Word export preserves the original ACPH template artwork with entered data.
  */
 export async function exportToDocx(record: HealingRecord): Promise<Blob> {
   const filledPdf = await exportToPdf(record);

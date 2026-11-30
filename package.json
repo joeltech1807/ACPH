@@ -16,9 +16,7 @@
   "dependencies": {
     "docx": "^9.16.2",
     "file-saver": "^2.0.5",
-    "html2canvas": "^1.4.1",
     "idb": "^8.0.4",
-    "jspdf": "^4.2.1",
     "lucide-react": "^1.84.0",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",

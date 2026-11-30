@@ -166,7 +166,7 @@ export function App() {
       const blob = new Blob([pdfBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
       const base = sanitizeFilename(rec.patientSection.patientName || 'ACPH_Healing_Data_Sheet');
       downloadBlob(blob, `${base}_ACPH_Healing_Sheet.pdf`);
-      showToast('PDF exported from the structured document layout.');
+      showToast('PDF exported with the original ACPH document template.');
     } catch (err) {
       console.error(err);
       showToast(`Failed to export PDF: ${err instanceof Error ? err.message : String(err)}`, 'error');
