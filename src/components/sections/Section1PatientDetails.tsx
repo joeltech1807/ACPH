@@ -587,22 +587,11 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
         </div>
 
         {/* D. Signature Details */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 border-t border-slate-200 pt-4 mt-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-slate-200 pt-4 mt-4">
           <div>
-            <label
-              htmlFor="signature-patient"
-              className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1"
-            >
-              Signature of the Patient
-            </label>
-            <input
-              id="signature-patient"
-              type="text"
-              value={data.signatureOfPatient}
-              onChange={(e) => updateField('signatureOfPatient', e.target.value)}
-              placeholder="Patient signature / full name"
-              className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
-            />
+            <span className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1">
+              Patient Signature (Image Upload)
+            </span>
             <input
               ref={signatureImageInputRef}
               type="file"
@@ -614,14 +603,14 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
                 event.target.value = '';
               }}
             />
-            <div className="mt-2 flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => signatureImageInputRef.current?.click()}
                 className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
                 <Upload className="h-3.5 w-3.5" />
-                {data.signatureOfPatientImage ? 'Replace signature image' : 'Upload PNG/JPEG'}
+                {data.signatureOfPatientImage ? 'Replace signature image' : 'Upload signature PNG/JPEG'}
               </button>
               {data.signatureOfPatientImage && (
                 <button
@@ -634,29 +623,19 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
               )}
             </div>
             {signatureImageError && <p role="alert" className="mt-1 text-xs text-red-700">{signatureImageError}</p>}
-            {data.signatureOfPatientImage && (
-              <img
-                src={data.signatureOfPatientImage}
-                alt="Uploaded patient signature"
-                className="mt-2 max-h-14 max-w-full object-contain object-left"
-              />
+            {data.signatureOfPatientImage ? (
+              <div className="mt-2 inline-block rounded border border-slate-200 bg-slate-50 p-2">
+                <img
+                  src={data.signatureOfPatientImage}
+                  alt="Uploaded patient signature"
+                  className="max-h-16 max-w-full object-contain object-left"
+                />
+              </div>
+            ) : (
+              <p className="mt-1.5 text-xs text-slate-500">
+                Upload a PNG or JPEG image of the patient&apos;s signature to place on Page 1.
+              </p>
             )}
-          </div>
-
-          <div>
-            <label
-              htmlFor="declaration-date"
-              className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1"
-            >
-              Date
-            </label>
-            <input
-              id="declaration-date"
-              type="date"
-              value={data.declarationDate}
-              onChange={(e) => updateField('declarationDate', e.target.value)}
-              className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
-            />
           </div>
 
           <div>

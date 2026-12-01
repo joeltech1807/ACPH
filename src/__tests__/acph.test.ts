@@ -95,7 +95,7 @@ describe('ACPH PDF & DOCX Document Generation', () => {
     rec.patientSection.declarationTestimonialConsent = false;
     rec.patientSection.signatureOfPatient = 'Sample Patient Test';
     rec.patientSection.declarationDate = '2026-11-30';
-    rec.patientSection.nameOfHealer = 'Healer Demo';
+    rec.patientSection.nameOfHealer = 'SAGAYA MOURICIA JENNIFER.J';
     rec.patientSection.healingDetails =
       'Applied General Sweeping and localized sweeping on Basic and Solar Plexus.';
     rec.patientSection.basicBookPgNo = '145';
@@ -165,6 +165,8 @@ describe('ACPH PDF & DOCX Document Generation', () => {
       const textOnPage1 = (await (await preview.getPage(1)).getTextContent()).items;
       const nameItem = textOnPage1.find((item) => 'str' in item && item.str === 'Sample Patient Test');
       expect(nameItem && 'transform' in nameItem ? nameItem.transform[5] : 0).toBeCloseTo(727.5, 1);
+      const healerItem = textOnPage1.find((item) => 'str' in item && item.str === 'SAGAYA MOURICIA JENNIFER.J');
+      expect(healerItem && 'transform' in healerItem ? healerItem.transform[5] : 0).toBeGreaterThan(211);
       expect(textOnPage1.some((item) => 'str' in item && item.str === 'jyothi cj')).toBe(false);
       expect(textOnPage1.some((item) => 'str' in item && item.str === '55')).toBe(false);
 
@@ -204,7 +206,14 @@ describe('ACPH PDF & DOCX Document Generation', () => {
       expect(hasVisualMark(1, 53.5, 313.0)).toBe(true); // Declaration tick
       expect(hasVisualMark(1, 53.5, 292.8)).toBe(true); // Declaration tick
       expect(hasVisualMark(1, 53.5, 260.8)).toBe(false); // Unselected declaration
-      expect(hasVisualMark(6, 481.0, 107.5)).toBe(true); // Healing continued: yes
+      expect(hasVisualMark(6, 470.1, 111.45)).toBe(true); // Healing continued: yes
+      expect(hasVisualMark(6, 509.0, 111.45)).toBe(false); // Healing continued: no (unselected)
+
+      const textOnPage6 = (await (await preview.getPage(6)).getTextContent()).items;
+      const healingsItem = textOnPage6.find((item) => 'str' in item && item.str === '2');
+      expect(healingsItem && 'transform' in healingsItem ? healingsItem.transform[4] : 0).toBeGreaterThan(150);
+      expect(healingsItem && 'transform' in healingsItem ? healingsItem.transform[4] : 0).toBeLessThan(170);
+      expect(healingsItem && 'transform' in healingsItem ? healingsItem.transform[5] : 0).toBeCloseTo(107.2, 1);
     } finally {
       fetchStub.mockRestore();
     }

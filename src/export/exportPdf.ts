@@ -2,13 +2,14 @@
  * ACPH PDF OVERLAY EXPORT ENGINE
  * ═══════════════════════════════
  * Loads the original 6-page ACPH template PDF, overlays user-entered data
- * at exact coordinates, and returns the modified PDF bytes.
+ * at exact padded container coordinates with dynamic font sizing, and returns
+ * the modified PDF bytes.
  *
  * The original PDF's visual appearance (logo, headings, borders, tables,
  * fonts, page layout) is preserved completely. Only user data is added.
  */
 
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { LineCapStyle, PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { HealingRecord, ScanningRow } from '../types/healingRecord';
 import { wrapTextLines, toWinAnsiSafe } from './textWrap';
 import {
@@ -19,6 +20,8 @@ import {
   PAGE2,
   PAGE6,
   SCANNING_COL_X,
+  SCANNING_ORGAN_MINI_ROWS,
+  SCANNING_ORGAN_NAME_SPEC,
   SCANNING_ROWS,
   SCANNING_FONT_SIZE,
   SCANNING_TEXT_Y_OFFSET,
@@ -33,7 +36,16 @@ const CHECK_COLOR = rgb(0.05, 0.05, 0.6);
 type PdfPage = ReturnType<PDFDocument['getPage']>;
 type PdfFont = Awaited<ReturnType<PDFDocument['embedFont']>>;
 
-// ─── Helper: draw text into a FieldSpec cell ──────────────────────────────────
+function clipLineToWidth(line: string, font: PdfFont, size: number, maxWidth: number): string {
+  if (font.widthOfTextAtSize(line, size) <= maxWidth) return line;
+  let clipped = line;
+  while (clipped.length > 1 && font.widthOfTextAtSize(`${clipped}...`, size) > maxWidth) {
+    clipped = clipped.slice(0, -1);
+  }
+  return font.widthOfTextAtSize(`${clipped}...`, size) <= maxWidth ? `${clipped}...` : clipped;
+}
+
+// ─── Helper: draw text strictly inside a padded FieldSpec container ──────────
 function drawField(
   page: PdfPage,
   font: PdfFont,
@@ -43,45 +55,91 @@ function drawField(
 ): void {
   if (!value || value.trim() === '') return;
   const safe = toWinAnsiSafe(value.trim());
-  const minSize = spec.minFontSize ?? 6.5;
-  const maxLines = spec.multiline ? (spec.maxLines ?? 20) : 1;
-  let layout: { size: number; lines: string[]; lineHeight: number } | undefined;
+  const minSize = spec.minFontSize ?? (spec.multiline ? 4.5 : 5.0);
+  const baseLineHeight = spec.lineHeight ?? spec.fontSize * 1.2;
+  const availHeight = spec.maxHeight ?? (spec.multiline ? (spec.maxLines ?? 20) * baseLineHeight : spec.fontSize * 1.3);
 
-  // Keep the preferred size whenever possible, then reduce in small steps only as needed.
-  for (let size = spec.fontSize; size >= minSize; size -= 0.25) {
-    const lines = spec.multiline ? wrapTextLines(safe, font, size, spec.maxWidth) : [safe];
-    const lineHeight = spec.lineHeight ?? size * 1.2;
-    const widthFits = lines.every((line) => font.widthOfTextAtSize(line, size) <= spec.maxWidth);
-    const heightFits = lines.length <= maxLines && lines.length * lineHeight <= maxLines * lineHeight;
+  let chosenSize = minSize;
+  let chosenLines: string[] = [];
+  let chosenLineHeight = baseLineHeight * (minSize / spec.fontSize);
+  let fitted = false;
+
+  // Dynamically reduce font size (and line height proportionally) until text fits inside container.
+  for (let size = spec.fontSize; size >= minSize - 0.001; size -= 0.25) {
+    const s = Math.max(minSize, Number(size.toFixed(2)));
+    const lineHeight = spec.multiline ? Math.max(s * 1.12, baseLineHeight * (s / spec.fontSize)) : s * 1.15;
+    const maxLinesForHeight = spec.multiline
+      ? Math.min(spec.maxLines ?? Number.POSITIVE_INFINITY, Math.max(1, Math.floor((availHeight - s) / lineHeight) + 1))
+      : 1;
+
+    const lines = spec.multiline
+      ? wrapTextLines(safe, font, s, spec.maxWidth)
+      : [safe.replace(/\s+/g, ' ')];
+
+    const widthFits = lines.every((line) => font.widthOfTextAtSize(line, s) <= spec.maxWidth);
+    const heightFits = lines.length <= maxLinesForHeight;
+
+    chosenSize = s;
+    chosenLines = lines;
+    chosenLineHeight = lineHeight;
+
     if (widthFits && heightFits) {
-      layout = { size, lines, lineHeight };
+      fitted = true;
       break;
     }
   }
 
-  if (!layout) {
-    onOverflow?.(`Page ${spec.page + 1}: text does not fit the writing area at x=${spec.x}, y=${spec.y}. Shorten this entry before exporting.`);
-    return;
+  if (!fitted) {
+    onOverflow?.(
+      `Page ${spec.page + 1}: text exceeds container limits at x=${spec.x}, y=${spec.y} and was clamped to stay inside the box.`
+    );
   }
-  layout.lines.forEach((line, index) => {
-    const lineWidth = font.widthOfTextAtSize(line, layout!.size);
-    const align = spec.align ?? 'center';
-    const x = align === 'center' ? spec.x + (spec.maxWidth - lineWidth) / 2 : spec.x;
-    page.drawText(line, {
-    x,
-    y: spec.y - index * layout!.lineHeight,
-    size: layout!.size,
-    font,
-    color: TEXT_COLOR,
+
+  // Always enforce hard width + height containment so text never crosses any border.
+  const maxRenderLines = spec.multiline
+    ? Math.min(spec.maxLines ?? Number.POSITIVE_INFINITY, Math.max(1, Math.floor((availHeight - chosenSize) / chosenLineHeight) + 1))
+    : 1;
+
+  const linesToDraw = chosenLines.slice(0, maxRenderLines).map((line, idx, arr) => {
+    const isTruncatedLast = !fitted && idx === arr.length - 1 && chosenLines.length > maxRenderLines;
+    const text = isTruncatedLast ? `${line}...` : line;
+    return clipLineToWidth(text, font, chosenSize, spec.maxWidth);
   });
+
+  linesToDraw.forEach((line, index) => {
+    const lineWidth = font.widthOfTextAtSize(line, chosenSize);
+    const align = spec.align ?? 'left';
+    const x = align === 'center'
+      ? spec.x + Math.max(0, (spec.maxWidth - lineWidth) / 2)
+      : spec.x;
+    page.drawText(line, {
+      x,
+      y: spec.y - index * chosenLineHeight,
+      size: chosenSize,
+      font,
+      color: TEXT_COLOR,
+    });
   });
 }
 
-// ─── Helper: draw a small checkmark / X for boolean checkbox ─────────────────
-function drawCheck(page: PdfPage, x: number, y: number, checked: boolean) {
+// ─── Helper: draw a crisp checkmark for boolean checkbox ─────────────────────
+function drawCheck(page: PdfPage, x: number, y: number, checked: boolean, scale = 1) {
   if (!checked) return;
-  page.drawLine({ start: { x: x - 2.2, y: y - 0.2 }, end: { x: x - 0.6, y: y - 1.8 }, thickness: 1.15, color: CHECK_COLOR });
-  page.drawLine({ start: { x: x - 0.6, y: y - 1.8 }, end: { x: x + 2.5, y: y + 2.1 }, thickness: 1.15, color: CHECK_COLOR });
+  const stroke = 1.15 * scale;
+  page.drawLine({
+    start: { x: x - 2.2 * scale, y: y - 0.2 * scale },
+    end: { x: x - 0.6 * scale, y: y - 1.8 * scale },
+    thickness: stroke,
+    lineCap: LineCapStyle.Round,
+    color: CHECK_COLOR,
+  });
+  page.drawLine({
+    start: { x: x - 0.6 * scale, y: y - 1.8 * scale },
+    end: { x: x + 2.5 * scale, y: y + 2.1 * scale },
+    thickness: stroke,
+    lineCap: LineCapStyle.Round,
+    color: CHECK_COLOR,
+  });
 }
 
 function drawSelection(page: PdfPage, x: number, y: number, selected: boolean) {
@@ -103,20 +161,33 @@ function drawScanCode(page: PdfPage, font: PdfFont, colCenterX: number, rowBaseY
   });
 }
 
-// ─── Helper: draw text in a table cell with width clipping ───────────────────
-function drawCell(page: PdfPage, font: PdfFont, x: number, y: number, maxW: number, fontSize: number, val: string, pageIndex: number, onOverflow?: (warning: string) => void) {
+// ─── Helper: draw text in a padded table cell with dynamic shrink + clamp ───
+function drawCell(
+  page: PdfPage,
+  font: PdfFont,
+  x: number,
+  y: number,
+  maxW: number,
+  fontSize: number,
+  val: string,
+  pageIndex: number,
+  onOverflow?: (warning: string) => void,
+  align: 'left' | 'center' = 'center',
+) {
   if (!val || val.trim() === '') return;
-  const safe = toWinAnsiSafe(val.trim());
+  const safe = toWinAnsiSafe(val.trim()).replace(/\s+/g, ' ');
   let size = fontSize;
-  while (size >= 6.5 && font.widthOfTextAtSize(safe, size) > maxW - 4) {
-    size -= 0.25;
+  while (size > 4.5 && font.widthOfTextAtSize(safe, size) > maxW) {
+    size = Number((size - 0.25).toFixed(2));
   }
-  if (font.widthOfTextAtSize(safe, size) > maxW - 4) {
-    onOverflow?.(`Page ${pageIndex + 1}: a feedback-table value is too long for its cell. Shorten it before exporting.`);
-    return;
+  let text = safe;
+  if (font.widthOfTextAtSize(text, size) > maxW) {
+    onOverflow?.(`Page ${pageIndex + 1}: a table value exceeds its cell width and was clamped to stay inside the cell.`);
+    text = clipLineToWidth(text, font, size, maxW);
   }
-  const textWidth = font.widthOfTextAtSize(safe, size);
-  page.drawText(safe, { x: x + (maxW - textWidth) / 2, y, size, font, color: TEXT_COLOR });
+  const textWidth = font.widthOfTextAtSize(text, size);
+  const drawX = align === 'center' ? x + Math.max(0, (maxW - textWidth) / 2) : x;
+  page.drawText(text, { x: drawX, y, size, font, color: TEXT_COLOR });
 }
 
 // ─── Main export function ─────────────────────────────────────────────────────
@@ -132,7 +203,7 @@ export async function exportToPdf(record: HealingRecord, onOverflow?: (warning: 
   // 3. Embed fonts
   const font     = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-  void fontBold; // may use for labels if needed
+  void fontBold;
 
   const pages = pdfDoc.getPages();
   const pg = (i: number) => pages[i];
@@ -146,8 +217,7 @@ export async function exportToPdf(record: HealingRecord, onOverflow?: (warning: 
   drawField(p1, font, PAGE1.email,         s1.email, onOverflow);
   drawField(p1, font, PAGE1.contact,       s1.contactWhatsapp, onOverflow);
   drawField(p1, font, PAGE1.occupation,    s1.occupation, onOverflow);
-  drawField(p1, font, PAGE1.addressLine1,  s1.addressLine1And2.split('\n')[0] ?? '', onOverflow);
-  drawField(p1, font, PAGE1.addressLine2,  s1.addressLine1And2.split('\n')[1] ?? '', onOverflow);
+  drawField(p1, font, PAGE1.address,       s1.addressLine1And2, onOverflow);
   drawField(p1, font, PAGE1.city,          s1.city, onOverflow);
   drawField(p1, font, PAGE1.state,         s1.state, onOverflow);
   drawField(p1, font, PAGE1.zipCode,       s1.zipPincode, onOverflow);
@@ -170,21 +240,39 @@ export async function exportToPdf(record: HealingRecord, onOverflow?: (warning: 
   drawCheck(p1, PAGE1.decl2Check.x, PAGE1.decl2Check.y, s1.declarationReleaseLiability);
   drawCheck(p1, PAGE1.decl3Check.x, PAGE1.decl3Check.y, s1.declarationTestimonialConsent);
 
+  // Mask out the printed "SIGNATURE OF THE PATIENT / DATE" text & line on Page 1
+  // so uploaded signature images sit cleanly in that space without overlapping labels.
+  p1.drawRectangle({
+    x: 49.0,
+    y: 204.5,
+    width: 247.0,
+    height: 12.5,
+    color: rgb(1, 1, 1),
+  });
+
   if (s1.signatureOfPatientImage) {
+    const header = s1.signatureOfPatientImage.split(',')[0] ?? '';
     const encoded = s1.signatureOfPatientImage.split(',')[1] ?? '';
     const signatureBytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
-    const signatureImage = await pdfDoc.embedPng(signatureBytes);
-    const scale = Math.min(120 / signatureImage.width, 22 / signatureImage.height);
+    const isJpeg = /image\/jpe?g/i.test(header);
+    const signatureImage = isJpeg
+      ? await pdfDoc.embedJpg(signatureBytes)
+      : await pdfDoc.embedPng(signatureBytes);
+
+    const boxX = 56.0;
+    const boxY = 192.0;
+    const boxW = 230.0;
+    const boxH = 48.0;
+    const scale = Math.min(boxW / signatureImage.width, boxH / signatureImage.height);
+    const drawW = signatureImage.width * scale;
+    const drawH = signatureImage.height * scale;
     p1.drawImage(signatureImage, {
-      x: PAGE1.signaturePatient.x,
-      y: PAGE1.signaturePatient.y - 2,
-      width: signatureImage.width * scale,
-      height: signatureImage.height * scale,
+      x: boxX + (boxW - drawW) / 2,
+      y: boxY + (boxH - drawH) / 2,
+      width: drawW,
+      height: drawH,
     });
-  } else {
-    drawField(p1, font, PAGE1.signaturePatient, s1.signatureOfPatient, onOverflow);
   }
-  drawField(p1, font, PAGE1.signatureDate,        s1.declarationDate, onOverflow);
   drawField(p1, font, PAGE1.nameOfHealer,         s1.nameOfHealer, onOverflow);
   drawField(p1, font, PAGE1.healingDetails,       s1.healingDetails, onOverflow);
   drawField(p1, font, PAGE1.basicBookPageNo,      s1.basicBookPgNo, onOverflow);
@@ -194,18 +282,16 @@ export async function exportToPdf(record: HealingRecord, onOverflow?: (warning: 
   // ═══ PAGE 2 — Scanning Results ══════════════════════════════════════════
   const p2 = pg(1);
   const scanSheets = record.scanningSheets ?? [];
-  const scan = scanSheets[0]; // first scanning sheet maps to page 2
+  const scan = scanSheets[0];
 
   if (scan) {
     drawField(p2, font, PAGE2.healingNumber, scan.healingNumber, onOverflow);
 
-    // Build a quick lookup: chakra name → ScanningRow
     const rowByName: Record<string, ScanningRow> = {};
     for (const row of scan.rows) {
       rowByName[row.name] = row;
     }
 
-    // Map from SCANNING_ROWS keys (camelCase) → chakra display names (match MAJOR_CHAKRAS / MINOR_CHAKRAS)
     const keyToName: Record<string, string> = {
       basic:            'Basic',
       sex:              'Sex',
@@ -245,6 +331,30 @@ export async function exportToPdf(record: HealingRecord, onOverflow?: (warning: 
       drawScanCode(p2, font, SCANNING_COL_X.activationBefore, rowY, scanRow.activationBefore);
       drawScanCode(p2, font, SCANNING_COL_X.activationAfter,  rowY, scanRow.activationAfter);
     }
+
+    // Also place Organs & Mini Chakras custom rows cleanly inside the 2 bottom rows.
+    const organRows = scan.rows.filter((r) => r.category === 'organ_mini');
+    organRows.slice(0, SCANNING_ORGAN_MINI_ROWS.length).forEach((organRow, idx) => {
+      const rowY = SCANNING_ORGAN_MINI_ROWS[idx];
+      if (organRow.name?.trim()) {
+        drawCell(
+          p2,
+          font,
+          SCANNING_ORGAN_NAME_SPEC.x,
+          rowY,
+          SCANNING_ORGAN_NAME_SPEC.maxWidth,
+          SCANNING_ORGAN_NAME_SPEC.fontSize,
+          organRow.name,
+          1,
+          onOverflow,
+          'left',
+        );
+      }
+      drawScanCode(p2, font, SCANNING_COL_X.energyBefore,     rowY, organRow.energyBefore);
+      drawScanCode(p2, font, SCANNING_COL_X.energyAfter,      rowY, organRow.energyAfter);
+      drawScanCode(p2, font, SCANNING_COL_X.activationBefore, rowY, organRow.activationBefore);
+      drawScanCode(p2, font, SCANNING_COL_X.activationAfter,  rowY, organRow.activationAfter);
+    });
   }
 
   // ═══ PAGES 3 & 4 — Feedback From Patients ══════════════════════════════
@@ -259,36 +369,45 @@ export async function exportToPdf(record: HealingRecord, onOverflow?: (warning: 
     const ft = FEEDBACK_TABLE;
     const qfb = QUAL_FEEDBACK_BOXES(pageIdx);
 
-    // Sheet number
+    // Sheet number inside padded SHEET NO. box
     drawField(fbPg, font, qfb.sheetNo, sheet.sheetNo || String(pageIdx - 1), onOverflow);
 
-    // Quantitative table rows
-    sheet.entries.slice(0, ft.maxRows).forEach((entry, i) => {
-      const rowY = ft.firstRowY - i * ft.rowHeight;
-      drawCell(fbPg, font, ft.col_healingNo, rowY, 46, ft.fontSize, entry.healingNo, pageIdx, onOverflow);
-      drawCell(fbPg, font, ft.col_date,      rowY, 90, ft.fontSize, entry.healingDate, pageIdx, onOverflow);
-      drawCell(fbPg, font, ft.col_sym1, rowY, ft.colWidth, ft.fontSize, entry.scales[0], pageIdx, onOverflow);
-      drawCell(fbPg, font, ft.col_sym2, rowY, ft.colWidth, ft.fontSize, entry.scales[1], pageIdx, onOverflow);
-      drawCell(fbPg, font, ft.col_sym3, rowY, ft.colWidth, ft.fontSize, entry.scales[2], pageIdx, onOverflow);
-      drawCell(fbPg, font, ft.col_sym4, rowY, ft.colWidth, ft.fontSize, entry.scales[3], pageIdx, onOverflow);
+    // Symptom name headers in the 4 header boxes
+    const symCols = [ft.col_sym1, ft.col_sym2, ft.col_sym3, ft.col_sym4];
+    sheet.symptomNames?.forEach((symName, idx) => {
+      const col = symCols[idx];
+      if (col && symName?.trim()) {
+        drawCell(fbPg, font, col.x, ft.symptomHeaderY, col.w, 8.0, symName, pageIdx, onOverflow, 'center');
+      }
     });
 
-    // Qualitative feedback boxes (3 boxes per page)
+    // Quantitative table rows (aligned to exact 24.76 pt grid)
+    sheet.entries.slice(0, ft.maxRows).forEach((entry, i) => {
+      const rowY = ft.firstRowY - i * ft.rowHeight;
+      drawCell(fbPg, font, ft.col_healingNo.x, rowY, ft.col_healingNo.w, ft.fontSize, entry.healingNo,   pageIdx, onOverflow);
+      drawCell(fbPg, font, ft.col_date.x,      rowY, ft.col_date.w,      ft.fontSize, entry.healingDate, pageIdx, onOverflow);
+      drawCell(fbPg, font, ft.col_sym1.x,      rowY, ft.col_sym1.w,      ft.fontSize, entry.scales[0],   pageIdx, onOverflow);
+      drawCell(fbPg, font, ft.col_sym2.x,      rowY, ft.col_sym2.w,      ft.fontSize, entry.scales[1],   pageIdx, onOverflow);
+      drawCell(fbPg, font, ft.col_sym3.x,      rowY, ft.col_sym3.w,      ft.fontSize, entry.scales[2],   pageIdx, onOverflow);
+      drawCell(fbPg, font, ft.col_sym4.x,      rowY, ft.col_sym4.w,      ft.fontSize, entry.scales[3],   pageIdx, onOverflow);
+    });
+
+    // Qualitative feedback boxes (strictly padded inside each box)
     const qBoxes = sheet.qualitativeBoxes;
     if (qBoxes[0]) {
-      drawField(fbPg, font, qfb.box1, qBoxes[0].feedback, onOverflow);
+      drawField(fbPg, font, qfb.box1,          qBoxes[0].feedback,  onOverflow);
       drawField(fbPg, font, qfb.box1HealingNo, qBoxes[0].healingNo, onOverflow);
-      drawField(fbPg, font, qfb.box1Date,      qBoxes[0].date, onOverflow);
+      drawField(fbPg, font, qfb.box1Date,      qBoxes[0].date,      onOverflow);
     }
     if (qBoxes[1]) {
-      drawField(fbPg, font, qfb.box2, qBoxes[1].feedback, onOverflow);
+      drawField(fbPg, font, qfb.box2,          qBoxes[1].feedback,  onOverflow);
       drawField(fbPg, font, qfb.box2HealingNo, qBoxes[1].healingNo, onOverflow);
-      drawField(fbPg, font, qfb.box2Date,      qBoxes[1].date, onOverflow);
+      drawField(fbPg, font, qfb.box2Date,      qBoxes[1].date,      onOverflow);
     }
     if (qBoxes[2]) {
-      drawField(fbPg, font, qfb.box3, qBoxes[2].feedback, onOverflow);
+      drawField(fbPg, font, qfb.box3,          qBoxes[2].feedback,  onOverflow);
       drawField(fbPg, font, qfb.box3HealingNo, qBoxes[2].healingNo, onOverflow);
-      drawField(fbPg, font, qfb.box3Date,      qBoxes[2].date, onOverflow);
+      drawField(fbPg, font, qfb.box3Date,      qBoxes[2].date,      onOverflow);
     }
   }
 
@@ -298,33 +417,31 @@ export async function exportToPdf(record: HealingRecord, onOverflow?: (warning: 
 
   record.protocolRows.slice(0, pt.maxRows).forEach((row, i) => {
     const rowY = pt.firstRowY - i * pt.rowHeight;
-    const drawProtoCell = (colX: number, colW: number, val: string) => {
-      if (!val) return;
-      const safe = toWinAnsiSafe(val);
-      const cellWidth = colW - 10;
-      const maxHeight = pt.rowHeight - 10;
-      let size = pt.fontSize;
-      let lineHeight = size * 1.18;
-      let lines = wrapTextLines(safe, font, size, cellWidth);
-      while ((lines.length * lineHeight > maxHeight || lines.some((line) => font.widthOfTextAtSize(line, size) > cellWidth)) && size > 0.5) {
-        size = Math.max(0.5, size - 0.25);
-        lineHeight = size * 1.18;
-        lines = wrapTextLines(safe, font, size, cellWidth);
-      }
-      lines.forEach((line, li) => {
-        p5.drawText(line, {
-          x: colX + 5,
-          y: rowY - li * lineHeight,
-          size,
-          font,
-          color: TEXT_COLOR,
-        });
-      });
+    const drawProtoCell = (colX: number, val: string) => {
+      if (!val || !val.trim()) return;
+      drawField(
+        p5,
+        font,
+        {
+          page: 4,
+          x: colX,
+          y: rowY,
+          maxWidth: pt.colWidth,
+          maxHeight: pt.maxHeight,
+          fontSize: pt.fontSize,
+          minFontSize: 4.0,
+          multiline: true,
+          lineHeight: pt.fontSize * 1.18,
+          align: 'left',
+        },
+        val,
+        onOverflow,
+      );
     };
 
-    drawProtoCell(pt.col1_x, pt.col1_width, row.chakrasOrgansReason);
-    drawProtoCell(pt.col2_x, pt.col2_width, row.cleansingColorsProperties);
-    drawProtoCell(pt.col3_x, pt.col3_width, row.energisingColorsProperties);
+    drawProtoCell(pt.col1_x, row.chakrasOrgansReason);
+    drawProtoCell(pt.col2_x, row.cleansingColorsProperties);
+    drawProtoCell(pt.col3_x, row.energisingColorsProperties);
   });
 
   // ═══ PAGE 6 — Healer's Additional Comments ══════════════════════════════
@@ -338,9 +455,8 @@ export async function exportToPdf(record: HealingRecord, onOverflow?: (warning: 
   drawField(p6, font, PAGE6.signatureOfHealer,   ac.signatureOfHealer, onOverflow);
 
   // IS HEALING STILL CONTINUED? YES/NO
-  if (ac.isHealingStillContinued === 'YES') drawCheck(p6, PAGE6.healingContinuedCheck.x, PAGE6.healingContinuedCheck.y, true);
-  if (ac.isHealingStillContinued === 'NO')  drawCheck(p6, PAGE6.healingContinuedNo.x,    PAGE6.healingContinuedNo.y,    true);
+  if (ac.isHealingStillContinued === 'YES') drawCheck(p6, PAGE6.healingContinuedCheck.x, PAGE6.healingContinuedCheck.y, true, 1.25);
+  if (ac.isHealingStillContinued === 'NO')  drawCheck(p6, PAGE6.healingContinuedNo.x,    PAGE6.healingContinuedNo.y,    true, 1.25);
 
-  // 4. Serialize and return
   return pdfDoc.save();
 }
