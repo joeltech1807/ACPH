@@ -72,10 +72,15 @@ export function FloatingTextToolbar() {
   }, []);
 
   useEffect(() => {
-    const onFocus = (event: FocusEvent) => {
-      const el = event.target;
+    const activate = (el: EventTarget | null) => {
       if (el instanceof Element && el.closest('[data-floating-toolbar], [role="dialog"]')) return;
-      if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return;
+      if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) {
+        if (el instanceof Element && targetRef.current && !targetRef.current.contains(el)) {
+          if (listeningRef.current) recognition.current?.stop();
+          targetRef.current = null; setTarget(null); setReview(null);
+        }
+        return;
+      }
       const type = el instanceof HTMLInputElement ? el.type : 'textarea';
       if (el.disabled || el.readOnly || !['text', 'search', 'email', 'url', 'tel', 'textarea'].includes(type)) {
         if (listeningRef.current) recognition.current?.stop();
@@ -88,22 +93,29 @@ export function FloatingTextToolbar() {
       setError('');
       requestAnimationFrame(reposition);
     };
+    const onFocus = (event: FocusEvent) => activate(event.target);
     const onInput = (event: Event) => { if (event.target === targetRef.current) setRevision((n) => n + 1); };
     const onPointer = (event: PointerEvent) => {
       const node = event.target as Node;
       if (node instanceof Element && (node.closest('[data-floating-toolbar]') || node.closest('[role="dialog"]'))) return;
+      if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) {
+        activate(node);
+        return;
+      }
       if (node !== targetRef.current) {
         if (listeningRef.current) recognition.current?.stop();
         targetRef.current = null; setTarget(null); setReview(null);
       }
     };
     document.addEventListener('focusin', onFocus);
+    document.addEventListener('focus', onFocus, true);
     document.addEventListener('input', onInput);
     document.addEventListener('pointerdown', onPointer);
     window.addEventListener('resize', reposition);
     window.addEventListener('scroll', reposition, true);
     return () => {
       document.removeEventListener('focusin', onFocus); document.removeEventListener('input', onInput);
+      document.removeEventListener('focus', onFocus, true);
       document.removeEventListener('pointerdown', onPointer); window.removeEventListener('resize', reposition);
       window.removeEventListener('scroll', reposition, true); recognition.current?.stop();
     };
