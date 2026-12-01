@@ -152,7 +152,7 @@ export const QUAL_FEEDBACK_BOXES = (pageIdx: number) => ({
     fontSize: 8.5, minFontSize: 4.5, multiline: true, lineHeight: 10.5, align: 'left',
   } as FieldSpec,
   box2: {
-    page: pageIdx, x: 56.0, y: 174.0, maxWidth: 185.5, maxHeight: 94.0,
+    page: pageIdx, x: 56.0, y: 182.5, maxWidth: 185.5, maxHeight: 102.5,
     fontSize: 8.5, minFontSize: 4.5, multiline: true, lineHeight: 10.5, align: 'left',
   } as FieldSpec,
   box3: {

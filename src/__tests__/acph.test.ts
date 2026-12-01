@@ -170,6 +170,11 @@ describe('ACPH PDF & DOCX Document Generation', () => {
       expect(textOnPage1.some((item) => 'str' in item && item.str === 'jyothi cj')).toBe(false);
       expect(textOnPage1.some((item) => 'str' in item && item.str === '55')).toBe(false);
 
+      const textOnPage3 = (await (await preview.getPage(3)).getTextContent()).items;
+      expect(textOnPage3.some((item) => 'str' in item && item.str.includes('RELIEVED AND HAPPY'))).toBe(false);
+      expect(textOnPage3.some((item) => 'str' in item && item.str === '30/11/2026')).toBe(true);
+      expect(textOnPage3.some((item) => 'str' in item && item.str === '2026-11-30')).toBe(false);
+
       const textOnPage5 = (await (await preview.getPage(5)).getTextContent()).items;
       expect(textOnPage5.some((item) => 'str' in item && item.str === 'Solar Plexus - to relieve the tension')).toBe(false);
       expect(textOnPage5.some((item) => 'str' in item && item.str === 'LWG - cleansing')).toBe(false);
@@ -210,6 +215,8 @@ describe('ACPH PDF & DOCX Document Generation', () => {
       expect(hasVisualMark(6, 509.0, 111.45)).toBe(false); // Healing continued: no (unselected)
 
       const textOnPage6 = (await (await preview.getPage(6)).getTextContent()).items;
+      expect(textOnPage6.some((item) => 'str' in item && item.str === '02/12/2026')).toBe(true);
+      expect(textOnPage6.some((item) => 'str' in item && item.str === '2026-12-02')).toBe(false);
       const healingsItem = textOnPage6.find((item) => 'str' in item && item.str === '2');
       expect(healingsItem && 'transform' in healingsItem ? healingsItem.transform[4] : 0).toBeGreaterThan(150);
       expect(healingsItem && 'transform' in healingsItem ? healingsItem.transform[4] : 0).toBeLessThan(170);

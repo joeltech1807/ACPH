@@ -18,6 +18,26 @@ export function toWinAnsiSafe(input: string): string {
 }
 
 /**
+ * Formats date strings into Indian dd/mm/yyyy format for the ACPH template.
+ * Converts yyyy-mm-dd, yyyy/mm/dd, and dd-mm-yyyy to dd/mm/yyyy.
+ */
+export function formatDateIndian(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const iso = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(trimmed);
+  if (iso) {
+    const [, yyyy, mm, dd] = iso;
+    return `${dd.padStart(2, '0')}/${mm.padStart(2, '0')}/${yyyy}`;
+  }
+  const dmy = /^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/.exec(trimmed);
+  if (dmy) {
+    const [, dd, mm, yyyy] = dmy;
+    return `${dd.padStart(2, '0')}/${mm.padStart(2, '0')}/${yyyy}`;
+  }
+  return trimmed;
+}
+
+/**
  * Word-wraps text into lines that fit within `maxWidth` using the supplied PDFFont.
  */
 export function wrapTextLines(

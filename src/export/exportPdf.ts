@@ -11,7 +11,7 @@
 
 import { LineCapStyle, PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { HealingRecord, ScanningRow } from '../types/healingRecord';
-import { wrapTextLines, toWinAnsiSafe } from './textWrap';
+import { formatDateIndian, wrapTextLines, toWinAnsiSafe } from './textWrap';
 import {
   FieldSpec,
   PAGE1,
@@ -384,30 +384,30 @@ export async function exportToPdf(record: HealingRecord, onOverflow?: (warning: 
     // Quantitative table rows (aligned to exact 24.76 pt grid)
     sheet.entries.slice(0, ft.maxRows).forEach((entry, i) => {
       const rowY = ft.firstRowY - i * ft.rowHeight;
-      drawCell(fbPg, font, ft.col_healingNo.x, rowY, ft.col_healingNo.w, ft.fontSize, entry.healingNo,   pageIdx, onOverflow);
-      drawCell(fbPg, font, ft.col_date.x,      rowY, ft.col_date.w,      ft.fontSize, entry.healingDate, pageIdx, onOverflow);
-      drawCell(fbPg, font, ft.col_sym1.x,      rowY, ft.col_sym1.w,      ft.fontSize, entry.scales[0],   pageIdx, onOverflow);
-      drawCell(fbPg, font, ft.col_sym2.x,      rowY, ft.col_sym2.w,      ft.fontSize, entry.scales[1],   pageIdx, onOverflow);
-      drawCell(fbPg, font, ft.col_sym3.x,      rowY, ft.col_sym3.w,      ft.fontSize, entry.scales[2],   pageIdx, onOverflow);
-      drawCell(fbPg, font, ft.col_sym4.x,      rowY, ft.col_sym4.w,      ft.fontSize, entry.scales[3],   pageIdx, onOverflow);
+      drawCell(fbPg, font, ft.col_healingNo.x, rowY, ft.col_healingNo.w, ft.fontSize, entry.healingNo,                   pageIdx, onOverflow);
+      drawCell(fbPg, font, ft.col_date.x,      rowY, ft.col_date.w,      ft.fontSize, formatDateIndian(entry.healingDate), pageIdx, onOverflow);
+      drawCell(fbPg, font, ft.col_sym1.x,      rowY, ft.col_sym1.w,      ft.fontSize, entry.scales[0],                   pageIdx, onOverflow);
+      drawCell(fbPg, font, ft.col_sym2.x,      rowY, ft.col_sym2.w,      ft.fontSize, entry.scales[1],                   pageIdx, onOverflow);
+      drawCell(fbPg, font, ft.col_sym3.x,      rowY, ft.col_sym3.w,      ft.fontSize, entry.scales[2],                   pageIdx, onOverflow);
+      drawCell(fbPg, font, ft.col_sym4.x,      rowY, ft.col_sym4.w,      ft.fontSize, entry.scales[3],                   pageIdx, onOverflow);
     });
 
     // Qualitative feedback boxes (strictly padded inside each box)
     const qBoxes = sheet.qualitativeBoxes;
     if (qBoxes[0]) {
-      drawField(fbPg, font, qfb.box1,          qBoxes[0].feedback,  onOverflow);
-      drawField(fbPg, font, qfb.box1HealingNo, qBoxes[0].healingNo, onOverflow);
-      drawField(fbPg, font, qfb.box1Date,      qBoxes[0].date,      onOverflow);
+      drawField(fbPg, font, qfb.box1,          qBoxes[0].feedback,                    onOverflow);
+      drawField(fbPg, font, qfb.box1HealingNo, qBoxes[0].healingNo,                   onOverflow);
+      drawField(fbPg, font, qfb.box1Date,      formatDateIndian(qBoxes[0].date),      onOverflow);
     }
     if (qBoxes[1]) {
-      drawField(fbPg, font, qfb.box2,          qBoxes[1].feedback,  onOverflow);
-      drawField(fbPg, font, qfb.box2HealingNo, qBoxes[1].healingNo, onOverflow);
-      drawField(fbPg, font, qfb.box2Date,      qBoxes[1].date,      onOverflow);
+      drawField(fbPg, font, qfb.box2,          qBoxes[1].feedback,                    onOverflow);
+      drawField(fbPg, font, qfb.box2HealingNo, qBoxes[1].healingNo,                   onOverflow);
+      drawField(fbPg, font, qfb.box2Date,      formatDateIndian(qBoxes[1].date),      onOverflow);
     }
     if (qBoxes[2]) {
-      drawField(fbPg, font, qfb.box3,          qBoxes[2].feedback,  onOverflow);
-      drawField(fbPg, font, qfb.box3HealingNo, qBoxes[2].healingNo, onOverflow);
-      drawField(fbPg, font, qfb.box3Date,      qBoxes[2].date,      onOverflow);
+      drawField(fbPg, font, qfb.box3,          qBoxes[2].feedback,                    onOverflow);
+      drawField(fbPg, font, qfb.box3HealingNo, qBoxes[2].healingNo,                   onOverflow);
+      drawField(fbPg, font, qfb.box3Date,      formatDateIndian(qBoxes[2].date),      onOverflow);
     }
   }
 
@@ -450,8 +450,8 @@ export async function exportToPdf(record: HealingRecord, onOverflow?: (warning: 
 
   drawField(p6, font, PAGE6.additionalComments,  ac.healersAdditionalComments, onOverflow);
   drawField(p6, font, PAGE6.totalHealings,       ac.totalNoOfHealings, onOverflow);
-  drawField(p6, font, PAGE6.lastHealingDate,     ac.lastHealingDate, onOverflow);
-  drawField(p6, font, PAGE6.lastFeedbackDate,    ac.lastFeedbackDate, onOverflow);
+  drawField(p6, font, PAGE6.lastHealingDate,     formatDateIndian(ac.lastHealingDate), onOverflow);
+  drawField(p6, font, PAGE6.lastFeedbackDate,    formatDateIndian(ac.lastFeedbackDate), onOverflow);
   drawField(p6, font, PAGE6.signatureOfHealer,   ac.signatureOfHealer, onOverflow);
 
   // IS HEALING STILL CONTINUED? YES/NO
