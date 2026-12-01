@@ -40,6 +40,7 @@ import { Section4ContinuationSheets } from './components/sections/Section4Contin
 import { Section5ProtocolUnderstanding } from './components/sections/Section5ProtocolUnderstanding';
 import { Section6AdditionalComments } from './components/sections/Section6AdditionalComments';
 import { WhatsAppShareDialog } from './components/WhatsAppShareDialog';
+import { FloatingTextToolbar } from './components/FloatingTextToolbar';
 
 type ViewMode = 'dashboard' | 'editor' | 'preview';
 
@@ -306,6 +307,7 @@ export function App() {
 
       {view === 'editor' && activeRecord && progress && (
         <div className="min-h-screen bg-slate-50 flex flex-col">
+          <FloatingTextToolbar />
           {/* Top sticky action bar */}
           <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white">
             <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
