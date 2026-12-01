@@ -41,6 +41,7 @@ import { Section5ProtocolUnderstanding } from './components/sections/Section5Pro
 import { Section6AdditionalComments } from './components/sections/Section6AdditionalComments';
 import { WhatsAppShareDialog } from './components/WhatsAppShareDialog';
 import { FloatingTextToolbar } from './components/FloatingTextToolbar';
+import { PwaControls } from './components/PwaControls';
 
 type ViewMode = 'dashboard' | 'editor' | 'preview';
 
@@ -233,6 +234,7 @@ export function App() {
 
   return (
     <>
+      <PwaControls blockUpdate={view === 'editor' && isDirty} />
       {toast && (
         <div
           role="status"

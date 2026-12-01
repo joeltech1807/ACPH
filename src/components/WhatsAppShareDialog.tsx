@@ -190,6 +190,7 @@ export const WhatsAppShareDialog: React.FC<Props> = ({ record, onClose, generate
   const shareToChat = async (recipient: Recipient, prebuiltFile?: File) => {
     if (!validPhone(recipient.normalizedPhone)) { setError(`The number for ${recipient.name} must include its country code.`); return; }
     if (sharedRecipientKeys.includes(recipient.key)) return;
+    if (!navigator.onLine) { setError('WhatsApp sharing needs an internet connection. Your locally generated document has not been sent.'); return; }
     if (!window.confirm(`Download the ${format.toUpperCase()} and open a WhatsApp chat with ${recipient.name} (${recipient.phone})? You will attach the downloaded file and press Send in WhatsApp.`)) return;
     const chat = window.open('about:blank', '_blank');
     setBusy(true); setError(''); setNotice('');

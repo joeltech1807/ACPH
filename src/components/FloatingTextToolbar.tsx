@@ -179,6 +179,7 @@ export function FloatingTextToolbar() {
     const context = active ? fieldContext(active) : null;
     const text = active?.value ?? '';
     if (!active || !context || !text.trim()) { setConsentOpen(false); setError('AI enhancement is unavailable for this field or empty text.'); return; }
+    if (!navigator.onLine) { setConsentOpen(false); setError('AI enhancement needs an internet connection. Your local record is unchanged.'); return; }
     setConsentOpen(false); setBusy(true); busyRef.current = true; setError(''); setReview(null);
     try {
       const response = await fetch('/api/ovh-enhance', {
