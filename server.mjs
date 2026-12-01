@@ -7,7 +7,8 @@ const root = fileURLToPath(new URL('.', import.meta.url));
 if (existsSync(join(root, '.env')) && typeof process.loadEnvFile === 'function') {
   try { process.loadEnvFile(join(root, '.env')); } catch { /* provider-supplied environment still works */ }
 }
-const model = 'gpt-6-luna';
+const model = 'Olala-v1.0-summarise';
+const apiBase = 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1';
 const maxRequestBytes = 24 * 1024;
 const fieldSpecs = {
   medical_condition: { label: 'Medical Condition / Diagnosis', width: 283.5, height: 120, font: 4.5 },
@@ -33,9 +34,6 @@ function capacity(spec) {
 }
 
 export async function enhanceText({ fieldKey, text }) {
-  if (!process.env.OPENAI_API_KEY) {
-    return { status: 503, body: { error: 'OpenAI is not configured. Set OPENAI_API_KEY on the backend.' } };
-  }
   if (typeof text !== 'string' || !text.trim() || text.length > 18000) {
     return { status: 400, body: { error: 'Enter non-empty text under 18,000 characters.' } };
   }
@@ -49,62 +47,57 @@ export async function enhanceText({ fieldKey, text }) {
     'If a sentence is ambiguous, preserve its wording instead of guessing. Do not add a disclaimer or commentary.',
     `The destination is “${spec.label}”, an original printed PDF area ${fit.boxWidthPt} by ${fit.boxHeightPt} points, dynamically fitted to about ${fit.maxLines} lines at minimum font size.`,
     `Return a concise version of at most ${fit.maxCharacters} characters and aim for no more than ${fit.maxLines} short lines. Keep explicit line breaks only when useful.`,
-    'Return only a JSON object with one string field named enhancedText.',
+    'Return only the edited text, without analysis, explanation, or markdown.',
   ].join(' ');
 
   try {
-    const response = await fetch('https://api.openai.com/v1/responses', {
+    const headers = { 'content-type': 'application/json' };
+    if (process.env.OVH_AI_ENDPOINTS_ACCESS_TOKEN) headers.authorization = `Bearer ${process.env.OVH_AI_ENDPOINTS_ACCESS_TOKEN}`;
+    const response = await fetch(`${apiBase}/chat/completions`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
+      headers,
       body: JSON.stringify({
         model,
-        store: false,
-        instructions: systemInstruction,
-        input: `Field: ${spec.label}\nText to edit:\n${text}`,
-        max_output_tokens: Math.min(2048, Math.max(256, Math.ceil(fit.maxCharacters * 1.5))),
-        text: {
-          format: {
-            type: 'json_schema', name: 'enhanced_field_text', strict: true,
-            schema: { type: 'object', properties: { enhancedText: { type: 'string' } }, required: ['enhancedText'], additionalProperties: false },
-          },
-        },
+        messages: [
+          { role: 'system', content: systemInstruction },
+          { role: 'user', content: `Field: ${spec.label}\nText to edit:\n${text}` },
+        ],
+        max_tokens: Math.min(2048, Math.max(1024, Math.ceil(fit.maxCharacters * 2))),
+        temperature: 0.1,
+        reasoning_effort: 'low',
       }),
       signal: AbortSignal.timeout(30000),
     });
 
     if (response.status === 429) {
       const data = await response.json().catch(() => ({}));
-      console.error('OpenAI API usage limit response:', data?.error?.code ?? 'rate_limit');
-      return { status: 429, body: { code: 'OPENAI_USAGE_LIMIT', error: 'OpenAI usage limit or rate limit reached. Check your API usage and billing limits. No alternate model was used.' } };
+      console.error('OVH AI Endpoints rate limit response:', data?.error?.code ?? 'rate_limit');
+      return { status: 429, body: { code: 'OVH_RATE_LIMIT', error: 'OVH AI Endpoints free request limit reached. Please wait and try again. No paid model was used.' } };
     }
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
       if (response.status === 401 || response.status === 403) {
-        console.error('OpenAI rejected the backend key or its permissions (HTTP', response.status, ').');
-        return { status: response.status, body: { error: 'OpenAI rejected the backend key or its permissions. Check the OpenAI project and key.' } };
+        console.error('OVH AI Endpoints rejected backend credentials (HTTP', response.status, ').');
+        return { status: response.status, body: { error: 'OVH AI Endpoints rejected the access token. Check OVH_AI_ENDPOINTS_ACCESS_TOKEN on the backend.' } };
       }
       if (response.status === 404) {
-        return { status: 503, body: { error: 'The configured OpenAI model is unavailable to this project.' } };
+        return { status: 503, body: { error: 'The configured OVH model is unavailable.' } };
       }
-      console.error('OpenAI API returned HTTP', response.status, data?.error?.code ?? 'unknown');
-      return { status: 502, body: { error: 'OpenAI could not enhance this text. Please try again later.' } };
+      console.error('OVH AI Endpoints returned HTTP', response.status, data?.error?.code ?? 'unknown');
+      return { status: 502, body: { error: 'OVH could not enhance this text. Please try again later.' } };
     }
 
     const data = await response.json();
-    const raw = data.output?.flatMap((item) => item.content ?? []).find((item) => item.type === 'output_text')?.text?.trim();
-    if (!raw) return { status: 502, body: { error: 'OpenAI returned no suggested text.' } };
-    const parsed = JSON.parse(raw);
-    if (typeof parsed.enhancedText !== 'string' || !parsed.enhancedText.trim()) {
-      return { status: 502, body: { error: 'OpenAI returned an invalid suggestion.' } };
-    }
-    if (parsed.enhancedText.trim().length > fit.maxCharacters) {
+    const enhancedText = data.choices?.[0]?.message?.content?.trim();
+    if (!enhancedText) return { status: 502, body: { error: 'OVH returned no suggested text.' } };
+    if (enhancedText.length > fit.maxCharacters) {
       return { status: 422, body: { error: 'The suggestion exceeded this PDF field’s estimated character capacity. Try again with shorter original text.' } };
     }
-    return { status: 200, body: { enhancedText: parsed.enhancedText.trim(), model } };
+    return { status: 200, body: { enhancedText, model } };
   } catch (error) {
-    if (error?.name === 'TimeoutError') return { status: 504, body: { error: 'OpenAI took too long to respond. Please try again.' } };
-    console.error('OpenAI request failed:', error?.message ?? 'unknown error');
-    return { status: 502, body: { error: 'OpenAI could not be reached. Check the backend connection and try again.' } };
+    if (error?.name === 'TimeoutError') return { status: 504, body: { error: 'OVH took too long to respond. Please try again.' } };
+    console.error('OVH request failed:', error?.message ?? 'unknown error');
+    return { status: 502, body: { error: 'OVH AI Endpoints could not be reached. Check the backend connection and try again.' } };
   }
 }
 
@@ -128,14 +121,14 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://localhost');
   if (url.pathname === '/api/health') {
     if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed.' });
-    return sendJson(res, 200, { ready: Boolean(process.env.OPENAI_API_KEY), model });
+    return sendJson(res, 200, { ready: true, model, authenticated: Boolean(process.env.OVH_AI_ENDPOINTS_ACCESS_TOKEN) });
   }
-  if (url.pathname === '/api/openai-enhance') {
+  if (url.pathname === '/api/ovh-enhance') {
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed.' });
     if (!req.headers['content-type']?.includes('application/json')) return sendJson(res, 415, { error: 'Send JSON only.' });
     try {
       const payload = await readJson(req);
-      if (payload?.consent !== true) return sendJson(res, 403, { error: 'Explicit consent is required before sending text to OpenAI.' });
+      if (payload?.consent !== true) return sendJson(res, 403, { error: 'Explicit consent is required before sending text to OVH AI Endpoints.' });
       const result = await enhanceText(payload);
       return sendJson(res, result.status, result.body);
     } catch (error) {
@@ -154,4 +147,4 @@ const server = createServer(async (req, res) => {
 });
 
 const port = Number(process.env.API_PORT || process.env.PORT || 4174);
-server.listen(port, '0.0.0.0', () => console.log(`ACPH backend listening on ${port}; OpenAI model ${model}`));
+server.listen(port, '0.0.0.0', () => console.log(`ACPH backend listening on ${port}; OVH model ${model}`));
