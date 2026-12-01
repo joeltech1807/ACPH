@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
-import { extname, join, normalize } from 'node:path';
+import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -147,4 +147,6 @@ const server = createServer(async (req, res) => {
 });
 
 const port = Number(process.env.API_PORT || process.env.PORT || 4174);
-server.listen(port, '0.0.0.0', () => console.log(`ACPH backend listening on ${port}; OVH model ${model}`));
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  server.listen(port, '0.0.0.0', () => console.log(`ACPH backend listening on ${port}; OVH model ${model}`));
+}

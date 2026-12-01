@@ -186,7 +186,7 @@ export function FloatingTextToolbar() {
         body: JSON.stringify({ fieldKey: context.key, text, consent: true }),
       });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error ?? 'OVH AI Endpoints could not enhance this text.');
+      if (!response.ok) throw new Error(result.error ?? `OVH AI Endpoints request failed (HTTP ${response.status}).`);
       setReview({ original: text, enhanced: result.enhancedText });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'OVH AI Endpoints could not enhance this text.');
