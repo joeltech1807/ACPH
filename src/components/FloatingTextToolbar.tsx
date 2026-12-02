@@ -1,15 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Check,
-  Copy,
   Download,
   HardDrive,
   LoaderCircle,
   Mic,
   Pause,
   Play,
-  RotateCcw,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -24,9 +21,9 @@ import {
   isModelCachedLocally,
   isModelLoadedInMemory,
   loadLocalWhisperModel,
-  pickSupportedAudioMimeType,
   saveSelectedModelKey,
   transcribeWithLocalWhisper,
+  encodePcm16Wav,
   TRANSCRIPTION_LANGUAGES,
   WHISPER_MODELS,
   type ModelProgressInfo,
@@ -38,7 +35,6 @@ import {
 type Target = HTMLInputElement | HTMLTextAreaElement;
 type FieldContext = { key: string; label: string } | null;
 type RecordingPhase = 'idle' | 'setup' | 'loading_model' | 'recording' | 'paused' | 'transcribing';
-type InsertMode = 'cursor' | 'append' | 'replace';
 
 interface DictationSession {
   id: string;
@@ -48,11 +44,6 @@ interface DictationSession {
   cursorEnd: number;
 }
 
-interface TranscriptionReview {
-  session: DictationSession;
-  transcript: string;
-  device: WhisperDevice;
-}
 
 function applyValueToTarget(target: Target, nextValue: string, caretPos?: number) {
   const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(target), 'value')?.set;
@@ -60,46 +51,11 @@ function applyValueToTarget(target: Target, nextValue: string, caretPos?: number
   target.dispatchEvent(new Event('input', { bubbles: true }));
   if (typeof caretPos === 'number') {
     try {
-      target.focus();
       target.setSelectionRange(caretPos, caretPos);
     } catch {
       /* some input types do not support setSelectionRange */
     }
   }
-}
-
-function insertTranscriptIntoTarget(
-  session: DictationSession,
-  transcript: string,
-  mode: InsertMode,
-) {
-  const { target, cursorStart, cursorEnd } = session;
-  if (!target.isConnected) return;
-  const current = target.value;
-  const clean = transcript.trim();
-  if (!clean) return;
-
-  if (mode === 'replace') {
-    applyValueToTarget(target, clean, clean.length);
-    return;
-  }
-
-  if (mode === 'append' || current.length === 0) {
-    const sep = current && !/\s$/.test(current) ? ' ' : '';
-    const next = `${current}${sep}${clean}`;
-    applyValueToTarget(target, next, next.length);
-    return;
-  }
-
-  const start = Math.min(cursorStart, current.length);
-  const end = Math.min(Math.max(start, cursorEnd), current.length);
-  const before = current.slice(0, start);
-  const after = current.slice(end);
-  const leadSep = before && !/\s$/.test(before) ? ' ' : '';
-  const trailSep = after && !/^\s/.test(after) ? ' ' : '';
-  const next = `${before}${leadSep}${clean}${trailSep}${after}`;
-  const caret = before.length + leadSep.length + clean.length;
-  applyValueToTarget(target, next, caret);
 }
 
 function fieldContext(target: Target): FieldContext {
@@ -148,10 +104,6 @@ export function FloatingTextToolbar() {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [language, setLanguage] = useState('english');
   const [pendingSession, setPendingSession] = useState<DictationSession | null>(null);
-  const [transcriptionReview, setTranscriptionReview] = useState<TranscriptionReview | null>(null);
-  const [insertMode, setInsertMode] = useState<InsertMode>('cursor');
-  const [replaceConfirmed, setReplaceConfirmed] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [statusBanner, setStatusBanner] = useState('');
 
   // Enhance with AI state (kept separate)
@@ -169,12 +121,20 @@ export function FloatingTextToolbar() {
   const [revision, setRevision] = useState(0);
 
   // Recording hardware refs (strictly one active session at a time)
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
   const activeSessionRef = useRef<DictationSession | null>(null);
   const cancelRequestedRef = useRef(false);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const audioWindowRef = useRef<Float32Array[]>([]);
+  const audioWindowSamplesRef = useRef(0);
+  const chunkChainRef = useRef<Promise<void>>(Promise.resolve());
+  const insertionRef = useRef({ start: 0, end: 0, confirmed: '', separator: '' });
+  const syntheticInputRef = useRef(false);
+  const lastTargetValueRef = useRef('');
+  const flushAudioRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     recPhaseRef.current = recPhase;
@@ -203,21 +163,15 @@ export function FloatingTextToolbar() {
 
   const releaseMediaResources = useCallback(() => {
     stopTimer();
-    const mr = mediaRecorderRef.current;
-    if (mr) {
-      mr.ondataavailable = null;
-      mr.onstop = null;
-      mr.onerror = null;
-      if (mr.state !== 'inactive') {
-        try { mr.stop(); } catch { /* ignore */ }
-      }
-      mediaRecorderRef.current = null;
-    }
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getTracks().forEach((track) => track.stop());
       mediaStreamRef.current = null;
     }
     audioChunksRef.current = [];
+    if (processorRef.current) { processorRef.current.disconnect(); processorRef.current.onaudioprocess = null; processorRef.current = null; }
+    if (audioContextRef.current) { void audioContextRef.current.close().catch(() => {}); audioContextRef.current = null; }
+    audioWindowRef.current = [];
+    audioWindowSamplesRef.current = 0;
   }, [stopTimer]);
 
   const reposition = useCallback(() => {
@@ -286,8 +240,31 @@ export function FloatingTextToolbar() {
       setError('');
       requestAnimationFrame(reposition);
     };
-    const onFocus = (event: FocusEvent) => activate(event.target);
-    const onInput = (event: Event) => { if (event.target === targetRef.current) setRevision((n) => n + 1); };
+    const onFocus = (event: FocusEvent) => {
+      if ((recPhaseRef.current === 'recording' || recPhaseRef.current === 'paused')
+        && event.target !== activeSessionRef.current?.target
+        && !(event.target instanceof Element && event.target.closest('[data-floating-toolbar]'))) {
+        mediaStreamRef.current?.getAudioTracks().forEach((track) => { track.enabled = false; });
+        stopTimer(); setRecPhase('paused'); return;
+      }
+      activate(event.target);
+    };
+    const onInput = (event: Event) => {
+      if (event.target !== targetRef.current) return;
+      setRevision((n) => n + 1);
+      const el = event.target as Target;
+      const previous = lastTargetValueRef.current;
+      const next = el.value;
+      let prefix = 0;
+      while (prefix < previous.length && prefix < next.length && previous[prefix] === next[prefix]) prefix += 1;
+      const delta = next.length - previous.length;
+      if (prefix <= insertionRef.current.end) insertionRef.current.end = Math.max(insertionRef.current.start, insertionRef.current.end + delta);
+      lastTargetValueRef.current = next;
+      if (!syntheticInputRef.current && (recPhaseRef.current === 'recording' || recPhaseRef.current === 'paused')) {
+        mediaStreamRef.current?.getAudioTracks().forEach((track) => { track.enabled = false; });
+        stopTimer(); setRecPhase('paused');
+      }
+    };
     const onPointer = (event: PointerEvent) => {
       const node = event.target as Node;
       if (node instanceof Element && (node.closest('[data-floating-toolbar]') || node.closest('[role="dialog"]'))) return;
@@ -311,7 +288,7 @@ export function FloatingTextToolbar() {
       releaseMediaResources();
       restoreTargetSpacing();
     };
-  }, [reposition, releaseMediaResources]);
+  }, [reposition, releaseMediaResources, stopTimer]);
 
   const createSessionForTarget = (el: Target): DictationSession => ({
     id: typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -324,174 +301,108 @@ export function FloatingTextToolbar() {
   });
 
   const beginRecording = async (session: DictationSession, chosenModelKey: WhisperModelKey) => {
-    setError('');
-    setStatusBanner('');
-    setTranscriptionReview(null);
-    setReplaceConfirmed(false);
-    setCopied(false);
-
-    releaseMediaResources();
-    cancelRequestedRef.current = false;
+    setError(''); setStatusBanner(''); releaseMediaResources(); cancelRequestedRef.current = false;
     activeSessionRef.current = session;
-
-    // Ensure local model is loaded in the Web Worker (offline-ready if already cached)
     if (!isModelLoadedInMemory(chosenModelKey)) {
-      setRecPhase('loading_model');
-      setEngineStatus('loading');
-      setEngineMessage('Loading local Whisper model…');
+      setRecPhase('loading_model'); setEngineStatus('loading'); setEngineMessage('Loading local Whisper model?');
       try {
         await loadLocalWhisperModel(chosenModelKey, {
-          onStatus: (status, message, dev) => {
-            setEngineStatus(status);
-            setEngineMessage(message);
-            if (dev) setPreferredDevice(dev);
-          },
-          onProgress: (prog) => setModelProgress(prog),
+          onStatus: (status, message, dev) => { setEngineStatus(status); setEngineMessage(message); if (dev) setPreferredDevice(dev); },
+          onProgress: setModelProgress,
         });
         await refreshModelAvailability();
       } catch (err) {
-        setRecPhase('idle');
-        setEngineStatus('idle');
-        activeSessionRef.current = null;
-        setPendingSession(null);
-        setError(err instanceof Error ? err.message : 'Failed to load local Whisper model.');
-        return;
+        setRecPhase('idle'); setEngineStatus('idle'); activeSessionRef.current = null;
+        setError(err instanceof Error ? err.message : 'Failed to load local Whisper model.'); return;
       }
     }
-
-    if (cancelRequestedRef.current) {
-      setRecPhase('idle');
-      activeSessionRef.current = null;
-      return;
-    }
-
+    if (cancelRequestedRef.current) return;
     let stream: MediaStream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch {
-      setRecPhase('idle');
-      setPendingSession(null);
-      activeSessionRef.current = null;
-      setError('Microphone permission was denied or unavailable.');
-      return;
-    }
-
-    const mimeType = pickSupportedAudioMimeType();
-    let recorder: MediaRecorder;
-    try {
-      recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 32000 })
-        : new MediaRecorder(stream, { audioBitsPerSecond: 32000 });
-    } catch {
-      recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-    }
-
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }); }
+    catch { setRecPhase('idle'); activeSessionRef.current = null; setError('Microphone permission was denied or unavailable.'); return; }
     mediaStreamRef.current = stream;
-    mediaRecorderRef.current = recorder;
-    audioChunksRef.current = [];
-
-    recorder.ondataavailable = (event: BlobEvent) => {
-      if (event.data && event.data.size > 0) {
-        audioChunksRef.current.push(event.data);
+    const AudioContextCtor = window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioContextCtor) { stream.getTracks().forEach((track) => track.stop()); setRecPhase('idle'); setError('Web Audio is not supported in this browser.'); return; }
+    const ctx = new AudioContextCtor(); audioContextRef.current = ctx;
+    await ctx.resume();
+    const source = ctx.createMediaStreamSource(stream);
+    const processor = ctx.createScriptProcessor(4096, 1, 1); processorRef.current = processor;
+    const ratio = ctx.sampleRate / 16000;
+    const windowSeconds = 2.0;
+    const windowSamples = Math.floor(16000 * windowSeconds);
+    const insertAt = session.cursorStart;
+    const initial = session.target.value;
+    lastTargetValueRef.current = initial;
+    const before = initial.slice(0, insertAt);
+    const after = initial.slice(insertAt);
+    const separator = before && !/\s$/.test(before) ? ' ' : '';
+    insertionRef.current = { start: insertAt + separator.length, end: insertAt + separator.length, confirmed: '', separator };
+    if (!session.target.isConnected || document.activeElement !== session.target) {
+      session.target.focus();
+      try { session.target.setSelectionRange(insertAt, session.cursorEnd); } catch { /* supported text controls only */ }
+    }
+    if (separator) {
+      applyValueToTarget(session.target, before + separator + after, insertAt + separator.length);
+    }
+    const appendWindow = (pcm: Float32Array) => {
+      const blob = encodePcm16Wav(pcm, 16000);
+      const chunkId = `${session.id}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`;
+      chunkChainRef.current = chunkChainRef.current.then(async () => {
+        if (cancelRequestedRef.current || !activeSessionRef.current) return;
+        setEngineStatus('transcribing'); setEngineMessage('Processing live audio?');
+        const result = await transcribeWithLocalWhisper(blob, { sessionId: chunkId, modelKey: chosenModelKey, language,
+          onStatus: (status, message, dev) => { setEngineStatus(status); setEngineMessage(message); if (dev) setPreferredDevice(dev); } });
+        if (!result.text.trim() || cancelRequestedRef.current) return;
+        const targetEl = session.target;
+        if (!targetEl.isConnected || activeSessionRef.current?.target !== targetEl) return;
+        const insertion = insertionRef.current;
+        const value = targetEl.value;
+        const fragment = result.text.trim().replace(/\s+/g, ' ');
+        const lead = insertion.confirmed ? ' ' : '';
+        const next = value.slice(0, insertion.end) + lead + fragment + value.slice(insertion.end);
+        syntheticInputRef.current = true;
+        applyValueToTarget(targetEl, next, insertion.end + lead.length + fragment.length);
+        lastTargetValueRef.current = next;
+        insertion.confirmed += lead + fragment;
+        insertion.end += lead.length + fragment.length;
+        syntheticInputRef.current = false;
+        setEngineStatus('ready'); setEngineMessage(`Live ? ${result.device.toUpperCase()}`);
+      }).catch((err) => { setEngineMessage('Audio is buffered while Whisper catches up.'); setError(err instanceof Error ? err.message : 'Live transcription failed.'); });
+    };
+    flushAudioRef.current = () => {
+      if (audioWindowSamplesRef.current < 2400) return;
+      const all = new Float32Array(audioWindowSamplesRef.current); let offset = 0;
+      for (const part of audioWindowRef.current) { all.set(part, offset); offset += part.length; }
+      audioWindowRef.current = []; audioWindowSamplesRef.current = 0; appendWindow(all);
+    };
+    let resampleCarry = 0;
+    processor.onaudioprocess = (event) => {
+      if (recPhaseRef.current !== 'recording' || cancelRequestedRef.current) return;
+      const input = event.inputBuffer.getChannelData(0);
+      const outLen = Math.floor((input.length - resampleCarry) / ratio);
+      const out = new Float32Array(outLen);
+      for (let i = 0; i < outLen; i++) out[i] = input[Math.min(input.length - 1, Math.floor((i + resampleCarry) * ratio))];
+      resampleCarry = (resampleCarry + outLen * ratio) % 1;
+      let energy = 0; for (let i = 0; i < out.length; i++) energy += out[i] * out[i];
+      const voiced = out.length > 0 && Math.sqrt(energy / out.length) > 0.003;
+      if (!voiced && audioWindowSamplesRef.current === 0) return;
+      audioWindowRef.current.push(out); audioWindowSamplesRef.current += out.length;
+      if (audioWindowSamplesRef.current >= windowSamples) {
+        const all = new Float32Array(audioWindowSamplesRef.current); let offset = 0;
+        for (const part of audioWindowRef.current) { all.set(part, offset); offset += part.length; }
+        appendWindow(all); audioWindowRef.current = []; audioWindowSamplesRef.current = 0;
       }
     };
-
-    recorder.onerror = () => {
-      releaseMediaResources();
-      activeSessionRef.current = null;
-      setRecPhase('idle');
-      setError('Audio recording encountered an error. Please try again.');
-    };
-
-    recorder.onstop = async () => {
-      const capturedChunks = [...audioChunksRef.current];
-      const capturedMime = recorder.mimeType || mimeType || 'audio/webm';
-      const finishedSession = activeSessionRef.current;
-
-      stopTimer();
-      if (mediaStreamRef.current) {
-        mediaStreamRef.current.getTracks().forEach((track) => track.stop());
-        mediaStreamRef.current = null;
-      }
-      mediaRecorderRef.current = null;
-      audioChunksRef.current = [];
-
-      if (cancelRequestedRef.current || !finishedSession) {
-        activeSessionRef.current = null;
-        setRecPhase('idle');
-        return;
-      }
-
-      const audioBlob = new Blob(capturedChunks, { type: capturedMime });
-      if (audioBlob.size < 256) {
-        activeSessionRef.current = null;
-        setRecPhase('idle');
-        setError('No audio was captured. Please speak clearly and try again.');
-        return;
-      }
-
-      setRecPhase('transcribing');
-      setEngineStatus('transcribing');
-      setEngineMessage('Transcribing locally…');
-
-      try {
-        const result = await transcribeWithLocalWhisper(audioBlob, {
-          sessionId: finishedSession.id,
-          modelKey: chosenModelKey,
-          language,
-          onStatus: (status, message, dev) => {
-            setEngineStatus(status);
-            setEngineMessage(message);
-            if (dev) setPreferredDevice(dev);
-          },
-        });
-
-        if (cancelRequestedRef.current) return;
-
-        setPendingSession(null);
-        activeSessionRef.current = null;
-        setRecPhase('idle');
-        setEngineStatus('ready');
-
-        if (!result.text) {
-          setError('No spoken words were detected in the recording. Please try again.');
-          return;
-        }
-
-        const hasExisting = finishedSession.target.value.trim().length > 0;
-        setInsertMode(hasExisting ? 'cursor' : 'append');
-        setReplaceConfirmed(false);
-        setStatusBanner('Transcription completed');
-        window.setTimeout(() => setStatusBanner(''), 3000);
-        setTranscriptionReview({
-          session: finishedSession,
-          transcript: result.text,
-          device: result.device,
-        });
-      } catch (cause) {
-        if (cancelRequestedRef.current) return;
-        setPendingSession(null);
-        activeSessionRef.current = null;
-        setRecPhase('idle');
-        setEngineStatus('idle');
-        setError(cause instanceof Error ? cause.message : 'Local Whisper transcription failed.');
-      }
-    };
-
-    setPendingSession(null);
-    setElapsedSec(0);
-    setRecPhase('recording');
-    recorder.start(1000);
-    timerRef.current = window.setInterval(() => {
-      setElapsedSec((prev) => prev + 1);
-    }, 1000);
+    source.connect(processor); processor.connect(ctx.destination);
+    setPendingSession(null); setElapsedSec(0); setRecPhase('recording');
+    timerRef.current = window.setInterval(() => setElapsedSec((prev) => prev + 1), 1000);
   };
 
   const handleDictateClick = async () => {
     const active = targetRef.current;
     if (!active) return;
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setError('Audio recording (MediaRecorder) is not supported in this browser.');
+    if (!navigator.mediaDevices?.getUserMedia || !(window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)) {
+      setError('Live audio capture is not supported in this browser.');
       return;
     }
     setError('');
@@ -538,28 +449,32 @@ export function FloatingTextToolbar() {
   };
 
   const pauseRecording = () => {
-    const mr = mediaRecorderRef.current;
-    if (!mr || mr.state !== 'recording') return;
-    mr.pause();
+    if (recPhaseRef.current !== 'recording') return;
+    mediaStreamRef.current?.getAudioTracks().forEach((track) => { track.enabled = false; });
     stopTimer();
     setRecPhase('paused');
   };
 
   const resumeRecording = () => {
-    const mr = mediaRecorderRef.current;
-    if (!mr || mr.state !== 'paused') return;
-    mr.resume();
+    if (recPhaseRef.current !== 'paused') return;
+    mediaStreamRef.current?.getAudioTracks().forEach((track) => { track.enabled = true; });
     setRecPhase('recording');
     timerRef.current = window.setInterval(() => {
       setElapsedSec((prev) => prev + 1);
     }, 1000);
   };
 
-  const stopAndTranscribe = () => {
-    const mr = mediaRecorderRef.current;
-    if (!mr || mr.state === 'inactive') return;
-    cancelRequestedRef.current = false;
-    mr.stop();
+  const stopAndTranscribe = async () => {
+    if (!activeSessionRef.current) return;
+    setRecPhase('transcribing');
+    if (processorRef.current) processorRef.current.onaudioprocess = null;
+    flushAudioRef.current?.();
+    await chunkChainRef.current;
+    releaseMediaResources();
+    activeSessionRef.current = null;
+    setEngineStatus('ready'); setEngineMessage('Dictation complete');
+    setStatusBanner('Dictation completed'); window.setTimeout(() => setStatusBanner(''), 2500);
+    setRecPhase('idle');
   };
 
   const cancelDictation = () => {
@@ -599,11 +514,9 @@ export function FloatingTextToolbar() {
   const text = target?.value ?? '';
   const context = target ? fieldContext(target) : null;
   const identity = !!target && /patient-name|address/i.test(`${target.id} ${target.getAttribute('aria-label') ?? ''} ${target.labels?.[0]?.textContent ?? ''}`);
-  if (!target && !transcriptionReview && recPhase === 'idle' && !settingsOpen) return null;
+  if (!target && recPhase === 'idle' && !settingsOpen) return null;
 
   const isActiveRecording = recPhase === 'recording' || recPhase === 'paused';
-  const targetHasExistingText = (transcriptionReview?.session.target.value.trim().length ?? 0) > 0;
-  const canInsertTranscript = !!transcriptionReview?.transcript.trim() && (insertMode !== 'replace' || replaceConfirmed);
 
   return createPortal(<>
     {target && (
@@ -817,119 +730,6 @@ export function FloatingTextToolbar() {
                   {isDownloadingModel ? 'Downloading…' : `Download ${WHISPER_MODELS[modelKey].approxSize} & Record`}
                 </button>
               )}
-            </div>
-          </div>
-        </div>
-      </div>,
-      document.body,
-    )}
-
-    {/* VOICE TRANSCRIPTION Review Modal */}
-    {transcriptionReview && createPortal(
-      <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/50 p-4" role="dialog" aria-modal="true" aria-labelledby="voice-review-title">
-        <div className="w-full max-w-2xl rounded-xl bg-white p-5 shadow-2xl">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <h2 id="voice-review-title" className="text-base font-bold uppercase tracking-wide text-slate-900">
-                VOICE TRANSCRIPTION
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500">
-                Target: {transcriptionReview.session.targetLabel} · Local Whisper ({WHISPER_MODELS[modelKey].key.toUpperCase()} · {transcriptionReview.device.toUpperCase()})
-              </p>
-            </div>
-            <button type="button" onClick={() => setTranscriptionReview(null)} aria-label="Cancel" className="rounded p-2 hover:bg-slate-100">
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-
-          <div className="mt-4">
-            <label htmlFor="voice-transcript-preview" className="block text-xs font-semibold uppercase text-slate-600 mb-1">
-              Verbatim Transcript (Editable)
-            </label>
-            <textarea
-              id="voice-transcript-preview"
-              rows={5}
-              value={transcriptionReview.transcript}
-              onChange={(e) => setTranscriptionReview((prev) => prev ? { ...prev, transcript: e.target.value } : null)}
-              className="w-full rounded-md border border-slate-300 p-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
-            />
-          </div>
-
-          {targetHasExistingText && (
-            <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
-              <div className="text-xs font-semibold text-slate-700">
-                Existing text detected in “{transcriptionReview.session.targetLabel}”. Choose how to insert:
-              </div>
-              <div className="flex flex-wrap gap-3 text-xs text-slate-800">
-                <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input type="radio" name="voice-insert-mode" checked={insertMode === 'cursor'} onChange={() => { setInsertMode('cursor'); setReplaceConfirmed(false); }} />
-                  Insert at cursor
-                </label>
-                <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input type="radio" name="voice-insert-mode" checked={insertMode === 'append'} onChange={() => { setInsertMode('append'); setReplaceConfirmed(false); }} />
-                  Append to existing text
-                </label>
-                <label className="inline-flex items-center gap-1.5 cursor-pointer text-red-700 font-medium">
-                  <input type="radio" name="voice-insert-mode" checked={insertMode === 'replace'} onChange={() => setInsertMode('replace')} />
-                  Replace existing text
-                </label>
-              </div>
-              {insertMode === 'replace' && (
-                <label className="flex items-center gap-2 pt-1 text-xs font-medium text-red-800 cursor-pointer">
-                  <input type="checkbox" checked={replaceConfirmed} onChange={(e) => setReplaceConfirmed(e.target.checked)} />
-                  Confirm overwriting existing text in this field
-                </label>
-              )}
-            </div>
-          )}
-
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(transcriptionReview.transcript).then(() => {
-                    setCopied(true);
-                    window.setTimeout(() => setCopied(false), 2000);
-                  });
-                }}
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                {copied ? 'Copied' : 'Copy Text'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const freshSession = createSessionForTarget(transcriptionReview.session.target);
-                  setTranscriptionReview(null);
-                  void beginRecording(freshSession, modelKey);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Retry Recording
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setTranscriptionReview(null)}
-                className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={!canInsertTranscript}
-                onClick={() => {
-                  insertTranscriptIntoTarget(transcriptionReview.session, transcriptionReview.transcript, insertMode);
-                  setTranscriptionReview(null);
-                }}
-                className="rounded-md bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                Insert into Textbox
-              </button>
             </div>
           </div>
         </div>
