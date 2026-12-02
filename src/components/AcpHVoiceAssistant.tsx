@@ -1,0 +1,358 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AudioLines, Bot, Check, ChevronDown, ChevronRight, CircleHelp, Mic, MicOff, Minimize2, Pause, Play, RotateCcw, Send, Square, Undo2, X } from 'lucide-react';
+import type { HealingRecord, SectionId } from '../types/healingRecord';
+import { SECTIONS } from '../types/healingRecord';
+import { getRecordProgress } from '../utils/recordFactory';
+import { getAssistantModelCache, loadAssistantModel, transcribeAssistantAudio, understandAssistantAnswer, type AssistantModelName, type AssistantModelProgress } from '../utils/assistantModels';
+
+type UpdateRecord = (updater: (record: HealingRecord) => HealingRecord) => void;
+type Candidate = { path: string; key: string; label: string; value: string; group: string };
+type ProposedEdit = { path: string; value: string; source: string; label: string; before: string; override?: boolean };
+type Message = { role: 'assistant' | 'user'; text: string };
+const SECTION_KEYS: Record<SectionId, keyof HealingRecord> = {
+  1: 'patientSection', 2: 'scanningSheets', 3: 'primaryFeedback', 4: 'continuationSheets', 5: 'protocolRows', 6: 'additionalComments',
+};
+const SKIP_KEYS = new Set(['id', 'createdAt', 'updatedAt', 'status', 'attachments', 'signatureOfPatient', 'signatureOfPatientImage', 'signatureOfHealer']);
+const QUESTION_OVERRIDES: Record<string, string> = {
+  patientName: "What is the patient's full name?", age: "How old is the patient?", gender: "What is the patient's gender?",
+  maritalStatus: "What is the patient's marital status?", medicalConditionDiagnosis: "What is the patient's main medical condition or diagnosis?",
+  symptom1: 'What is the first symptom or difficulty the patient experiences?', symptom2: 'What other symptom would you like to record?',
+  symptom3: 'Is there another symptom to include?', symptom4: 'Would you like to add one more symptom?',
+};
+
+function humanize(value: string) {
+  return value.replace(/\[\d+\]/g, '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^./, (ch) => ch.toUpperCase());
+}
+function titleFor(path: string) { return path.split('.').map((part) => humanize(part)).filter(Boolean).join(' · '); }
+function getAtPath(root: unknown, path: string): unknown {
+  return path.replace(/\[(\d+)\]/g, '.$1').split('.').reduce<unknown>((value, key) => value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined, root);
+}
+function setAtPath(root: HealingRecord, path: string, value: string): HealingRecord {
+  const parts = path.replace(/\[(\d+)\]/g, '.$1').split('.');
+  const clone = structuredClone(root) as unknown as Record<string, unknown>;
+  let cursor = clone;
+  let source: Record<string, unknown> = clone;
+  for (const part of parts.slice(0, -1)) {
+    const child = source[part];
+    const next = Array.isArray(child) ? [...child] : { ...(child as Record<string, unknown>) };
+    source[part] = next; source = next as unknown as Record<string, unknown>;
+  }
+  cursor = source; cursor[parts.at(-1)!] = value;
+  return clone as unknown as HealingRecord;
+}
+function collectCandidates(root: unknown, prefix: string, group: string, output: Candidate[], includeFilled = false) {
+  if (Array.isArray(root)) {
+    root.forEach((value, index) => collectCandidates(value, `${prefix}[${index}]`, group, output, includeFilled)); return;
+  }
+  if (!root || typeof root !== 'object') return;
+  for (const [key, value] of Object.entries(root as Record<string, unknown>)) {
+    if (SKIP_KEYS.has(key) || key.startsWith('declaration') || /signature|image/i.test(key)) continue;
+    const path = prefix ? `${prefix}.${key}` : key;
+    if (typeof value === 'string') {
+      if (value.trim() && !includeFilled) continue;
+      // Scanning ratings and numeric scales require explicit values; these remain interviewable.
+      output.push({ path, key, label: titleFor(path.replace(/^patientSection\./, '')), value, group });
+    } else if (Array.isArray(value) || (value && typeof value === 'object')) collectCandidates(value, path, group, output, includeFilled);
+  }
+}
+function getCandidates(record: HealingRecord, section: SectionId, includeFilled = false) {
+  const output: Candidate[] = [];
+  const key = SECTION_KEYS[section];
+  collectCandidates(record[key], String(key), SECTIONS.find((item) => item.id === section)?.shortTitle ?? '', output, includeFilled);
+  return output;
+}
+function parseJson(text: string): unknown {
+  const start = text.indexOf('{'); const end = text.lastIndexOf('}');
+  if (start < 0 || end <= start) throw new Error('The local model returned an unreadable answer. Please try again or type your response.');
+  return JSON.parse(text.slice(start, end + 1));
+}
+function validateValue(candidate: Candidate, raw: unknown, transcript: string): string | null {
+  if (typeof raw !== 'string') return null;
+  let value = raw.trim(); if (!value || value.length > 1800) return null;
+  const key = candidate.key.toLowerCase();
+  if (key === 'gender') {
+    const normalized = value.toLowerCase(); if (normalized === 'm' || normalized === 'male') return 'M'; if (normalized === 'f' || normalized === 'female') return 'F'; if (normalized === 'other') return 'Other'; return null;
+  }
+  if (key === 'maritalstatus') {
+    const normalized = value.toLowerCase(); if (normalized === 'single') return 'SINGLE'; if (normalized === 'married') return 'MARRIED'; if (normalized === 'others' || normalized === 'other') return 'OTHERS'; return null;
+  }
+  if (/^(energy|activation)(before|after)$/i.test(candidate.key)) {
+    if (!/\b[UONCD]\b/i.test(transcript)) return null;
+    const code = value.toUpperCase(); return ['U', 'O', 'N', 'C', 'D'].includes(code) ? code : null;
+  }
+  if (/^scales\[\d+\]$/.test(candidate.path.split('.').at(-1) ?? '')) {
+    const number = Number(value); return Number.isInteger(number) && number >= 0 && number <= 10 ? String(number) : null;
+  }
+  if (key === 'age' || key === 'totalnoofhealings') {
+    const number = Number(value); return Number.isInteger(number) && number >= 0 && number <= 130 ? String(number) : null;
+  }
+  if (key === 'ishealingstillcontinued') {
+    const normalized = value.toUpperCase(); return normalized === 'YES' || normalized === 'NO' ? normalized : null;
+  }
+  if (key.endsWith('date') || key.includes('date')) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value))) return null;
+    if (new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) !== value) return null;
+  }
+  return value;
+}
+
+export interface AcpHVoiceAssistantProps {
+  record: HealingRecord;
+  section: SectionId;
+  onSectionChange: (section: SectionId) => void;
+  onUpdateRecord: UpdateRecord;
+}
+
+export function AcpHVoiceAssistant({ record, section, onSectionChange, onUpdateRecord }: AcpHVoiceAssistantProps) {
+  const [open, setOpen] = useState(false);
+  const [minimized, setMinimized] = useState(false);
+  const [cache, setCache] = useState({ asr: false, chat: false });
+  const [phase, setPhase] = useState<'welcome' | 'loading' | 'ready' | 'interview' | 'listening' | 'processing' | 'paused'>('welcome');
+  const [progress, setProgress] = useState<AssistantModelProgress | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [error, setError] = useState('');
+  const [recording, setRecording] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [updates, setUpdates] = useState<string[]>([]);
+  const [proposal, setProposal] = useState<ProposedEdit[] | null>(null);
+  const [lastTranscript, setLastTranscript] = useState('');
+  const [undoEntries, setUndoEntries] = useState<ProposedEdit[]>([]);
+  const [textInput, setTextInput] = useState('');
+  const mediaRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const audioPartsRef = useRef<Blob[]>([]);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const conversationRef = useRef<Message[]>([]);
+  const currentQuestionRef = useRef<Candidate | null>(null);
+  const skippedPathsRef = useRef(new Set<string>());
+  const correctionPathRef = useRef<string | null>(null);
+  const modelReadyRef = useRef({ asr: false, chat: false });
+  const latestRecordRef = useRef(record);
+  latestRecordRef.current = record;
+  const recordProgress = useMemo(() => getRecordProgress(record), [record]);
+
+  useEffect(() => { if (open) void getAssistantModelCache().then(setCache); }, [open]);
+  useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, open]);
+  useEffect(() => () => { mediaRef.current?.stop(); streamRef.current?.getTracks().forEach((track) => track.stop()); speechSynthesis.cancel(); }, []);
+
+  const appendMessage = useCallback((message: Message) => {
+    conversationRef.current = [...conversationRef.current, message].slice(-20);
+    setMessages(conversationRef.current);
+  }, []);
+
+  const speak = useCallback((text: string) => {
+    if (muted || !('speechSynthesis' in window)) return;
+    speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.rate = 0.96; utterance.pitch = 1.02;
+    speechSynthesis.speak(utterance);
+  }, [muted]);
+
+  const announce = useCallback((text: string) => { appendMessage({ role: 'assistant', text }); speak(text); }, [appendMessage, speak]);
+
+  const findNext = useCallback((from: HealingRecord, fromSection: SectionId) => {
+    for (let sectionId = fromSection; sectionId <= 6; sectionId = (sectionId + 1) as SectionId) {
+      const candidate = getCandidates(from, sectionId).find((field) => !skippedPathsRef.current.has(field.path));
+      if (candidate) return { candidate, section: sectionId as SectionId };
+    }
+    return null;
+  }, []);
+
+  const askNext = useCallback((from: HealingRecord, fromSection: SectionId, greeting = false) => {
+    const next = findNext(from, fromSection);
+    if (!next) { currentQuestionRef.current = null; announce('The interviewable text fields are complete. Please review the form before saving or exporting it.'); return; }
+    if (next.section !== fromSection) {
+      onSectionChange(next.section);
+      announce(`${SECTIONS.find((item) => item.id === fromSection)?.shortTitle} is complete. Let's continue with ${SECTIONS.find((item) => item.id === next.section)?.shortTitle}.`);
+    }
+    currentQuestionRef.current = next.candidate;
+    const questionText = QUESTION_OVERRIDES[next.candidate.key] ?? `What would you like to enter for ${next.candidate.label.toLowerCase()}?`;
+    announce(greeting ? `Hello! I'm your ACPH assistant. Let's complete the healing record together. ${questionText}` : questionText);
+  }, [announce, findNext, onSectionChange]);
+
+  const updateProgress = (progressInfo: AssistantModelProgress) => setProgress(progressInfo);
+  const startInterview = async () => {
+    setError(''); setPhase('loading');
+    try {
+      await navigator.storage?.persist?.().catch(() => false);
+      if (!modelReadyRef.current.asr) { await loadAssistantModel('asr', updateProgress); modelReadyRef.current.asr = true; }
+      setCache((value) => ({ ...value, asr: true }));
+      if (!modelReadyRef.current.chat) { await loadAssistantModel('chat', updateProgress); modelReadyRef.current.chat = true; }
+      setCache({ asr: true, chat: true }); setPhase('interview');
+      conversationRef.current = []; setMessages([]);
+      skippedPathsRef.current.clear();
+      askNext(latestRecordRef.current, section, true);
+    } catch (cause) {
+      setPhase('welcome'); setError(cause instanceof Error ? cause.message : 'The on-device models could not be loaded.');
+    }
+  };
+
+  const applyUpdates = (edits: ProposedEdit[]) => {
+    if (!edits.length) return latestRecordRef.current;
+    const applied = edits.map((edit) => ({ ...edit, before: String(getAtPath(latestRecordRef.current, edit.path) ?? '') }));
+    let predicted = latestRecordRef.current;
+    onUpdateRecord((previous) => {
+      let next = previous;
+      for (const edit of applied) if (getAtPath(next, edit.path) === '' || edit.override) next = setAtPath(next, edit.path, edit.value);
+      predicted = next;
+      return next;
+    });
+    const actuallyNew = applied.filter((edit) => edit.before === '' || edit.override);
+    if (!actuallyNew.length) { announce('That field has changed since I heard the answer, so I left it untouched.'); return predicted; }
+    setUndoEntries((old) => [...old, ...actuallyNew].slice(-12));
+    setUpdates(actuallyNew.map((edit) => `${edit.label} updated`));
+    window.setTimeout(() => setUpdates([]), 4200);
+    for (const edit of actuallyNew) appendMessage({ role: 'assistant', text: `${edit.label} updated.` });
+    latestRecordRef.current = predicted;
+    return predicted;
+  };
+
+  const undoLast = () => {
+    const edit = undoEntries.at(-1); if (!edit) return;
+    onUpdateRecord((previous) => getAtPath(previous, edit.path) === edit.value ? setAtPath(previous, edit.path, edit.before) : previous);
+    setUndoEntries((old) => old.slice(0, -1));
+    appendMessage({ role: 'assistant', text: `Undid the assistant's update to ${edit.label}.` });
+  };
+
+  const processAnswer = async (transcript: string) => {
+    const clean = transcript.trim(); if (!clean) return;
+    setLastTranscript(clean); appendMessage({ role: 'user', text: clean }); setPhase('processing'); setError('');
+    const userCommand = clean.toLowerCase();
+    if (/\b(repeat|say that again)\b/.test(userCommand)) {
+      const recent = [...conversationRef.current].reverse().find((message) => message.role === 'assistant');
+      if (recent) { announce(recent.text); setPhase('interview'); return; }
+    }
+    if (/\b(pause interview|pause)\b/.test(userCommand)) { speechSynthesis.cancel(); setPhase('paused'); announce('Interview paused. Resume when you are ready.'); return; }
+    if (/\b(skip|next question)\b/.test(userCommand)) {
+      if (currentQuestionRef.current) skippedPathsRef.current.add(currentQuestionRef.current.path);
+      setPhase('interview'); askNext(latestRecordRef.current, section); return;
+    }
+    if (/\b(go back|correct|change|update|fix)\b/.test(userCommand) && !correctionPathRef.current) {
+      const completed = getCandidates(latestRecordRef.current, section, true).filter((item) => item.value.trim());
+      const match = completed.find((item) => userCommand.includes(item.key.toLowerCase()) || userCommand.includes(item.label.toLowerCase()));
+      const fallback = /\b(go back)\b/.test(userCommand) ? undoEntries.at(-1) : undefined;
+      const chosenPath = match?.path ?? fallback?.path;
+      if (chosenPath) {
+        correctionPathRef.current = chosenPath;
+        const targetField = completed.find((item) => item.path === chosenPath);
+        const label = targetField?.label ?? fallback?.label ?? 'that answer';
+        currentQuestionRef.current = targetField ?? null;
+        announce(`What should I change ${label.toLowerCase()} to?`); setPhase('interview'); return;
+      }
+      if (/\b(go back|correct|change|update|fix)\b/.test(userCommand)) { announce('Which field would you like to correct?'); setPhase('interview'); return; }
+    }
+    if (/\b(what have we completed|show me what|summary so far)\b/.test(userCommand)) {
+      const summary = getCandidates(latestRecordRef.current, section).filter((item) => item.value.trim()).slice(0, 8).map((item) => `${item.label}: ${item.value}`).join('. ');
+      announce(summary || 'There are no completed answers in this section yet.'); setPhase('interview'); return;
+    }
+    const candidates = getCandidates(latestRecordRef.current, section, Boolean(correctionPathRef.current));
+    const active = currentQuestionRef.current;
+    const history = conversationRef.current.slice(-8).map((item) => `${item.role}: ${item.text}`).join('\n');
+    const prompt = `You are the private on-device ACPH form answer interpreter. Never diagnose, invent, or rewrite medical facts. Return ONLY valid JSON: {"reply":"short acknowledgement only, no next question","updates":[{"field_path":"exact candidate path","value":"verbatim concise value","confidence":0.0}],"needs_clarification":false}. You may update only candidates listed below, only when the user explicitly supplied that fact. Preserve medical meaning and spoken values. For scanning fields, only use an explicit U/O/N/C/D code from the transcript. For a missing or ambiguous answer, return no update and ask one short clarification. Keep original clinical details; do not guess dates or ratings.\nCurrent question: ${active?.label ?? 'Tell me what you would like to add to this section.'}\nCandidates: ${JSON.stringify(candidates.map(({ path, key, label }) => ({ path, key, label })))}\nRecent conversation:\n${history}\nLatest user answer: ${clean}`;
+    try {
+      const raw = await understandAssistantAnswer(prompt, updateProgress);
+      const response = parseJson(raw) as { reply?: unknown; updates?: unknown; needs_clarification?: unknown };
+      if (!Array.isArray(response.updates)) throw new Error('I could not safely interpret that answer. Please rephrase it or type it.');
+      const validated: ProposedEdit[] = [];
+      for (const update of response.updates) {
+        if (!update || typeof update !== 'object') continue;
+        const item = update as Record<string, unknown>;
+        const candidate = candidates.find((option) => option.path === item.field_path);
+        const confidence = typeof item.confidence === 'number' ? item.confidence : 0;
+        if (!candidate || confidence < 0.8 || (correctionPathRef.current && candidate.path !== correctionPathRef.current)) continue;
+        const value = validateValue(candidate, item.value, clean);
+        if (!value) continue;
+        const current = String(getAtPath(latestRecordRef.current, candidate.path) ?? '');
+        const override = correctionPathRef.current === candidate.path;
+        if (current.trim() && !override) continue;
+        validated.push({ path: candidate.path, value, source: clean, label: candidate.label, before: current, override });
+      }
+      const longSummary = validated.some((edit) => /medicalCondition|symptom|feedback/i.test(edit.path) && edit.source.length > edit.value.length + 45);
+      const predicted = longSummary ? latestRecordRef.current : applyUpdates(validated);
+      if (validated.some((edit) => edit.override)) correctionPathRef.current = null;
+      const reply = typeof response.reply === 'string' ? response.reply.slice(0, 240) : '';
+      const next = correctionPathRef.current ? undefined : findNext(predicted, section);
+      if (longSummary) {
+        announce('I have a concise suggestion for the clinical details. Please review it before I add it to the record.');
+      } else if (next && next.candidate.path !== active?.path) {
+        currentQuestionRef.current = next.candidate;
+        if (next.section !== section) onSectionChange(next.section);
+        const nextQuestion = QUESTION_OVERRIDES[next.candidate.key] ?? `What would you like to enter for ${next.candidate.label.toLowerCase()}?`;
+        const sectionNotice = next.section !== section ? `Let's continue with ${SECTIONS.find((item) => item.id === next.section)?.shortTitle}.` : '';
+        announce([reply, sectionNotice, nextQuestion].filter(Boolean).join(' '));
+      } else if (reply) announce(reply);
+      else if (!validated.length && response.needs_clarification !== true) announce('I could not identify a safe field update. Could you say that another way?');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The local assistant could not understand that answer.');
+      announce('I could not safely interpret that. Please try once more or type your answer.');
+    } finally { setPhase('interview'); }
+  };
+
+  const startListening = async () => {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') { setError('Microphone capture is not supported here. You can type your answer instead.'); return; }
+    try {
+      speechSynthesis.cancel();
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+      streamRef.current = stream; audioPartsRef.current = [];
+      const recorder = new MediaRecorder(stream); mediaRef.current = recorder;
+      recorder.ondataavailable = (event) => { if (event.data.size) audioPartsRef.current.push(event.data); };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((track) => track.stop()); streamRef.current = null; setRecording(false); setPhase('processing');
+        const blob = new Blob(audioPartsRef.current, { type: recorder.mimeType || 'audio/webm' });
+        try { const transcript = await transcribeAssistantAudio(blob, updateProgress); await processAnswer(transcript); }
+        catch (cause) { setPhase('interview'); setError(cause instanceof Error ? cause.message : 'Local speech recognition failed.'); }
+      };
+      recorder.start(250); setRecording(true); setPhase('listening'); setError('');
+    } catch { setError('Microphone permission was denied or unavailable. Type your answer to continue.'); setPhase('interview'); }
+  };
+  const stopListening = () => { if (mediaRef.current?.state === 'recording') mediaRef.current.stop(); };
+  const submitText = async (event: React.FormEvent) => { event.preventDefault(); const text = textInput.trim(); if (!text) return; setTextInput(''); await processAnswer(text); };
+  const repeatQuestion = () => { const last = [...conversationRef.current].reverse().find((item) => item.role === 'assistant'); if (last) { speak(last.text); } };
+  const nextSection = () => {
+    const next = Math.min(6, section + 1) as SectionId; onSectionChange(next); askNext(latestRecordRef.current, next);
+  };
+  return <>
+    {!open && <button type="button" onClick={() => { setOpen(true); setMinimized(false); }} className="no-print fixed right-4 top-1/2 z-[70] flex -translate-y-1/2 flex-col items-center gap-1 rounded-2xl border border-blue-200 bg-white px-3 py-4 text-blue-900 shadow-lg transition hover:-translate-x-1 hover:shadow-xl" aria-label="Open AI Assistant">
+      <Bot className="h-6 w-6 text-blue-700" /><span className="text-xs font-bold">AI Assistant</span><span className="max-w-24 text-center text-[10px] leading-tight text-slate-500">Let's complete your healing record together.</span>
+    </button>}
+    {open && <aside className={`no-print fixed z-[90] flex flex-col overflow-hidden border border-slate-200 bg-white shadow-2xl transition-all duration-200 ${minimized ? 'right-4 top-4 h-14 w-80 rounded-xl' : 'inset-x-0 bottom-0 h-[min(88dvh,760px)] rounded-t-2xl sm:inset-y-4 sm:right-4 sm:left-auto sm:h-auto sm:w-[420px] sm:rounded-2xl'}`} aria-label="ACPH AI Assistant">
+      <header className="flex items-center gap-3 border-b border-slate-200 bg-sky-50 px-4 py-3">
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-blue-700 shadow-sm"><Bot className="h-5 w-5" /></span>
+        <div className="min-w-0 flex-1"><h2 className="text-sm font-bold text-slate-900">ACPH Assistant</h2><p className="truncate text-[11px] text-slate-600">{phase === 'loading' ? progress?.message ?? 'Preparing on-device models…' : 'Private, on-device interview'}</p></div>
+        {phase === 'interview' && <span className="rounded-full border border-blue-200 bg-white px-2 py-1 text-[10px] font-semibold text-blue-800">Section {section}/6</span>}
+        <button type="button" onClick={() => setMinimized((value) => !value)} className="rounded-md p-1.5 text-slate-500 hover:bg-white" aria-label={minimized ? 'Expand assistant' : 'Minimize assistant'}>{minimized ? <ChevronDown className="h-4 w-4" /> : <Minimize2 className="h-4 w-4" />}</button>
+        <button type="button" onClick={() => { stopListening(); speechSynthesis.cancel(); setOpen(false); }} className="rounded-md p-1.5 text-slate-500 hover:bg-white" aria-label="Close assistant"><X className="h-4 w-4" /></button>
+      </header>
+      {!minimized && <>
+        {phase === 'welcome' && <div className="flex flex-1 flex-col justify-center gap-4 overflow-y-auto p-5">
+          <div className="rounded-2xl border border-blue-100 bg-gradient-to-br from-sky-50 to-white p-5"><span className="mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-white text-blue-700 shadow-sm"><AudioLines className="h-6 w-6" /></span><h3 className="text-lg font-bold text-slate-900">Let's complete your healing record together.</h3><p className="mt-2 text-sm leading-relaxed text-slate-600">Speak naturally or type answers. The assistant uses local Whisper and Qwen models, then fills empty fields in the current ACPH section.</p></div>
+          <div className="space-y-2 rounded-xl border border-slate-200 p-4 text-xs text-slate-700"><p className="font-semibold">On-device model status</p><p className="flex items-center gap-2"><span className={`h-2 w-2 rounded-full ${cache.asr ? 'bg-emerald-500' : 'bg-slate-300'}`} />Whisper Tiny {cache.asr ? 'cached' : 'downloads on start'}</p><p className="flex items-center gap-2"><span className={`h-2 w-2 rounded-full ${cache.chat ? 'bg-emerald-500' : 'bg-slate-300'}`} />Qwen3 0.6B {cache.chat ? 'cached' : 'downloads on start (large model)'}</p><p className="text-[11px] text-slate-500">Model files are obtained from Hugging Face and cached by Transformers.js. Patient answers stay in this browser.</p></div>
+          {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</p>}
+          <button type="button" onClick={() => void startInterview()} className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-blue-800"><Play className="h-4 w-4" />Start Interview &amp; Load Models</button>
+          <p className="text-center text-[10px] text-slate-500">Current form progress: {recordProgress.percent}% · Section {section}: {SECTIONS.find((item) => item.id === section)?.shortTitle}</p>
+        </div>}
+        {phase === 'loading' && <div className="flex flex-1 flex-col justify-center gap-4 p-6" role="status"><div className="mx-auto grid h-14 w-14 animate-pulse place-items-center rounded-full bg-sky-100 text-blue-700"><Bot className="h-7 w-7" /></div><h3 className="text-center text-base font-bold text-slate-900">Preparing local assistant</h3><div className="space-y-3">
+          {(['asr', 'chat'] as AssistantModelName[]).map((model) => <div key={model} className="rounded-xl border border-slate-200 p-3"><div className="flex justify-between text-xs"><span className="font-semibold">{model === 'asr' ? 'Whisper Tiny' : 'Qwen3 0.6B Instruct'}</span><span>{progress?.model === model ? `${progress.percent ?? 0}%` : modelReadyRef.current[model] ? 'Ready' : 'Waiting'}</span></div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className={`h-full bg-blue-600 transition-all ${progress?.model === model ? '' : ''}`} style={{ width: `${progress?.model === model ? progress.percent ?? 4 : modelReadyRef.current[model] ? 100 : 0}%` }} /></div><p className="mt-1 truncate text-[10px] text-slate-500">{progress?.model === model ? progress.file || progress.message || 'Initializing model runtime…' : ''}</p></div>)}
+        </div>{error && <div className="rounded-lg bg-rose-50 p-3 text-xs text-rose-800">{error}<button type="button" className="ml-2 font-semibold underline" onClick={() => setPhase('welcome')}>Back</button></div>}</div>}
+        {(phase === 'interview' || phase === 'listening' || phase === 'processing' || phase === 'paused') && <>
+          <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2"><div className="flex items-center gap-2 text-[11px] text-slate-600"><span className={`h-2 w-2 rounded-full ${phase === 'listening' ? 'animate-pulse bg-rose-500' : phase === 'processing' ? 'animate-pulse bg-amber-500' : 'bg-emerald-500'}`} />{phase === 'listening' ? 'Listening' : phase === 'processing' ? progress?.message ?? 'Thinking on device' : phase === 'paused' ? 'Interview paused' : 'Ready to listen'}</div><span className="text-[10px] text-slate-500">{recordProgress.percent}% form progress</span></div>
+          <div className="flex-1 space-y-3 overflow-y-auto bg-slate-50/70 p-4" aria-live="polite">
+            {messages.map((message, index) => <div key={`${index}:${message.role}`} className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed shadow-sm ${message.role === 'assistant' ? 'mr-auto rounded-bl-sm border border-slate-200 bg-white text-slate-800' : 'ml-auto rounded-br-sm bg-blue-700 text-white'}`}>{message.text}</div>)}
+            {phase === 'listening' && <div className="mx-auto flex w-fit items-center gap-2 rounded-full bg-rose-50 px-4 py-2 text-xs font-medium text-rose-800"><AudioLines className="h-4 w-4 animate-pulse" />Listening to your answer</div>}
+            {phase === 'processing' && <div className="mr-auto flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"><span className="h-2 w-2 animate-pulse rounded-full bg-blue-600" />{progress?.message || 'Transcribing and understanding locally…'}</div>}
+            {proposal && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3"><p className="flex items-center gap-1.5 text-xs font-bold text-amber-950"><CircleHelp className="h-4 w-4" />Review concise field suggestions</p>{proposal.map((edit) => <div key={edit.path} className="mt-2 text-xs"><p className="font-semibold">{edit.label}</p><p className="mt-1 text-slate-600">Original: {edit.source}</p><p className="mt-1 text-slate-900">Suggested: {edit.value}</p></div>)}<div className="mt-3 flex gap-2"><button type="button" onClick={() => { const updated = applyUpdates(proposal); setProposal(null); askNext(updated, section); }} className="rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white">Apply</button><button type="button" onClick={() => setProposal(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs">Keep original / dismiss</button></div></div>}
+            {updates.length > 0 && <div className="rounded-lg bg-emerald-50 px-3 py-2 text-[11px] text-emerald-900">{updates.map((item) => <p key={item} className="flex items-center gap-1"><Check className="h-3 w-3" />{item}</p>)}</div>}
+            {error && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</p>}
+            <div ref={messagesEndRef} />
+          </div>
+          <div className="border-t border-slate-200 bg-white p-3">
+            {lastTranscript && <details className="mb-2 text-[11px] text-slate-500"><summary className="cursor-pointer">View latest transcript</summary><p className="mt-1 rounded bg-slate-50 p-2 text-slate-700">{lastTranscript}</p></details>}
+            {undoEntries.length > 0 && <button type="button" onClick={undoLast} className="mb-2 inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 hover:underline"><Undo2 className="h-3 w-3" />Undo last assistant update</button>}
+            <form onSubmit={(event) => void submitText(event)} className="flex gap-2"><input value={textInput} onChange={(event) => setTextInput(event.target.value)} disabled={phase === 'processing' || phase === 'paused'} placeholder="Type an answer…" className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600" /><button type="submit" disabled={!textInput.trim() || phase === 'processing' || phase === 'paused'} className="rounded-xl bg-blue-700 p-2.5 text-white disabled:opacity-40" aria-label="Send answer"><Send className="h-4 w-4" /></button></form>
+            <div className="mt-2 flex items-center justify-between gap-1"><div className="flex gap-1"><button type="button" onClick={() => recording ? stopListening() : void startListening()} disabled={phase === 'processing' || phase === 'paused'} className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold ${recording ? 'bg-rose-600 text-white' : 'border border-blue-200 bg-blue-50 text-blue-800'}`} aria-label={recording ? 'Stop listening' : 'Start microphone'}>{recording ? <Square className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}{recording ? 'Stop Listening' : 'Microphone'}</button><button type="button" onClick={() => setMuted((value) => !value)} className="rounded-lg border border-slate-200 p-2 text-slate-600" aria-label={muted ? 'Unmute assistant' : 'Mute assistant'}><MicOff className="h-4 w-4" /></button><button type="button" onClick={repeatQuestion} className="rounded-lg border border-slate-200 px-2.5 py-2 text-xs text-slate-700"><RotateCcw className="mr-1 inline h-3 w-3" />Repeat</button></div><div className="flex gap-1"><button type="button" onClick={() => { speechSynthesis.cancel(); setPhase((value) => value === 'paused' ? 'interview' : 'paused'); }} className="rounded-lg border border-slate-200 p-2 text-slate-600" aria-label={phase === 'paused' ? 'Resume interview' : 'Pause interview'}>{phase === 'paused' ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}</button><button type="button" onClick={nextSection} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-2 text-xs text-slate-700">Skip <ChevronRight className="h-3 w-3" /></button><button type="button" onClick={() => { stopListening(); speechSynthesis.cancel(); setPhase('welcome'); setMessages([]); }} className="rounded-lg border border-slate-200 px-2.5 py-2 text-xs text-slate-700">End</button></div></div>
+          </div>
+        </>}
+      </>}
+    </aside>}
+  </>;
+}

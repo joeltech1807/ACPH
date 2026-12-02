@@ -41,6 +41,7 @@ import { Section5ProtocolUnderstanding } from './components/sections/Section5Pro
 import { Section6AdditionalComments } from './components/sections/Section6AdditionalComments';
 import { WhatsAppShareDialog } from './components/WhatsAppShareDialog';
 import { FloatingTextToolbar } from './components/FloatingTextToolbar';
+import { AcpHVoiceAssistant } from './components/AcpHVoiceAssistant';
 import { PwaControls } from './components/PwaControls';
 
 type ViewMode = 'dashboard' | 'editor' | 'preview';
@@ -310,6 +311,12 @@ export function App() {
       {view === 'editor' && activeRecord && progress && (
         <div className="min-h-screen bg-slate-50 flex flex-col">
           <FloatingTextToolbar />
+          <AcpHVoiceAssistant
+            record={activeRecord}
+            section={activeSection}
+            onSectionChange={setActiveSection}
+            onUpdateRecord={updateActiveRecord}
+          />
           {/* Top sticky action bar */}
           <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white">
             <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
