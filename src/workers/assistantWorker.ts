@@ -42,7 +42,10 @@ async function load(which: 'asr' | 'chat', requestId: string) {
         self.postMessage({ type: 'status', requestId, model: which, status: 'loading', message: `Loading ${which === 'asr' ? 'Whisper Tiny' : 'Qwen3 0.6B'} on ${selected.toUpperCase()}…` });
         const pipe = await pipeline(which === 'asr' ? 'automatic-speech-recognition' : 'text-generation', model, {
           device: selected,
-          dtype: which === 'asr' ? 'q8' : (selected === 'webgpu' ? 'q4f16' : 'q4'),
+          // This Qwen ONNX export's q4 graph can emit float16 activations on WASM,
+          // which older/non-GPU ORT builds reject. Use its float32-compatible q8
+          // export for WASM; reserve q4f16 for WebGPU.
+          dtype: which === 'asr' ? 'q8' : (selected === 'webgpu' ? 'q4f16' : 'q8'),
           progress_callback: (info: any) => self.postMessage({
             type: 'progress', requestId, model: which, status: info.status,
             file: info.file ?? '', loaded: info.loaded ?? 0, total: info.total ?? 0,
