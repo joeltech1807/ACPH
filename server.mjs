@@ -9,14 +9,7 @@ if (existsSync(join(root, '.env')) && typeof process.loadEnvFile === 'function')
 }
 const model = 'Olala-v1.0-summarise';
 const apiBase = 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1';
-const openAiTranscribeUrl = 'https://api.openai.com/v1/audio/transcriptions';
-const transcribeModel = process.env.OPENAI_TRANSCRIBE_MODEL || 'gpt-4o-transcribe';
 const maxRequestBytes = 24 * 1024;
-const maxAudioUploadBytes = 4_200_000;
-const medicalVocabularyHint = [
-  'Verbatim clinical dictation in English (including Indian English pronunciation).',
-  'Possible medical terms if spoken: diarrhea, diarrhoea, abdominal pain, headache, nausea, vomiting, fever, fatigue, dizziness, weakness, swelling, inflammation.',
-].join(' ');
 const fieldSpecs = {
   medical_condition: { label: 'Medical Condition / Diagnosis', width: 283.5, height: 120, font: 4.5 },
   symptom_1: { label: 'Symptom 1', width: 160, height: 21, font: 5 },
@@ -108,76 +101,6 @@ export async function enhanceText({ fieldKey, text }) {
   }
 }
 
-export async function transcribeAudio({ audioBuffer, filename = 'recording.webm', mimeType = 'audio/webm', language = 'en' }) {
-  const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) {
-    return { status: 503, body: { error: 'Voice transcription is not configured on the server (missing OPENAI_API_KEY).' } };
-  }
-  if (!Buffer.isBuffer(audioBuffer) || audioBuffer.byteLength < 256) {
-    return { status: 400, body: { error: 'No speech audio was captured. Please try recording again.' } };
-  }
-  if (audioBuffer.byteLength > maxAudioUploadBytes) {
-    return { status: 413, body: { error: 'Audio chunk exceeds the maximum upload size.' } };
-  }
-
-  const normalizedLang = typeof language === 'string' && /^[a-z]{2}(?:-[A-Za-z]{2,4})?$/.test(language.trim())
-    ? language.trim().slice(0, 2).toLowerCase()
-    : 'en';
-
-  try {
-    const form = new FormData();
-    form.append('file', new Blob([audioBuffer], { type: mimeType || 'audio/webm' }), filename);
-    form.append('model', transcribeModel);
-    form.append('language', normalizedLang);
-    form.append('temperature', '0');
-    form.append('response_format', 'json');
-    form.append('prompt', medicalVocabularyHint);
-
-    const response = await fetch(openAiTranscribeUrl, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${apiKey}`,
-      },
-      body: form,
-      signal: AbortSignal.timeout(60000),
-    });
-
-    if (response.status === 401 || response.status === 403) {
-      console.error('OpenAI transcription rejected backend credentials (HTTP', response.status, ').');
-      return { status: response.status, body: { error: 'OpenAI rejected the transcription API key. Check OPENAI_API_KEY on the backend.' } };
-    }
-    if (response.status === 429) {
-      return { status: 429, body: { error: 'OpenAI transcription rate limit reached. Please wait a moment and try again.' } };
-    }
-    if (!response.ok) {
-      const errData = await response.json().catch(() => ({}));
-      console.error('OpenAI transcription returned HTTP', response.status, errData?.error?.code ?? 'unknown');
-      return { status: 502, body: { error: errData?.error?.message ?? 'Speech-to-text transcription failed. Please try again.' } };
-    }
-
-    const data = await response.json();
-    const text = typeof data?.text === 'string' ? data.text.trim() : '';
-    return { status: 200, body: { text, model: transcribeModel, language: normalizedLang } };
-  } catch (error) {
-    if (error?.name === 'TimeoutError') {
-      return { status: 504, body: { error: 'Transcription took too long to respond. Please try a shorter recording.' } };
-    }
-    console.error('OpenAI transcription request failed:', error?.message ?? 'unknown error');
-    return { status: 502, body: { error: 'Could not reach the transcription service. Check your internet connection and try again.' } };
-  }
-}
-
-async function readRawBuffer(req, maxBytes) {
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > maxBytes) throw new Error('BODY_TOO_LARGE');
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks);
-}
-
 function sendJson(res, status, body) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
   res.end(JSON.stringify(body));
@@ -198,47 +121,7 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://localhost');
   if (url.pathname === '/api/health') {
     if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed.' });
-    return sendJson(res, 200, {
-      ready: true,
-      model,
-      authenticated: Boolean(process.env.OVH_AI_ENDPOINTS_ACCESS_TOKEN),
-      transcribeModel,
-      transcribeConfigured: Boolean(process.env.OPENAI_API_KEY),
-    });
-  }
-  if (url.pathname === '/api/transcribe') {
-    if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed.' });
-    const contentType = req.headers['content-type'] ?? '';
-    if (!contentType.includes('multipart/form-data')) return sendJson(res, 415, { error: 'Send audio as multipart/form-data.' });
-    try {
-      const rawBody = await readRawBuffer(req, maxAudioUploadBytes + 64 * 1024);
-      const parsed = new Request('http://localhost/api/transcribe', {
-        method: 'POST',
-        headers: { 'content-type': contentType },
-        body: rawBody,
-      });
-      const form = await parsed.formData();
-      if (form.get('consent') !== 'true') {
-        return sendJson(res, 403, { error: 'Explicit consent is required before sending audio for transcription.' });
-      }
-      const file = form.get('audio');
-      if (!file || typeof file === 'string' || typeof file.arrayBuffer !== 'function') {
-        return sendJson(res, 400, { error: 'Audio recording file is missing.' });
-      }
-      const audioBuffer = Buffer.from(await file.arrayBuffer());
-      const language = typeof form.get('language') === 'string' ? form.get('language') : 'en';
-      const result = await transcribeAudio({
-        audioBuffer,
-        filename: file.name || 'recording.webm',
-        mimeType: file.type || 'audio/webm',
-        language,
-      });
-      return sendJson(res, result.status, result.body);
-    } catch (error) {
-      return sendJson(res, error?.message === 'BODY_TOO_LARGE' ? 413 : 400, {
-        error: error?.message === 'BODY_TOO_LARGE' ? 'Audio upload is too large.' : 'Invalid audio upload request.',
-      });
-    }
+    return sendJson(res, 200, { ready: true, model, authenticated: Boolean(process.env.OVH_AI_ENDPOINTS_ACCESS_TOKEN) });
   }
   if (url.pathname === '/api/ovh-enhance') {
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed.' });

@@ -4,6 +4,9 @@ import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
+  worker: {
+    format: 'es',
+  },
   plugins: [
     react(),
     tailwindcss(),
@@ -51,6 +54,10 @@ export default defineConfig({
           },
           {
             urlPattern: /^https:\/\/(wa\.me|web\.whatsapp\.com)\//,
+            handler: 'NetworkOnly',
+          },
+          {
+            urlPattern: /^https:\/\/huggingface\.co\//,
             handler: 'NetworkOnly',
           },
         ],

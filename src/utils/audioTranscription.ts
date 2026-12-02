@@ -1,23 +1,139 @@
+export type WhisperModelKey = 'base' | 'small';
+export type WhisperDevice = 'webgpu' | 'wasm';
+export type WhisperEngineStatus = 'idle' | 'downloading' | 'loading' | 'ready' | 'transcribing';
+
+export interface WhisperModelOption {
+  key: WhisperModelKey;
+  id: string;
+  label: string;
+  approxSize: string;
+  description: string;
+}
+
+export const WHISPER_MODELS: Record<WhisperModelKey, WhisperModelOption> = {
+  base: {
+    key: 'base',
+    id: 'onnx-community/whisper-base',
+    label: 'Whisper Base (Quantized)',
+    approxSize: '~80 MB',
+    description: 'Recommended default. Fast local inference with Indian English & multilingual support.',
+  },
+  small: {
+    key: 'small',
+    id: 'onnx-community/whisper-small',
+    label: 'Whisper Small (Quantized)',
+    approxSize: '~270 MB',
+    description: 'High-accuracy mode for capable devices. Larger one-time download.',
+  },
+};
+
 export interface TranscriptionLanguageOption {
   code: string;
   label: string;
 }
 
 export const TRANSCRIPTION_LANGUAGES: readonly TranscriptionLanguageOption[] = [
-  { code: 'en', label: 'English (India / Global)' },
-  { code: 'hi', label: 'Hindi' },
-  { code: 'ta', label: 'Tamil' },
-  { code: 'te', label: 'Telugu' },
-  { code: 'kn', label: 'Kannada' },
-  { code: 'ml', label: 'Malayalam' },
-  { code: 'mr', label: 'Marathi' },
-  { code: 'bn', label: 'Bengali' },
-  { code: 'gu', label: 'Gujarati' },
+  { code: 'english', label: 'English (India / Global)' },
+  { code: 'hindi', label: 'Hindi' },
+  { code: 'tamil', label: 'Tamil' },
+  { code: 'telugu', label: 'Telugu' },
+  { code: 'kannada', label: 'Kannada' },
+  { code: 'malayalam', label: 'Malayalam' },
+  { code: 'marathi', label: 'Marathi' },
+  { code: 'bengali', label: 'Bengali' },
+  { code: 'gujarati', label: 'Gujarati' },
 ];
 
-const MAX_SINGLE_UPLOAD_BYTES = 3_500_000; // Safe margin below Vercel's 4.5 MB limit
+export interface ModelProgressInfo {
+  file: string;
+  loaded: number;
+  total: number;
+  percent: number;
+}
+
 const TARGET_SAMPLE_RATE = 16000;
-const CHUNK_SECONDS = 85; // ~2.72 MB per 16 kHz mono 16-bit WAV chunk
+const DOWNLOADED_MODELS_KEY = 'acph_whisper_downloaded_models_v1';
+const SELECTED_MODEL_KEY = 'acph_whisper_selected_model_v1';
+
+export function getSavedModelKey(): WhisperModelKey {
+  try {
+    const val = localStorage.getItem(SELECTED_MODEL_KEY);
+    return val === 'small' ? 'small' : 'base';
+  } catch {
+    return 'base';
+  }
+}
+
+export function saveSelectedModelKey(key: WhisperModelKey): void {
+  try {
+    localStorage.setItem(SELECTED_MODEL_KEY, key);
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+function getRecordedCachedModels(): Set<string> {
+  try {
+    const raw = localStorage.getItem(DOWNLOADED_MODELS_KEY);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? new Set(arr.filter((v): v is string => typeof v === 'string')) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function markModelCached(modelId: string): void {
+  try {
+    const set = getRecordedCachedModels();
+    set.add(modelId);
+    localStorage.setItem(DOWNLOADED_MODELS_KEY, JSON.stringify(Array.from(set)));
+  } catch {
+    /* ignore */
+  }
+}
+
+export async function isModelCachedLocally(modelKey: WhisperModelKey): Promise<boolean> {
+  const modelId = WHISPER_MODELS[modelKey].id;
+  if (getRecordedCachedModels().has(modelId)) {
+    if (typeof caches !== 'undefined') {
+      try {
+        const cache = await caches.open('transformers-cache');
+        const keys = await cache.keys();
+        if (keys.some((req) => req.url.includes(modelId))) return true;
+      } catch {
+        return true;
+      }
+    } else {
+      return true;
+    }
+  }
+  if (typeof caches !== 'undefined') {
+    try {
+      const cache = await caches.open('transformers-cache');
+      const keys = await cache.keys();
+      const found = keys.some((req) => req.url.includes(modelId) && req.url.includes('.onnx'));
+      if (found) markModelCached(modelId);
+      return found;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export async function detectPreferredDevice(): Promise<WhisperDevice> {
+  try {
+    const nav = navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } };
+    if (nav.gpu) {
+      const adapter = await nav.gpu.requestAdapter();
+      if (adapter) return 'webgpu';
+    }
+  } catch {
+    /* fall back to WASM */
+  }
+  return 'wasm';
+}
 
 export function pickSupportedAudioMimeType(): string {
   if (typeof MediaRecorder === 'undefined') return '';
@@ -41,42 +157,7 @@ export function formatElapsedTime(totalSeconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-function encodeWav16BitMono(samples: Float32Array, sampleRate: number): Blob {
-  const byteLength = samples.length * 2;
-  const buffer = new ArrayBuffer(44 + byteLength);
-  const view = new DataView(buffer);
-
-  const writeStr = (offset: number, str: string) => {
-    for (let i = 0; i < str.length; i += 1) {
-      view.setUint8(offset + i, str.charCodeAt(i));
-    }
-  };
-
-  writeStr(0, 'RIFF');
-  view.setUint32(4, 36 + byteLength, true);
-  writeStr(8, 'WAVE');
-  writeStr(12, 'fmt ');
-  view.setUint32(16, 16, true); // PCM
-  view.setUint16(20, 1, true);  // Linear PCM
-  view.setUint16(22, 1, true);  // Mono
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  writeStr(36, 'data');
-  view.setUint32(40, byteLength, true);
-
-  let offset = 44;
-  for (let i = 0; i < samples.length; i += 1) {
-    const clamped = Math.max(-1, Math.min(1, samples[i]));
-    view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
-    offset += 2;
-  }
-
-  return new Blob([buffer], { type: 'audio/wav' });
-}
-
-function mixAndResampleTo16k(audioBuffer: AudioBuffer): Float32Array {
+export function resampleMonoTo16k(audioBuffer: AudioBuffer): Float32Array {
   const numChannels = audioBuffer.numberOfChannels;
   const srcLen = audioBuffer.length;
   const mono = new Float32Array(srcLen);
@@ -103,120 +184,199 @@ function mixAndResampleTo16k(audioBuffer: AudioBuffer): Float32Array {
   return out;
 }
 
-/** Find a low-energy pause near targetIndex so chunks do not split mid-word. */
-function findQuietSplitIndex(samples: Float32Array, targetIndex: number, sampleRate: number): number {
-  const searchRadius = sampleRate * 5;
-  const windowSize = Math.floor(sampleRate * 0.1);
-  const start = Math.max(sampleRate, targetIndex - searchRadius);
-  const end = Math.min(samples.length - sampleRate, targetIndex + searchRadius);
-  if (end <= start) return targetIndex;
-
-  let bestIdx = targetIndex;
-  let lowestEnergy = Number.POSITIVE_INFINITY;
-  for (let pos = start; pos <= end - windowSize; pos += windowSize) {
-    let energy = 0;
-    for (let i = 0; i < windowSize; i += 1) {
-      const v = samples[pos + i];
-      energy += v * v;
-    }
-    if (energy < lowestEnergy) {
-      lowestEnergy = energy;
-      bestIdx = pos + Math.floor(windowSize / 2);
-    }
+export async function decodeAudioBlobToFloat32(blob: Blob): Promise<Float32Array> {
+  if (blob.size < 256) {
+    throw new Error('No audio was captured. Please check your microphone and try again.');
   }
-  return bestIdx;
-}
-
-async function splitLongAudioIntoChunks(blob: Blob): Promise<Array<{ blob: Blob; filename: string }>> {
-  if (blob.size <= MAX_SINGLE_UPLOAD_BYTES) {
-    const ext = blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm';
-    return [{ blob, filename: `recording.${ext}` }];
-  }
-
   const AudioCtx = window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!AudioCtx) {
-    throw new Error('This long recording exceeds the single-upload size limit and audio chunking is unavailable in this browser.');
+    throw new Error('Web Audio decoding (AudioContext) is not supported in this browser.');
   }
-
   const ctx = new AudioCtx();
   try {
     const arrayBuffer = await blob.arrayBuffer();
     const decoded = await ctx.decodeAudioData(arrayBuffer);
-    const samples = mixAndResampleTo16k(decoded);
-
-    const chunkSamples = CHUNK_SECONDS * TARGET_SAMPLE_RATE;
-    const chunks: Array<{ blob: Blob; filename: string }> = [];
-    let cursor = 0;
-    let index = 1;
-
-    while (cursor < samples.length) {
-      let nextEnd = Math.min(samples.length, cursor + chunkSamples);
-      if (nextEnd < samples.length) {
-        nextEnd = findQuietSplitIndex(samples, nextEnd, TARGET_SAMPLE_RATE);
-      }
-      const slice = samples.subarray(cursor, nextEnd);
-      chunks.push({
-        blob: encodeWav16BitMono(slice, TARGET_SAMPLE_RATE),
-        filename: `recording-part-${index}.wav`,
-      });
-      cursor = nextEnd;
-      index += 1;
-    }
-
-    return chunks;
+    return resampleMonoTo16k(decoded);
   } finally {
     await ctx.close().catch(() => {});
   }
 }
 
-export interface TranscribeOptions {
-  language: string;
-  consent: true;
-  signal?: AbortSignal;
-  onProgress?: (current: number, total: number) => void;
+// ─── Singleton Web Worker Manager ─────────────────────────────────────────────
+let workerInstance: Worker | null = null;
+let loadedModelIdInMemory: string | null = null;
+let activeDeviceInMemory: WhisperDevice | null = null;
+
+function getWhisperWorker(): Worker {
+  if (!workerInstance) {
+    workerInstance = new Worker(new URL('../workers/whisperWorker.ts', import.meta.url), {
+      type: 'module',
+    });
+  }
+  return workerInstance;
 }
 
-export async function transcribeAudioBlob(
+export function isModelLoadedInMemory(modelKey: WhisperModelKey): boolean {
+  return loadedModelIdInMemory === WHISPER_MODELS[modelKey].id;
+}
+
+export async function loadLocalWhisperModel(
+  modelKey: WhisperModelKey,
+  callbacks?: {
+    onStatus?: (status: WhisperEngineStatus, message: string, device?: WhisperDevice) => void;
+    onProgress?: (progress: ModelProgressInfo) => void;
+  },
+): Promise<{ modelId: string; device: WhisperDevice }> {
+  const modelId = WHISPER_MODELS[modelKey].id;
+  const cached = await isModelCachedLocally(modelKey);
+  if (!cached && !navigator.onLine) {
+    throw new Error(
+      `The ${WHISPER_MODELS[modelKey].label} model is not downloaded yet. Connect to the internet once to download it for offline use.`,
+    );
+  }
+
+  const preferredDevice = await detectPreferredDevice();
+  const worker = getWhisperWorker();
+  const requestId = `load_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+  return new Promise((resolve, reject) => {
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data;
+      if (data?.type === 'status') {
+        callbacks?.onStatus?.(data.status, data.message, data.device);
+      } else if (data?.type === 'progress') {
+        callbacks?.onProgress?.({
+          file: data.file ?? '',
+          loaded: data.loaded ?? 0,
+          total: data.total ?? 0,
+          percent: data.percent ?? 0,
+        });
+      } else if (data?.type === 'loaded' && data.requestId === requestId) {
+        cleanup();
+        loadedModelIdInMemory = data.modelId;
+        activeDeviceInMemory = data.device;
+        markModelCached(modelId);
+        resolve({ modelId: data.modelId, device: data.device });
+      } else if (data?.type === 'error' && data.requestId === requestId) {
+        cleanup();
+        reject(new Error(data.error || 'Could not load local Whisper model.'));
+      }
+    };
+
+    const onError = (err: ErrorEvent) => {
+      cleanup();
+      reject(new Error(err.message || 'Whisper worker crashed while loading model.'));
+    };
+
+    const cleanup = () => {
+      worker.removeEventListener('message', onMessage);
+      worker.removeEventListener('error', onError);
+    };
+
+    worker.addEventListener('message', onMessage);
+    worker.addEventListener('error', onError);
+    worker.postMessage({ type: 'load', requestId, modelId, device: preferredDevice });
+  });
+}
+
+export async function transcribeWithLocalWhisper(
   audioBlob: Blob,
-  options: TranscribeOptions,
-): Promise<{ text: string; chunkCount: number }> {
-  if (!navigator.onLine) {
-    throw new Error('Cloud transcription requires an internet connection. Your local record is unchanged.');
+  options: {
+    sessionId: string;
+    modelKey: WhisperModelKey;
+    language: string;
+    onStatus?: (status: WhisperEngineStatus, message: string, device?: WhisperDevice) => void;
+    onProgress?: (progress: ModelProgressInfo) => void;
+  },
+): Promise<{ text: string; device: WhisperDevice }> {
+  const modelId = WHISPER_MODELS[options.modelKey].id;
+  const cached = await isModelCachedLocally(options.modelKey);
+  if (!cached && !navigator.onLine) {
+    throw new Error(
+      `The ${WHISPER_MODELS[options.modelKey].label} model is not cached locally. Connect to the internet once to download it.`,
+    );
   }
-  if (audioBlob.size < 256) {
-    throw new Error('No audio was captured. Please check your microphone and try again.');
+
+  options.onStatus?.('loading', 'Decoding audio locally…');
+  const samples = await decodeAudioBlobToFloat32(audioBlob);
+  const preferredDevice = activeDeviceInMemory ?? (await detectPreferredDevice());
+  const worker = getWhisperWorker();
+  const requestId = `tx_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+  return new Promise((resolve, reject) => {
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data;
+      if (data?.type === 'status') {
+        options.onStatus?.(data.status, data.message, data.device);
+      } else if (data?.type === 'progress') {
+        options.onProgress?.({
+          file: data.file ?? '',
+          loaded: data.loaded ?? 0,
+          total: data.total ?? 0,
+          percent: data.percent ?? 0,
+        });
+      } else if (data?.type === 'result' && data.requestId === requestId) {
+        cleanup();
+        loadedModelIdInMemory = modelId;
+        activeDeviceInMemory = data.device;
+        markModelCached(modelId);
+        resolve({ text: data.text ?? '', device: data.device });
+      } else if (data?.type === 'error' && data.requestId === requestId) {
+        cleanup();
+        reject(new Error(data.error || 'Local Whisper transcription failed.'));
+      }
+    };
+
+    const onError = (err: ErrorEvent) => {
+      cleanup();
+      reject(new Error(err.message || 'Whisper worker encountered an error.'));
+    };
+
+    const cleanup = () => {
+      worker.removeEventListener('message', onMessage);
+      worker.removeEventListener('error', onError);
+    };
+
+    worker.addEventListener('message', onMessage);
+    worker.addEventListener('error', onError);
+    worker.postMessage(
+      {
+        type: 'transcribe',
+        requestId,
+        sessionId: options.sessionId,
+        modelId,
+        device: preferredDevice,
+        language: options.language || 'english',
+        audio: samples,
+      },
+      [samples.buffer],
+    );
+  });
+}
+
+export async function clearLocalWhisperCache(): Promise<void> {
+  try {
+    localStorage.removeItem(DOWNLOADED_MODELS_KEY);
+  } catch {
+    /* ignore */
   }
+  loadedModelIdInMemory = null;
+  activeDeviceInMemory = null;
 
-  const chunks = await splitLongAudioIntoChunks(audioBlob);
-  const parts: string[] = [];
-
-  for (let i = 0; i < chunks.length; i += 1) {
-    options.onProgress?.(i + 1, chunks.length);
-    const { blob, filename } = chunks[i];
-    const formData = new FormData();
-    formData.append('audio', blob, filename);
-    formData.append('language', options.language || 'en');
-    formData.append('consent', 'true');
-
-    const response = await fetch('/api/transcribe', {
-      method: 'POST',
-      body: formData,
-      signal: options.signal,
+  if (workerInstance) {
+    const worker = workerInstance;
+    const requestId = `clear_${Date.now()}`;
+    await new Promise<void>((resolve) => {
+      const onMessage = (event: MessageEvent) => {
+        if (event.data?.requestId === requestId) {
+          worker.removeEventListener('message', onMessage);
+          resolve();
+        }
+      };
+      worker.addEventListener('message', onMessage);
+      worker.postMessage({ type: 'clear-cache', requestId });
     });
-
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      throw new Error(data.error ?? `Speech-to-text transcription failed (HTTP ${response.status}).`);
-    }
-
-    const chunkText = typeof data.text === 'string' ? data.text.trim() : '';
-    if (chunkText) {
-      parts.push(chunkText);
-    }
+  } else if (typeof caches !== 'undefined') {
+    await caches.delete('transformers-cache');
   }
-
-  return {
-    text: parts.join(' ').trim(),
-    chunkCount: chunks.length,
-  };
 }

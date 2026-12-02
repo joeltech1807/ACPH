@@ -15,6 +15,7 @@
   "license": "ISC",
   "type": "module",
   "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
     "docx": "^9.16.2",
     "file-saver": "^2.0.5",
     "idb": "^8.0.4",

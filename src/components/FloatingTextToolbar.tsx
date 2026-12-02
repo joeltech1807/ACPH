@@ -3,25 +3,41 @@ import { createPortal } from 'react-dom';
 import {
   Check,
   Copy,
+  Download,
+  HardDrive,
   LoaderCircle,
   Mic,
   Pause,
   Play,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   Square,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
+  clearLocalWhisperCache,
+  detectPreferredDevice,
   formatElapsedTime,
+  getSavedModelKey,
+  isModelCachedLocally,
+  isModelLoadedInMemory,
+  loadLocalWhisperModel,
   pickSupportedAudioMimeType,
-  transcribeAudioBlob,
+  saveSelectedModelKey,
+  transcribeWithLocalWhisper,
   TRANSCRIPTION_LANGUAGES,
+  WHISPER_MODELS,
+  type ModelProgressInfo,
+  type WhisperDevice,
+  type WhisperEngineStatus,
+  type WhisperModelKey,
 } from '../utils/audioTranscription';
 
 type Target = HTMLInputElement | HTMLTextAreaElement;
 type FieldContext = { key: string; label: string } | null;
-type RecordingPhase = 'idle' | 'consent' | 'recording' | 'paused' | 'transcribing';
+type RecordingPhase = 'idle' | 'setup' | 'loading_model' | 'recording' | 'paused' | 'transcribing';
 type InsertMode = 'cursor' | 'append' | 'replace';
 
 interface DictationSession {
@@ -35,7 +51,7 @@ interface DictationSession {
 interface TranscriptionReview {
   session: DictationSession;
   transcript: string;
-  chunkCount: number;
+  device: WhisperDevice;
 }
 
 function applyValueToTarget(target: Target, nextValue: string, caretPos?: number) {
@@ -75,7 +91,6 @@ function insertTranscriptIntoTarget(
     return;
   }
 
-  // Insert at captured cursor position (clamped to current value length in case user edited)
   const start = Math.min(cursorStart, current.length);
   const end = Math.min(Math.max(start, cursorEnd), current.length);
   const before = current.slice(0, start);
@@ -119,16 +134,25 @@ export function FloatingTextToolbar() {
   const [target, setTarget] = useState<Target | null>(null);
   const [position, setPosition] = useState({ top: 0, left: 8 });
 
-  // Isolated dictation state
+  // Local Whisper dictation state
   const [recPhase, setRecPhase] = useState<RecordingPhase>('idle');
+  const [engineStatus, setEngineStatus] = useState<WhisperEngineStatus>('idle');
+  const [engineMessage, setEngineMessage] = useState('');
+  const [modelKey, setModelKey] = useState<WhisperModelKey>(() => getSavedModelKey());
+  const [preferredDevice, setPreferredDevice] = useState<WhisperDevice>('wasm');
+  const [modelProgress, setModelProgress] = useState<ModelProgressInfo | null>(null);
+  const [isDownloadingModel, setIsDownloadingModel] = useState(false);
+  const [cachedStatus, setCachedStatus] = useState<Record<WhisperModelKey, boolean>>({ base: false, small: false });
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
   const [elapsedSec, setElapsedSec] = useState(0);
-  const [language, setLanguage] = useState('en');
-  const [chunkProgress, setChunkProgress] = useState<{ current: number; total: number } | null>(null);
+  const [language, setLanguage] = useState('english');
   const [pendingSession, setPendingSession] = useState<DictationSession | null>(null);
   const [transcriptionReview, setTranscriptionReview] = useState<TranscriptionReview | null>(null);
   const [insertMode, setInsertMode] = useState<InsertMode>('cursor');
   const [replaceConfirmed, setReplaceConfirmed] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [statusBanner, setStatusBanner] = useState('');
 
   // Enhance with AI state (kept separate)
   const [error, setError] = useState('');
@@ -149,13 +173,26 @@ export function FloatingTextToolbar() {
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
   const activeSessionRef = useRef<DictationSession | null>(null);
   const cancelRequestedRef = useRef(false);
 
   useEffect(() => {
     recPhaseRef.current = recPhase;
   }, [recPhase]);
+
+  const refreshModelAvailability = useCallback(async () => {
+    const [baseCached, smallCached, dev] = await Promise.all([
+      isModelCachedLocally('base'),
+      isModelCachedLocally('small'),
+      detectPreferredDevice(),
+    ]);
+    setCachedStatus({ base: baseCached, small: smallCached });
+    setPreferredDevice(dev);
+  }, []);
+
+  useEffect(() => {
+    void refreshModelAvailability();
+  }, [refreshModelAvailability]);
 
   const stopTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -189,7 +226,7 @@ export function FloatingTextToolbar() {
     let rect = current.getBoundingClientRect();
     const toolbarRect = toolbarRef.current?.getBoundingClientRect();
     const toolbarHeight = toolbarRect?.height ?? 42;
-    const toolbarWidth = toolbarRect?.width ?? Math.min(340, window.innerWidth - 16);
+    const toolbarWidth = toolbarRect?.width ?? Math.min(360, window.innerWidth - 16);
     const leftFor = (left: number) => Math.max(8, Math.min(left, window.innerWidth - toolbarWidth - 8));
     const gap = 8;
     if (rect.bottom + gap + toolbarHeight > window.innerHeight - 8) {
@@ -228,7 +265,6 @@ export function FloatingTextToolbar() {
   useEffect(() => {
     const activate = (el: EventTarget | null) => {
       if (el instanceof Element && el.closest('[data-floating-toolbar], [role="dialog"]')) return;
-      // Never switch target or interrupt an active dictation session while recording/transcribing.
       if (recPhaseRef.current !== 'idle') return;
       if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) {
         if (el instanceof Element && targetRef.current && !targetRef.current.contains(el)) {
@@ -272,7 +308,6 @@ export function FloatingTextToolbar() {
       document.removeEventListener('focusin', onFocus); document.removeEventListener('focus', onFocus, true);
       document.removeEventListener('input', onInput); document.removeEventListener('pointerdown', onPointer);
       window.removeEventListener('resize', reposition); window.removeEventListener('scroll', reposition, true);
-      abortRef.current?.abort();
       releaseMediaResources();
       restoreTargetSpacing();
     };
@@ -288,39 +323,47 @@ export function FloatingTextToolbar() {
     cursorEnd: el.selectionEnd ?? el.value.length,
   });
 
-  const handleOpenDictationConsent = () => {
-    const active = targetRef.current;
-    if (!active) return;
-    if (!navigator.onLine) {
-      setError('Cloud transcription requires an internet connection. Your local record is unchanged.');
-      return;
-    }
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setError('Audio recording (MediaRecorder) is not supported in this browser.');
-      return;
-    }
+  const beginRecording = async (session: DictationSession, chosenModelKey: WhisperModelKey) => {
     setError('');
-    setPendingSession(createSessionForTarget(active));
-    setRecPhase('consent');
-  };
-
-  const beginRecording = async (session: DictationSession) => {
-    setError('');
+    setStatusBanner('');
     setTranscriptionReview(null);
-    setChunkProgress(null);
     setReplaceConfirmed(false);
     setCopied(false);
-
-    if (!navigator.onLine) {
-      setRecPhase('idle');
-      setPendingSession(null);
-      setError('Cloud transcription requires an internet connection. Your local record is unchanged.');
-      return;
-    }
 
     releaseMediaResources();
     cancelRequestedRef.current = false;
     activeSessionRef.current = session;
+
+    // Ensure local model is loaded in the Web Worker (offline-ready if already cached)
+    if (!isModelLoadedInMemory(chosenModelKey)) {
+      setRecPhase('loading_model');
+      setEngineStatus('loading');
+      setEngineMessage('Loading local Whisper model…');
+      try {
+        await loadLocalWhisperModel(chosenModelKey, {
+          onStatus: (status, message, dev) => {
+            setEngineStatus(status);
+            setEngineMessage(message);
+            if (dev) setPreferredDevice(dev);
+          },
+          onProgress: (prog) => setModelProgress(prog),
+        });
+        await refreshModelAvailability();
+      } catch (err) {
+        setRecPhase('idle');
+        setEngineStatus('idle');
+        activeSessionRef.current = null;
+        setPendingSession(null);
+        setError(err instanceof Error ? err.message : 'Failed to load local Whisper model.');
+        return;
+      }
+    }
+
+    if (cancelRequestedRef.current) {
+      setRecPhase('idle');
+      activeSessionRef.current = null;
+      return;
+    }
 
     let stream: MediaStream;
     try {
@@ -365,7 +408,6 @@ export function FloatingTextToolbar() {
       const capturedMime = recorder.mimeType || mimeType || 'audio/webm';
       const finishedSession = activeSessionRef.current;
 
-      // Release microphone immediately once recording stops
       stopTimer();
       if (mediaStreamRef.current) {
         mediaStreamRef.current.getTracks().forEach((track) => track.stop());
@@ -389,23 +431,27 @@ export function FloatingTextToolbar() {
       }
 
       setRecPhase('transcribing');
-      const controller = new AbortController();
-      abortRef.current = controller;
+      setEngineStatus('transcribing');
+      setEngineMessage('Transcribing locally…');
 
       try {
-        const result = await transcribeAudioBlob(audioBlob, {
+        const result = await transcribeWithLocalWhisper(audioBlob, {
+          sessionId: finishedSession.id,
+          modelKey: chosenModelKey,
           language,
-          consent: true,
-          signal: controller.signal,
-          onProgress: (current, total) => setChunkProgress({ current, total }),
+          onStatus: (status, message, dev) => {
+            setEngineStatus(status);
+            setEngineMessage(message);
+            if (dev) setPreferredDevice(dev);
+          },
         });
 
-        if (controller.signal.aborted) return;
+        if (cancelRequestedRef.current) return;
 
-        setChunkProgress(null);
         setPendingSession(null);
         activeSessionRef.current = null;
         setRecPhase('idle');
+        setEngineStatus('ready');
 
         if (!result.text) {
           setError('No spoken words were detected in the recording. Please try again.');
@@ -415,22 +461,20 @@ export function FloatingTextToolbar() {
         const hasExisting = finishedSession.target.value.trim().length > 0;
         setInsertMode(hasExisting ? 'cursor' : 'append');
         setReplaceConfirmed(false);
+        setStatusBanner('Transcription completed');
+        window.setTimeout(() => setStatusBanner(''), 3000);
         setTranscriptionReview({
           session: finishedSession,
           transcript: result.text,
-          chunkCount: result.chunkCount,
+          device: result.device,
         });
       } catch (cause) {
-        if (controller.signal.aborted) return;
-        setChunkProgress(null);
+        if (cancelRequestedRef.current) return;
         setPendingSession(null);
         activeSessionRef.current = null;
         setRecPhase('idle');
-        setError(cause instanceof Error ? cause.message : 'Transcription failed. Please try again.');
-      } finally {
-        if (abortRef.current === controller) {
-          abortRef.current = null;
-        }
+        setEngineStatus('idle');
+        setError(cause instanceof Error ? cause.message : 'Local Whisper transcription failed.');
       }
     };
 
@@ -441,6 +485,56 @@ export function FloatingTextToolbar() {
     timerRef.current = window.setInterval(() => {
       setElapsedSec((prev) => prev + 1);
     }, 1000);
+  };
+
+  const handleDictateClick = async () => {
+    const active = targetRef.current;
+    if (!active) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setError('Audio recording (MediaRecorder) is not supported in this browser.');
+      return;
+    }
+    setError('');
+    const session = createSessionForTarget(active);
+    const cached = await isModelCachedLocally(modelKey);
+    if (!cached) {
+      setPendingSession(session);
+      setModelProgress(null);
+      setRecPhase('setup');
+      return;
+    }
+    await beginRecording(session, modelKey);
+  };
+
+  const handleDownloadAndStart = async () => {
+    if (!pendingSession) return;
+    if (!navigator.onLine) {
+      setError('An internet connection is needed once to download the Whisper model for offline use.');
+      return;
+    }
+    setError('');
+    setIsDownloadingModel(true);
+    setModelProgress({ file: '', loaded: 0, total: 0, percent: 0 });
+    saveSelectedModelKey(modelKey);
+    try {
+      await loadLocalWhisperModel(modelKey, {
+        onStatus: (status, message, dev) => {
+          setEngineStatus(status);
+          setEngineMessage(message);
+          if (dev) setPreferredDevice(dev);
+        },
+        onProgress: (prog) => setModelProgress(prog),
+      });
+      await refreshModelAvailability();
+      setIsDownloadingModel(false);
+      setModelProgress(null);
+      const sessionToRun = pendingSession;
+      await beginRecording(sessionToRun, modelKey);
+    } catch (err) {
+      setIsDownloadingModel(false);
+      setModelProgress(null);
+      setError(err instanceof Error ? err.message : 'Could not download the local Whisper model.');
+    }
   };
 
   const pauseRecording = () => {
@@ -470,12 +564,11 @@ export function FloatingTextToolbar() {
 
   const cancelDictation = () => {
     cancelRequestedRef.current = true;
-    abortRef.current?.abort();
-    abortRef.current = null;
     releaseMediaResources();
     activeSessionRef.current = null;
     setPendingSession(null);
-    setChunkProgress(null);
+    setIsDownloadingModel(false);
+    setModelProgress(null);
     setElapsedSec(0);
     setRecPhase('idle');
   };
@@ -506,7 +599,7 @@ export function FloatingTextToolbar() {
   const text = target?.value ?? '';
   const context = target ? fieldContext(target) : null;
   const identity = !!target && /patient-name|address/i.test(`${target.id} ${target.getAttribute('aria-label') ?? ''} ${target.labels?.[0]?.textContent ?? ''}`);
-  if (!target && !transcriptionReview && recPhase === 'idle') return null;
+  if (!target && !transcriptionReview && recPhase === 'idle' && !settingsOpen) return null;
 
   const isActiveRecording = recPhase === 'recording' || recPhase === 'paused';
   const targetHasExistingText = (transcriptionReview?.session.target.value.trim().length ?? 0) > 0;
@@ -518,12 +611,30 @@ export function FloatingTextToolbar() {
         style={{ position: 'fixed', top: position.top, left: position.left, zIndex: 80 }}
         className="flex max-w-[calc(100vw-16px)] flex-wrap items-center gap-1 rounded-md border border-blue-400 bg-sky-50 p-1 shadow-md">
 
-        {recPhase === 'idle' || recPhase === 'consent' ? (
-          <button type="button" disabled={busy || recPhase === 'consent'} onClick={handleOpenDictationConsent}
-            className="inline-flex items-center gap-1 rounded px-2 py-1.5 text-xs font-semibold text-slate-800 hover:bg-sky-100 focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-40"
-            aria-label="Dictate">
-            <Mic className="h-3.5 w-3.5 text-blue-700" />Dictate
-          </button>
+        {recPhase === 'idle' || recPhase === 'setup' ? (
+          <>
+            <button type="button" disabled={busy || recPhase === 'setup'} onClick={() => void handleDictateClick()}
+              className="inline-flex items-center gap-1 rounded px-2 py-1.5 text-xs font-semibold text-slate-800 hover:bg-sky-100 focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-40"
+              aria-label="Dictate">
+              <Mic className="h-3.5 w-3.5 text-blue-700" />Dictate
+            </button>
+            <button type="button" disabled={busy} onClick={() => { void refreshModelAvailability(); setSettingsOpen(true); }}
+              className="rounded p-1.5 text-slate-600 hover:bg-sky-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              aria-label="Local Whisper model settings"
+              title={`Local Whisper (${WHISPER_MODELS[modelKey].label})`}>
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+            </button>
+          </>
+        ) : recPhase === 'loading_model' ? (
+          <div className="inline-flex items-center gap-1.5 px-2 py-1 text-xs font-semibold text-blue-800" role="status">
+            <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+            {engineStatus === 'downloading'
+              ? `Downloading model${modelProgress?.percent ? ` (${modelProgress.percent}%)` : '…'}`
+              : 'Loading model…'}
+            <button type="button" onClick={cancelDictation} className="ml-1 text-slate-600 underline hover:text-slate-900">
+              Cancel
+            </button>
+          </div>
         ) : isActiveRecording ? (
           <>
             <span className="inline-flex items-center gap-1.5 px-2 text-xs font-semibold text-red-700" aria-live="polite">
@@ -557,9 +668,7 @@ export function FloatingTextToolbar() {
         ) : (
           <div className="inline-flex items-center gap-1.5 px-2 py-1 text-xs font-semibold text-blue-800" role="status">
             <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
-            {chunkProgress && chunkProgress.total > 1
-              ? `Transcribing (${chunkProgress.current}/${chunkProgress.total})…`
-              : 'Transcribing…'}
+            {engineMessage || 'Transcribing locally…'}
             <button type="button" onClick={cancelDictation} className="ml-1 text-slate-600 underline hover:text-slate-900">
               Cancel
             </button>
@@ -574,6 +683,7 @@ export function FloatingTextToolbar() {
               <Sparkles className="h-3.5 w-3.5 text-blue-700" />Enhance with AI
             </button>
             {busy && <span className="inline-flex items-center gap-1 px-2 text-xs text-blue-800" role="status"><LoaderCircle className="h-3.5 w-3.5 animate-spin" />Enhancing</span>}
+            {statusBanner && <span className="px-1.5 text-[11px] font-medium text-emerald-700" role="status">{statusBanner}</span>}
             <button type="button" onClick={() => { if (busyRef.current) return; restoreTargetSpacing(); targetRef.current = null; setTarget(null); }} className="rounded p-1 text-slate-500 hover:bg-sky-100" aria-label="Close toolbar"><X className="h-3.5 w-3.5" /></button>
           </>
         )}
@@ -582,22 +692,64 @@ export function FloatingTextToolbar() {
 
     {error && <div role="alert" className="fixed z-[81] max-w-sm rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 shadow" style={{ top: Math.min(position.top + 46, window.innerHeight - 80), left: position.left }}>{error}</div>}
 
-    {/* Voice Dictation Consent Dialog */}
-    {recPhase === 'consent' && pendingSession && createPortal(
-      <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/50 p-4" role="dialog" aria-modal="true" aria-labelledby="voice-consent-title">
+    {/* One-Time Local Whisper Model Download & Setup Modal */}
+    {(recPhase === 'setup' || settingsOpen) && createPortal(
+      <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/50 p-4" role="dialog" aria-modal="true" aria-labelledby="whisper-setup-title">
         <div className="w-full max-w-lg rounded-xl bg-white p-5 shadow-2xl">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <h2 id="voice-consent-title" className="text-lg font-bold text-slate-900">Record Voice Note</h2>
-              <p className="mt-1 text-sm text-slate-600">Target field: <strong>{pendingSession.targetLabel}</strong></p>
+              <h2 id="whisper-setup-title" className="text-lg font-bold text-slate-900">
+                {recPhase === 'setup' ? 'Download Local Speech-to-Text Model' : 'Local Whisper Settings'}
+              </h2>
+              <p className="mt-1 text-xs text-slate-600">
+                100% free &amp; private — runs locally in your browser ({preferredDevice === 'webgpu' ? 'WebGPU accelerated' : 'WASM SIMD CPU'}). No paid API, no API key, works offline after download.
+              </p>
             </div>
-            <button type="button" onClick={cancelDictation} aria-label="Cancel" className="rounded p-2 hover:bg-slate-100">
+            <button
+              type="button"
+              disabled={isDownloadingModel}
+              onClick={() => { setSettingsOpen(false); if (recPhase === 'setup') cancelDictation(); }}
+              aria-label="Close"
+              className="rounded p-2 hover:bg-slate-100 disabled:opacity-40"
+            >
               <X className="h-4 w-4" />
             </button>
           </div>
-          <div className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs leading-relaxed text-amber-950">
-            <strong>Privacy &amp; Transcription Notice:</strong> When you stop recording, only this voice clip is sent over HTTPS to OpenAI&apos;s speech-to-text model (<code className="font-mono">gpt-4o-transcribe</code>) for verbatim transcription. No patient name, record details, or attachments are sent, and no audio is retained on the server.
+
+          <div className="mt-4 space-y-2.5">
+            {(['base', 'small'] as const).map((key) => {
+              const opt = WHISPER_MODELS[key];
+              const isSelected = modelKey === key;
+              const isCached = cachedStatus[key];
+              return (
+                <label
+                  key={key}
+                  className={`flex items-start gap-3 rounded-lg border p-3 cursor-pointer transition-colors ${
+                    isSelected ? 'border-blue-600 bg-blue-50/60' : 'border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="whisper-model"
+                    checked={isSelected}
+                    disabled={isDownloadingModel}
+                    onChange={() => { setModelKey(key); saveSelectedModelKey(key); }}
+                    className="mt-1"
+                  />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-slate-900">{opt.label}</span>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                        {isCached ? <><HardDrive className="h-3 w-3 text-emerald-600" /> Cached offline</> : opt.approxSize}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-slate-600">{opt.description}</p>
+                  </div>
+                </label>
+              );
+            })}
           </div>
+
           <div className="mt-4">
             <label htmlFor="dictation-language" className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1">
               Spoken Language
@@ -605,6 +757,7 @@ export function FloatingTextToolbar() {
             <select
               id="dictation-language"
               value={language}
+              disabled={isDownloadingModel}
               onChange={(e) => setLanguage(e.target.value)}
               className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
             >
@@ -613,14 +766,58 @@ export function FloatingTextToolbar() {
               ))}
             </select>
           </div>
-          <div className="mt-5 flex flex-wrap justify-end gap-2">
-            <button type="button" onClick={cancelDictation} className="rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
-              Cancel
-            </button>
-            <button type="button" onClick={() => void beginRecording(pendingSession)} className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800">
-              <Mic className="h-4 w-4" />
-              I Agree — Start Recording
-            </button>
+
+          {isDownloadingModel && (
+            <div className="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-3 space-y-2">
+              <div className="flex items-center justify-between text-xs font-semibold text-blue-900">
+                <span>{engineStatus === 'loading' ? 'Loading model into engine…' : 'Downloading model…'}</span>
+                <span>{modelProgress?.percent ?? 0}%</span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-blue-200">
+                <div className="h-full bg-blue-700 transition-all" style={{ width: `${Math.min(100, modelProgress?.percent ?? 0)}%` }} />
+              </div>
+              {modelProgress?.file && (
+                <p className="truncate text-[11px] text-blue-800">{modelProgress.file}</p>
+              )}
+            </div>
+          )}
+
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
+            {(cachedStatus.base || cachedStatus.small) ? (
+              <button
+                type="button"
+                disabled={isDownloadingModel}
+                onClick={() => {
+                  void clearLocalWhisperCache().then(() => refreshModelAvailability());
+                }}
+                className="inline-flex items-center gap-1.5 rounded-md border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-40"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Clear Cached Models
+              </button>
+            ) : <span />}
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={isDownloadingModel}
+                onClick={() => { setSettingsOpen(false); if (recPhase === 'setup') cancelDictation(); }}
+                className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+              >
+                {recPhase === 'setup' ? 'Cancel' : 'Close'}
+              </button>
+              {recPhase === 'setup' && (
+                <button
+                  type="button"
+                  disabled={isDownloadingModel}
+                  onClick={() => void handleDownloadAndStart()}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                >
+                  {isDownloadingModel ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                  {isDownloadingModel ? 'Downloading…' : `Download ${WHISPER_MODELS[modelKey].approxSize} & Record`}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>,
@@ -637,9 +834,7 @@ export function FloatingTextToolbar() {
                 VOICE TRANSCRIPTION
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                Target: {transcriptionReview.session.targetLabel}
-                {transcriptionReview.chunkCount > 1 ? ` · ${transcriptionReview.chunkCount} audio chunks joined` : ''}
-                {' · '}Review and edit if any word is unclear before inserting.
+                Target: {transcriptionReview.session.targetLabel} · Local Whisper ({WHISPER_MODELS[modelKey].key.toUpperCase()} · {transcriptionReview.device.toUpperCase()})
               </p>
             </div>
             <button type="button" onClick={() => setTranscriptionReview(null)} aria-label="Cancel" className="rounded p-2 hover:bg-slate-100">
@@ -708,7 +903,7 @@ export function FloatingTextToolbar() {
                 onClick={() => {
                   const freshSession = createSessionForTarget(transcriptionReview.session.target);
                   setTranscriptionReview(null);
-                  void beginRecording(freshSession);
+                  void beginRecording(freshSession, modelKey);
                 }}
                 className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"
               >
