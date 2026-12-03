@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "validate:assistant-model": "node scripts/validate-qwen.mjs",
     "validate:assistant-browser": "node scripts/validate-qwen-browser.mjs",
+    "validate:assistant-fast-path": "node scripts/validate-assistant-fast-path.mjs",
     "test": "vitest run"
   },
   "keywords": [],

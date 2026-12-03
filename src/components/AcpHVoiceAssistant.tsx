@@ -4,6 +4,7 @@ import type { HealingRecord, SectionId } from '../types/healingRecord';
 import { SECTIONS } from '../types/healingRecord';
 import { getRecordProgress } from '../utils/recordFactory';
 import { getAssistantModelCache, loadAssistantModel, transcribeAssistantAudio, understandAssistantAnswer, type AssistantModelName, type AssistantModelProgress } from '../utils/assistantModels';
+import { extractDeterministicAnswer } from '../utils/assistantAnswerRules';
 
 type UpdateRecord = (updater: (record: HealingRecord) => HealingRecord) => void;
 type Candidate = { path: string; key: string; label: string; value: string; group: string };
@@ -86,6 +87,7 @@ function validateValue(candidate: Candidate, raw: unknown, transcript: string): 
   if (key === 'age' || key === 'totalnoofhealings') {
     const number = Number(value); return Number.isInteger(number) && number >= 0 && number <= 130 ? String(number) : null;
   }
+  if (key === 'zippincode') return /^\d{4,10}$/.test(value) ? value : null;
   if (key === 'ishealingstillcontinued') {
     const normalized = value.toUpperCase(); return normalized === 'YES' || normalized === 'NO' ? normalized : null;
   }
@@ -94,6 +96,24 @@ function validateValue(candidate: Candidate, raw: unknown, transcript: string): 
     if (new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) !== value) return null;
   }
   return value;
+}
+function relevantCandidates(candidates: Candidate[], active: Candidate | null, answer: string) {
+  const selected = new Map<string, Candidate>();
+  if (active) selected.set(active.path, active);
+  const clinicalContext = Boolean(active && /medicalConditionDiagnosis|symptom\d/i.test(active.path)) || /\b(pain|symptom|ache|numbness|tingling|medical condition|diagnos(?:is|ed))\b/i.test(answer);
+  const feedbackContext = Boolean(active && /feedback/i.test(active.path)) || /\b(feedback|healing session|treatment|rating|improv(?:e|ed|ement))\b/i.test(answer);
+  if (clinicalContext) for (const candidate of candidates) if (/medicalConditionDiagnosis|symptom\d/i.test(candidate.path)) selected.set(candidate.path, candidate);
+  if (feedbackContext) for (const candidate of candidates) if (/feedback|symptomNames/i.test(candidate.path)) selected.set(candidate.path, candidate);
+  const keywords: Array<[RegExp, RegExp]> = [
+    [/\b(?:name|called)\b/i, /patientName/i], [/\b(?:age|years? old|\d{1,3})\b/i, /\.age$/i],
+    [/\b(?:male|female|gender)\b/i, /\.gender$/i], [/\b(?:married|single|marital)\b/i, /\.maritalStatus$/i],
+    [/\b(?:email|e-mail)\b/i, /\.email$/i], [/\b(?:phone|mobile|whatsapp|number)\b/i, /contactWhatsapp|healingNo|healingNumber/i],
+    [/\b(?:city|town)\b/i, /\.city$/i], [/\b(?:state|province)\b/i, /\.state$/i], [/\b(?:pin|postal|zip)\b/i, /zipPincode/i],
+  ];
+  for (const [answerPattern, pathPattern] of keywords) if (answerPattern.test(answer)) {
+    for (const candidate of candidates) if (pathPattern.test(candidate.path)) selected.set(candidate.path, candidate);
+  }
+  return [...selected.values()].slice(0, 14).map(({ path }) => path);
 }
 
 export interface AcpHVoiceAssistantProps {
@@ -113,6 +133,7 @@ export function AcpHVoiceAssistant({ record, section, onSectionChange, onUpdateR
   const [error, setError] = useState('');
   const [recording, setRecording] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [slowProcessing, setSlowProcessing] = useState(false);
   const [updates, setUpdates] = useState<string[]>([]);
   const [proposal, setProposal] = useState<ProposedEdit[] | null>(null);
   const [lastTranscript, setLastTranscript] = useState('');
@@ -127,13 +148,16 @@ export function AcpHVoiceAssistant({ record, section, onSectionChange, onUpdateR
   const skippedPathsRef = useRef(new Set<string>());
   const correctionPathRef = useRef<string | null>(null);
   const modelReadyRef = useRef({ asr: false, chat: false });
+  const answerOperationRef = useRef(0);
+  const slowTimerRef = useRef<number | null>(null);
+  const activeTimingRef = useRef<Record<string, number | string> | null>(null);
   const latestRecordRef = useRef(record);
   latestRecordRef.current = record;
   const recordProgress = useMemo(() => getRecordProgress(record), [record]);
 
   useEffect(() => { if (open) void getAssistantModelCache().then(setCache); }, [open]);
   useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, open]);
-  useEffect(() => () => { mediaRef.current?.stop(); streamRef.current?.getTracks().forEach((track) => track.stop()); speechSynthesis.cancel(); }, []);
+  useEffect(() => () => { mediaRef.current?.stop(); streamRef.current?.getTracks().forEach((track) => track.stop()); speechSynthesis.cancel(); if (slowTimerRef.current !== null) window.clearTimeout(slowTimerRef.current); }, []);
 
   const appendMessage = useCallback((message: Message) => {
     conversationRef.current = [...conversationRef.current, message].slice(-20);
@@ -170,7 +194,10 @@ export function AcpHVoiceAssistant({ record, section, onSectionChange, onUpdateR
     announce(greeting ? `Hello! I'm your ACPH assistant. Let's complete the healing record together. ${questionText}` : questionText);
   }, [announce, findNext, onSectionChange]);
 
-  const updateProgress = (progressInfo: AssistantModelProgress) => setProgress(progressInfo);
+  const updateProgress = (progressInfo: AssistantModelProgress) => {
+    setProgress(progressInfo);
+    if (progressInfo.metrics && activeTimingRef.current) Object.assign(activeTimingRef.current, progressInfo.metrics);
+  };
   const startInterview = async () => {
     setError(''); setPhase('loading');
     try {
@@ -191,10 +218,10 @@ export function AcpHVoiceAssistant({ record, section, onSectionChange, onUpdateR
     if (!edits.length) return latestRecordRef.current;
     const applied = edits.map((edit) => ({ ...edit, before: String(getAtPath(latestRecordRef.current, edit.path) ?? '') }));
     let predicted = latestRecordRef.current;
+    for (const edit of applied) if (getAtPath(predicted, edit.path) === '' || edit.override) predicted = setAtPath(predicted, edit.path, edit.value);
     onUpdateRecord((previous) => {
       let next = previous;
       for (const edit of applied) if (getAtPath(next, edit.path) === '' || edit.override) next = setAtPath(next, edit.path, edit.value);
-      predicted = next;
       return next;
     });
     const actuallyNew = applied.filter((edit) => edit.before === '' || edit.override);
@@ -214,9 +241,14 @@ export function AcpHVoiceAssistant({ record, section, onSectionChange, onUpdateR
     appendMessage({ role: 'assistant', text: `Undid the assistant's update to ${edit.label}.` });
   };
 
-  const processAnswer = async (transcript: string) => {
+  const processAnswer = async (transcript: string, retry = false) => {
     const clean = transcript.trim(); if (!clean) return;
-    setLastTranscript(clean); appendMessage({ role: 'user', text: clean }); setPhase('processing'); setError('');
+    const operationId = ++answerOperationRef.current;
+    const answerStarted = performance.now();
+    const answerReceivedAt = new Date().toISOString();
+    activeTimingRef.current = { answerReceivedAt };
+    if (!retry) { setLastTranscript(clean); appendMessage({ role: 'user', text: clean }); }
+    setSlowProcessing(false); setPhase('processing'); setError('');
     const userCommand = clean.toLowerCase();
     if (/\b(repeat|say that again)\b/.test(userCommand)) {
       const recent = [...conversationRef.current].reverse().find((message) => message.role === 'assistant');
@@ -245,12 +277,42 @@ export function AcpHVoiceAssistant({ record, section, onSectionChange, onUpdateR
       const summary = getCandidates(latestRecordRef.current, section).filter((item) => item.value.trim()).slice(0, 8).map((item) => `${item.label}: ${item.value}`).join('. ');
       announce(summary || 'There are no completed answers in this section yet.'); setPhase('interview'); return;
     }
-    const candidates = getCandidates(latestRecordRef.current, section, Boolean(correctionPathRef.current));
     const active = currentQuestionRef.current;
-    const history = conversationRef.current.slice(-8).map((item) => `${item.role}: ${item.text}`).join('\n');
-    const prompt = `You are the private on-device ACPH form answer interpreter. Never diagnose, invent, or rewrite medical facts. Return ONLY valid JSON with keys reply (string), updates (array of objects with field_path, value, and confidence), and needs_clarification (boolean). Confidence is a number from 0 to 1. For explicit, clear facts provide confidence of at least 0.8; use lower confidence only for uncertain or ambiguous facts. For a clear name answer, the output would look like {"reply":"Thank you, Alice.","updates":[{"field_path":"patientSection.patientName","value":"Alice","confidence":0.95}],"needs_clarification":false}; replace the example values with the actual answer and an exact candidate path below. You may update only candidates listed below, only when the user explicitly supplied that fact. Preserve medical meaning and spoken values. For scanning fields, only use an explicit U/O/N/C/D code from the transcript. For a missing or ambiguous answer, return no update and ask one short clarification. Keep original clinical details; do not guess dates or ratings.\nCurrent question: ${active?.label ?? 'Tell me what you would like to add to this section.'}\nCandidates: ${JSON.stringify(candidates.map(({ path, key, label }) => ({ path, key, label })))}\nRecent conversation:\n${history}\nLatest user answer: ${clean}`;
+    const ruleStarted = performance.now();
+    const ruleResult = extractDeterministicAnswer(active, clean);
+    const ruleMs = performance.now() - ruleStarted;
+    if (ruleResult.handled && active) {
+      const value = validateValue(active, ruleResult.value, clean);
+      if (!value) {
+        if (import.meta.env.DEV) console.debug('[ACPH assistant timing]', { answerReceivedAt, ruleExtractionMs: ruleMs, qwenInferenceMs: 'skipped; invalid or ambiguous simple answer', totalResponseMs: performance.now() - answerStarted });
+        announce(`I couldn't safely validate that as ${active.label.toLowerCase()}. ${QUESTION_OVERRIDES[active.key] ?? `Please answer for ${active.label.toLowerCase()}.`}`);
+        setPhase('interview'); activeTimingRef.current = null; return;
+      }
+      const updateStarted = performance.now();
+      const current = String(getAtPath(latestRecordRef.current, active.path) ?? '');
+      const override = correctionPathRef.current === active.path;
+      const predicted = applyUpdates([{ path: active.path, value, source: clean, label: active.label, before: current, override }]);
+      const fieldUpdateMs = performance.now() - updateStarted;
+      if (override) correctionPathRef.current = null;
+      const nextStarted = performance.now();
+      setPhase('interview'); askNext(predicted, section);
+      const nextQuestionMs = performance.now() - nextStarted;
+      if (import.meta.env.DEV) console.debug('[ACPH assistant timing]', { answerReceivedAt, ruleExtractionMs: ruleMs, qwenInferenceMs: 'skipped; deterministic field answer', fieldUpdateMs, nextQuestionMs, totalResponseMs: performance.now() - answerStarted });
+      activeTimingRef.current = null;
+      return;
+    }
+
+    const candidates = getCandidates(latestRecordRef.current, section, Boolean(correctionPathRef.current));
+    const allowedPaths = relevantCandidates(candidates, active, clean);
+    const prompt = `Extract explicit facts from one ACPH answer. Never diagnose, guess, or invent. Preserve clinical details. Return only JSON: {"reply":"short response","updates":[{"field_path":"exact allowed path","value":"faithful value","confidence":0.95}],"needs_clarification":false}. Use confidence >=0.8 only for clear facts. If unclear, return no updates and ask one short question. Current field: ${active?.path ?? 'none'} (${active?.label ?? 'current section'}). Allowed paths: ${JSON.stringify(allowedPaths)}. Patient answer: ${clean.slice(0, 4000)}`;
+    let slowTimer: number | null = null;
     try {
+      slowTimer = window.setTimeout(() => { if (answerOperationRef.current === operationId) setSlowProcessing(true); }, 8000);
+      slowTimerRef.current = slowTimer;
+      const inferenceStarted = performance.now();
       const raw = await understandAssistantAnswer(prompt, updateProgress);
+      if (answerOperationRef.current !== operationId) return;
+      const qwenInferenceMs = performance.now() - inferenceStarted;
       const response = parseJson(raw) as { reply?: unknown; updates?: unknown; needs_clarification?: unknown };
       if (!Array.isArray(response.updates)) throw new Error('I could not safely interpret that answer. Please rephrase it or type it.');
       const validated: ProposedEdit[] = [];
@@ -268,11 +330,15 @@ export function AcpHVoiceAssistant({ record, section, onSectionChange, onUpdateR
         validated.push({ path: candidate.path, value, source: clean, label: candidate.label, before: current, override });
       }
       const longSummary = validated.some((edit) => /medicalCondition|symptom|feedback/i.test(edit.path) && edit.source.length > edit.value.length + 45);
+      const updateStarted = performance.now();
       const predicted = longSummary ? latestRecordRef.current : applyUpdates(validated);
+      const fieldUpdateMs = performance.now() - updateStarted;
       if (validated.some((edit) => edit.override)) correctionPathRef.current = null;
       const reply = typeof response.reply === 'string' ? response.reply.slice(0, 240) : '';
+      const nextStarted = performance.now();
       const next = correctionPathRef.current ? undefined : findNext(predicted, section);
       if (longSummary) {
+        setProposal(validated);
         announce('I have a concise suggestion for the clinical details. Please review it before I add it to the record.');
       } else if (next && next.candidate.path !== active?.path) {
         currentQuestionRef.current = next.candidate;
@@ -282,10 +348,16 @@ export function AcpHVoiceAssistant({ record, section, onSectionChange, onUpdateR
         announce([reply, sectionNotice, nextQuestion].filter(Boolean).join(' '));
       } else if (reply) announce(reply);
       else if (!validated.length && response.needs_clarification !== true) announce('I could not identify a safe field update. Could you say that another way?');
+      if (import.meta.env.DEV) console.debug('[ACPH assistant timing]', { answerReceivedAt, ruleExtractionMs: ruleMs, tokenizationMs: activeTimingRef.current?.tokenizationMs ?? 'unavailable', qwenGenerationMs: activeTimingRef.current?.generationMs ?? 'included in model-call time', qwenInferenceMs, fieldUpdateMs, nextQuestionMs: performance.now() - nextStarted, totalResponseMs: performance.now() - answerStarted });
     } catch (cause) {
+      if (answerOperationRef.current !== operationId) return;
       setError(cause instanceof Error ? cause.message : 'The local assistant could not understand that answer.');
       announce('I could not safely interpret that. Please try once more or type your answer.');
-    } finally { setPhase('interview'); }
+    } finally {
+      if (slowTimer !== null) window.clearTimeout(slowTimer);
+      if (slowTimerRef.current === slowTimer) slowTimerRef.current = null;
+      if (answerOperationRef.current === operationId) { setSlowProcessing(false); setPhase('interview'); activeTimingRef.current = null; }
+    }
   };
 
   const startListening = async () => {
@@ -339,7 +411,7 @@ export function AcpHVoiceAssistant({ record, section, onSectionChange, onUpdateR
           <div className="flex-1 space-y-3 overflow-y-auto bg-slate-50/70 p-4" aria-live="polite">
             {messages.map((message, index) => <div key={`${index}:${message.role}`} className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed shadow-sm ${message.role === 'assistant' ? 'mr-auto rounded-bl-sm border border-slate-200 bg-white text-slate-800' : 'ml-auto rounded-br-sm bg-blue-700 text-white'}`}>{message.text}</div>)}
             {phase === 'listening' && <div className="mx-auto flex w-fit items-center gap-2 rounded-full bg-rose-50 px-4 py-2 text-xs font-medium text-rose-800"><AudioLines className="h-4 w-4 animate-pulse" />Listening to your answer</div>}
-            {phase === 'processing' && <div className="mr-auto flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"><span className="h-2 w-2 animate-pulse rounded-full bg-blue-600" />{progress?.message || 'Transcribing and understanding locally…'}</div>}
+            {phase === 'processing' && <div className="mr-auto rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"><div className="flex items-center gap-2"><span className="h-2 w-2 animate-pulse rounded-full bg-blue-600" />{progress?.message || 'Processing answer locally…'}</div>{slowProcessing && <div className="mt-2"><p className="mb-2">This answer is taking longer than usual. Your answer is saved.</p><button type="button" onClick={() => void processAnswer(lastTranscript, true)} className="rounded-md border border-blue-200 px-2 py-1 font-semibold text-blue-800">Retry answer</button></div>}</div>}
             {proposal && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3"><p className="flex items-center gap-1.5 text-xs font-bold text-amber-950"><CircleHelp className="h-4 w-4" />Review concise field suggestions</p>{proposal.map((edit) => <div key={edit.path} className="mt-2 text-xs"><p className="font-semibold">{edit.label}</p><p className="mt-1 text-slate-600">Original: {edit.source}</p><p className="mt-1 text-slate-900">Suggested: {edit.value}</p></div>)}<div className="mt-3 flex gap-2"><button type="button" onClick={() => { const updated = applyUpdates(proposal); setProposal(null); askNext(updated, section); }} className="rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white">Apply</button><button type="button" onClick={() => setProposal(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs">Keep original / dismiss</button></div></div>}
             {updates.length > 0 && <div className="rounded-lg bg-emerald-50 px-3 py-2 text-[11px] text-emerald-900">{updates.map((item) => <p key={item} className="flex items-center gap-1"><Check className="h-3 w-3" />{item}</p>)}</div>}
             {error && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</p>}

@@ -28,6 +28,7 @@ export interface AssistantModelProgress {
   percent?: number;
   message?: string;
   diagnostic?: AssistantModelDiagnostic;
+  metrics?: { tokenizationMs?: number; generationMs?: number; modelCallMs?: number };
 }
 type Pending = { resolve: (text: string) => void; reject: (error: Error) => void; onProgress?: (progress: AssistantModelProgress) => void };
 let worker: Worker | null = null;
@@ -43,7 +44,7 @@ function getWorker() {
       const operation = pending.get(data.requestId);
       if (!operation) return;
       if (data.type === 'progress' || data.type === 'status') {
-        operation.onProgress?.({ model: data.model, status: data.status, file: data.file, loaded: data.loaded, total: data.total, percent: data.percent, message: data.message, diagnostic: data.diagnostic });
+        operation.onProgress?.({ model: data.model, status: data.status, file: data.file, loaded: data.loaded, total: data.total, percent: data.percent, message: data.message, diagnostic: data.diagnostic, metrics: data.metrics });
       } else if (data.type === 'ready') {
         if (data.diagnostic) operation.onProgress?.({ model: data.model, message: 'Qwen is ready after a successful inference check.', diagnostic: data.diagnostic });
         operation.resolve(data.device ?? 'ready'); pending.delete(data.requestId);

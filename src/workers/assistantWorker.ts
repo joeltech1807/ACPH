@@ -30,6 +30,7 @@ let asr: Pipe | null = null;
 let chat: Pipe | null = null;
 let loading: Promise<void> | null = null;
 let chatDiagnostic: ChatDiagnostic | null = null;
+let chatInferenceQueue: Promise<void> = Promise.resolve();
 
 async function webGpuAvailable(requireFp16 = false): Promise<boolean> {
   try {
@@ -64,6 +65,34 @@ function errorDetails(error: unknown) {
 
 function onnxFileFor(dtype: ChatDtype) {
   return `onnx/model${({ q4f16: '_q4f16', q4: '_q4', q8: '_quantized' } as const)[dtype]}.onnx`;
+}
+
+function runChatInference(requestId: string, prompt: string) {
+  const task = chatInferenceQueue.then(async () => {
+    if (!chat) throw new Error('Qwen is not ready.');
+    const tokenizer = (chat as any).tokenizer;
+    const originalCall = tokenizer?._call;
+    let tokenizationMs = 0;
+    if (typeof originalCall === 'function') {
+      tokenizer._call = function (this: unknown, ...args: unknown[]) {
+        const started = performance.now();
+        try { return originalCall.apply(this, args); }
+        finally { tokenizationMs += performance.now() - started; }
+      };
+    }
+    const started = performance.now();
+    try {
+      const result = await chat([{ role: 'user', content: `${prompt}\n/no_think` }], { max_new_tokens: 112, do_sample: false });
+      const modelCallMs = performance.now() - started;
+      const metrics = { tokenizationMs, generationMs: Math.max(0, modelCallMs - tokenizationMs), modelCallMs };
+      self.postMessage({ type: 'status', requestId, model: 'chat', metrics, message: 'Answer processed by the local model.' });
+      self.postMessage({ type: 'result', requestId, text: generatedText(result), metrics });
+    } finally {
+      if (typeof originalCall === 'function') tokenizer._call = originalCall;
+    }
+  });
+  chatInferenceQueue = task.then(() => undefined, () => undefined);
+  return task;
 }
 
 async function load(which: 'asr' | 'chat', requestId: string) {
@@ -204,8 +233,7 @@ self.addEventListener('message', async (event: MessageEvent) => {
     if (message.type === 'understand') {
       if (!chat || !chatDiagnostic || chatDiagnostic.inferenceTestStatus !== 'passed') throw new Error('Qwen has not passed its local inference check.');
       self.postMessage({ type: 'status', requestId: message.requestId, model: 'chat', status: 'processing', diagnostic: chatDiagnostic, message: 'Understanding your answer on this device…' });
-      const result = await chat([{ role: 'user', content: `${message.prompt}\n/no_think` }], { max_new_tokens: 128, do_sample: false });
-      self.postMessage({ type: 'result', requestId: message.requestId, text: generatedText(result) });
+      await runChatInference(message.requestId, message.prompt);
     }
   } catch (error) {
     self.postMessage({ type: 'error', requestId: message.requestId, ...errorDetails(error), diagnostic: chatDiagnostic });
