@@ -8,6 +8,8 @@
     "build": "tsc -b && vite build",
     "start": "node server.mjs",
     "preview": "vite preview",
+    "validate:assistant-model": "node scripts/validate-qwen.mjs",
+    "validate:assistant-browser": "node scripts/validate-qwen-browser.mjs",
     "test": "vitest run"
   },
   "keywords": [],
@@ -15,7 +17,7 @@
   "license": "ISC",
   "type": "module",
   "dependencies": {
-    "@huggingface/transformers": "^4.3.2",
+    "@huggingface/transformers": "4.3.2",
     "docx": "^9.16.2",
     "file-saver": "^2.0.5",
     "idb": "^8.0.4",
@@ -38,5 +40,8 @@
     "vite-plugin-pwa": "^2.0.0",
     "vitest": "^5.1.2",
     "workbox-window": "^7.4.1"
+  },
+  "overrides": {
+    "onnxruntime-web": "1.31.1"
   }
 }

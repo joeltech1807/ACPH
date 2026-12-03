@@ -1,9 +1,19 @@
 import { defineConfig } from 'vite';
+import { readFileSync } from 'node:fs';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+const transformersVersion = JSON.parse(readFileSync(new URL('./node_modules/@huggingface/transformers/package.json', import.meta.url), 'utf8')).version as string;
+const onnxRuntimeVersion = JSON.parse(readFileSync(new URL('./node_modules/onnxruntime-web/package.json', import.meta.url), 'utf8')).version as string;
+const buildId = `${JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version}-${new Date().toISOString()}`;
+
 export default defineConfig({
+  define: {
+    __ACPH_BUILD_ID__: JSON.stringify(buildId),
+    __TRANSFORMERS_VERSION__: JSON.stringify(transformersVersion),
+    __ONNX_RUNTIME_VERSION__: JSON.stringify(onnxRuntimeVersion),
+  },
   worker: {
     format: 'es',
   },
@@ -41,9 +51,8 @@ export default defineConfig({
             urlPattern: ({ request }) => request.mode === 'navigate',
             handler: 'NetworkFirst',
             options: {
-              cacheName: 'acph-navigation-v1',
-              networkTimeoutSeconds: 4,
-              plugins: [{ handlerDidError: async () => (await caches.match('/index.html', { ignoreSearch: true })) ?? Response.error() }],
+              cacheName: 'acph-navigation-v2',
+              plugins: [{ handlerDidError: async () => (await (await caches.open('acph-navigation-v2')).match('/index.html', { ignoreSearch: true })) ?? Response.error() }],
               expiration: { maxEntries: 10, maxAgeSeconds: 7 * 24 * 60 * 60 },
             },
           },
