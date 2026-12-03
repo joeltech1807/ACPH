@@ -11,6 +11,7 @@ type ChatDtype = 'q4f16' | 'q4' | 'q8';
 type Pipe = ((input: any, options?: any) => Promise<any>) & { dispose?: () => Promise<void> };
 type ChatDiagnostic = {
   buildId: string;
+  sourceRevision: string;
   modelId: string;
   revision: string;
   onnxFile: string;
@@ -89,7 +90,7 @@ async function load(which: 'asr' | 'chat', requestId: string) {
       }
       const hasWebGpu = await webGpuAvailable(true);
       chatDiagnostic = {
-        buildId: __ACPH_BUILD_ID__, modelId: model, revision: ASSISTANT_CHAT_REVISION, onnxFile: 'resolved by Transformers.js ModelRegistry',
+        buildId: __ACPH_BUILD_ID__, sourceRevision: __ACPH_SOURCE_REVISION__, modelId: model, revision: ASSISTANT_CHAT_REVISION, onnxFile: 'resolved by Transformers.js ModelRegistry',
         transformersVersion: __TRANSFORMERS_VERSION__, onnxRuntimeVersion: __ONNX_RUNTIME_VERSION__, backend: hasWebGpu ? 'webgpu' : 'wasm', dtype: 'detecting',
         downloadStatus: 'checking model config and available ONNX files', sessionStatus: 'waiting', inferenceTestStatus: 'waiting',
       };
@@ -116,7 +117,7 @@ async function load(which: 'asr' | 'chat', requestId: string) {
     for (const candidate of candidates) {
       let pipe: Pipe | null = null;
       const diagnostic: ChatDiagnostic | null = which === 'chat' ? {
-        buildId: __ACPH_BUILD_ID__, modelId: model, revision: ASSISTANT_CHAT_REVISION, onnxFile: onnxFileFor(candidate.dtype),
+        buildId: __ACPH_BUILD_ID__, sourceRevision: __ACPH_SOURCE_REVISION__, modelId: model, revision: ASSISTANT_CHAT_REVISION, onnxFile: onnxFileFor(candidate.dtype),
         transformersVersion: __TRANSFORMERS_VERSION__, onnxRuntimeVersion: __ONNX_RUNTIME_VERSION__, backend: candidate.device, dtype: candidate.dtype,
         attemptFailures,
         downloadStatus: 'loading', sessionStatus: 'initializing', inferenceTestStatus: 'waiting',

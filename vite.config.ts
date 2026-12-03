@@ -1,16 +1,19 @@
 import { defineConfig } from 'vite';
 import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 const transformersVersion = JSON.parse(readFileSync(new URL('./node_modules/@huggingface/transformers/package.json', import.meta.url), 'utf8')).version as string;
 const onnxRuntimeVersion = JSON.parse(readFileSync(new URL('./node_modules/onnxruntime-web/package.json', import.meta.url), 'utf8')).version as string;
-const buildId = `${JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version}-${new Date().toISOString()}`;
+const sourceRevision = process.env.VERCEL_GIT_COMMIT_SHA || execFileSync('git', ['rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8' }).trim();
+const buildId = `${JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version}-${sourceRevision}-${new Date().toISOString()}`;
 
 export default defineConfig({
   define: {
     __ACPH_BUILD_ID__: JSON.stringify(buildId),
+    __ACPH_SOURCE_REVISION__: JSON.stringify(sourceRevision),
     __TRANSFORMERS_VERSION__: JSON.stringify(transformersVersion),
     __ONNX_RUNTIME_VERSION__: JSON.stringify(onnxRuntimeVersion),
   },

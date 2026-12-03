@@ -6,6 +6,7 @@ export interface AssistantModelDiagnostic {
   modelId: string;
   revision: string;
   buildId: string;
+  sourceRevision: string;
   onnxFile: string;
   transformersVersion: string;
   onnxRuntimeVersion: string;

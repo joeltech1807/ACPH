@@ -26,6 +26,7 @@ export function PwaControls({ blockUpdate }: PwaControlsProps) {
   const updateSW = useRef<((reloadPage?: boolean) => Promise<void>) | null>(null);
   const registrationStarted = useRef(false);
   const updateReminder = useRef<number | null>(null);
+  const cleanupUpdateCheck = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const setOnlineStatus = () => setOnline(navigator.onLine);
@@ -56,16 +57,29 @@ export function PwaControls({ blockUpdate }: PwaControlsProps) {
         onRegisterError: (error) => console.error('ACPH service worker registration failed:', error),
         onRegisteredSW: (_swUrl, registration) => {
           if (registration) {
-            const interval = window.setInterval(() => {
-              if (navigator.onLine) void registration.update();
-            }, 60 * 60 * 1000);
-            window.addEventListener('pagehide', () => window.clearInterval(interval), { once: true });
+            const checkForUpdate = () => {
+              if (navigator.onLine && document.visibilityState === 'visible') {
+                void registration.update().catch((error) => console.error('ACPH service worker update check failed:', error));
+              }
+            };
+            const interval = window.setInterval(checkForUpdate, 15 * 60 * 1000);
+            window.addEventListener('focus', checkForUpdate);
+            window.addEventListener('online', checkForUpdate);
+            document.addEventListener('visibilitychange', checkForUpdate);
+            cleanupUpdateCheck.current = () => {
+              window.clearInterval(interval);
+              window.removeEventListener('focus', checkForUpdate);
+              window.removeEventListener('online', checkForUpdate);
+              document.removeEventListener('visibilitychange', checkForUpdate);
+            };
           }
         },
       });
     }
 
     return () => {
+      cleanupUpdateCheck.current?.();
+      cleanupUpdateCheck.current = null;
       window.removeEventListener('online', setOnlineStatus);
       window.removeEventListener('offline', setOnlineStatus);
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
