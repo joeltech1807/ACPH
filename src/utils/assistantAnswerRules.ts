@@ -125,7 +125,9 @@ export function extractDeterministicAnswer(target: AnswerTarget | null, transcri
     return { handled: true, value: value && value.length <= 120 && !/[?\n]/.test(value) ? value : null };
   }
   if (key === 'age' || key === 'totalnoofhealings') {
-    const cleaned = stripPrefix(answer, [/^(?:i am|i'm|the patient is|age is|there have been)\s+/i])
+    const cleaned = stripPrefix(answer, [
+      /^(?:i am|i'm|she is|he is|they are|the patient is|patient is|age is|there have been)\s+(?:about|around|some|roughly|approximately\s+)?/i,
+    ])
       .replace(/\s+(?:years? old|years?|healings?)$/i, '')
       .trim();
     return { handled: true, value: parseSpokenInteger(cleaned) };

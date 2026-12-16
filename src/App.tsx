@@ -409,17 +409,10 @@ export function App() {
             </div>
           </header>
 
-          {/* Main Editor Workspace: Left Sidebar (Top-Left AI Assistant + Section Nav) + Form Content */}
+          {/* Main Editor Workspace: Left Sidebar + Form Content + Top-Right AI Assistant */}
           <div className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Top-Left AI Assistant & 6-Section Sidebar Navigation */}
-            <aside className={`${assistantExpanded ? 'lg:col-span-4' : 'lg:col-span-3'} space-y-4 lg:sticky lg:top-20`}>
-              <AcpHVoiceAssistant
-                record={activeRecord}
-                section={activeSection}
-                onSectionChange={setActiveSection}
-                onUpdateRecord={updateActiveRecord}
-                onExpandedChange={setAssistantExpanded}
-              />
+            {/* 6-Section Sidebar Navigation */}
+            <aside className={`${assistantExpanded ? 'lg:col-span-2' : 'lg:col-span-3'} order-2 lg:order-1 space-y-4 lg:sticky lg:top-20`}>
               <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
                 <div>
                   <div className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1.5">
@@ -481,7 +474,7 @@ export function App() {
             </aside>
 
             {/* Active Section Card */}
-            <section className={`${assistantExpanded ? 'lg:col-span-8' : 'lg:col-span-9'} space-y-5`}>
+            <section className={`${assistantExpanded ? 'lg:col-span-6' : 'lg:col-span-9'} order-3 lg:order-2 space-y-5`}>
               <div className="rounded-lg border border-slate-200 bg-white p-5 sm:p-6 shadow-xs">
                 {activeSection === 1 && (
                   <Section1PatientDetails
@@ -584,6 +577,17 @@ export function App() {
                 </div>
               </div>
             </section>
+
+            {/* Top-Right AI Assistant (in-flow, non-overlapping) */}
+            <div className={assistantExpanded ? 'lg:col-span-4 lg:order-3 lg:sticky lg:top-20 order-1' : 'lg:col-span-12 order-1 flex justify-end'}>
+              <AcpHVoiceAssistant
+                record={activeRecord}
+                section={activeSection}
+                onSectionChange={setActiveSection}
+                onUpdateRecord={updateActiveRecord}
+                onExpandedChange={setAssistantExpanded}
+              />
+            </div>
           </div>
         </div>
       )}

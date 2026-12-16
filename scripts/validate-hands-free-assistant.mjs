@@ -149,10 +149,35 @@ try {
   try {
     const page = await context.newPage();
     page.on('pageerror', (err) => console.error('PAGEERROR:', err));
+
+    let geminiCalls = 0;
+    await page.route('**/api/gemini-assistant', async (route) => {
+      const body = route.request().postDataJSON();
+      assert.equal(body?.consent, true, 'Gemini request must include explicit user consent');
+      geminiCalls += 1;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          model: 'gemini-2.5-flash',
+          text: JSON.stringify({
+            intent: 'update_fields',
+            assistant_message: 'I recorded the lower back pain and symptoms.',
+            field_updates: [
+              { field_id: 'patientSection.medicalConditionDiagnosis', value: 'Severe lower back pain for three months, especially while bending forward and walking for long distances.', source_text: body.transcript, requires_confirmation: false, confidence: 0.95 },
+              { field_id: 'patientSection.symptom1', value: 'Lower back pain when bending forward', source_text: body.transcript, requires_confirmation: false, confidence: 0.95 },
+            ],
+            next_action: 'ask_next_question',
+            needs_clarification: false,
+          }),
+        }),
+      });
+    });
+
     await page.goto('http://127.0.0.1:4173');
     await page.getByRole('button', { name: /New Healing Record/ }).click();
 
-    // Verify collapsed AI Assistant launcher is at top-left and does not overlap any form input
+    // Verify collapsed AI Assistant launcher is at TOP-RIGHT and does not overlap any form input
     const collapsedLayout = await page.evaluate(() => {
       const btn = document.querySelector('button[aria-label="Open AI Assistant"]')?.getBoundingClientRect();
       const form = document.querySelector('section')?.getBoundingClientRect();
@@ -162,20 +187,20 @@ try {
       const overlaps = (a, b) => !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
       return {
         belowHeader: btn.top >= header.bottom - 1,
-        leftOfForm: btn.right <= form.left + 1,
+        atTopRight: btn.left > window.innerWidth / 2,
         overlapsAddress: overlaps(btn, addr),
         overlapsForm: overlaps(btn, form),
       };
     });
     assert.ok(collapsedLayout?.belowHeader, 'Launcher must sit below main header');
-    assert.ok(collapsedLayout?.leftOfForm, 'Launcher must sit in the top-left column, left of the form');
+    assert.ok(collapsedLayout?.atTopRight, 'Launcher must sit at the top-right of the workspace');
     assert.equal(collapsedLayout?.overlapsAddress, false, 'Launcher must not overlap address field');
     assert.equal(collapsedLayout?.overlapsForm, false, 'Launcher must not overlap form section');
 
     await page.getByRole('button', { name: 'Open AI Assistant' }).click();
     await page.getByLabel('ACPH AI Assistant').waitFor();
 
-    // Verify expanded AI Assistant panel docks without overlapping the form or address field
+    // Verify expanded AI Assistant panel docks on the RIGHT without overlapping the form or address field
     const expandedLayout = await page.evaluate(() => {
       const panel = document.querySelector('aside[aria-label="ACPH AI Assistant"]')?.getBoundingClientRect();
       const form = document.querySelector('section')?.getBoundingClientRect();
@@ -183,14 +208,17 @@ try {
       if (!panel || !form || !addr) return null;
       const overlaps = (a, b) => !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
       return {
+        dockedRightOfForm: panel.left >= form.right - 1,
         overlapsAddress: overlaps(panel, addr),
         overlapsForm: overlaps(panel, form),
       };
     });
+    assert.ok(expandedLayout?.dockedRightOfForm, 'Expanded panel must dock on the right side of the form');
     assert.equal(expandedLayout?.overlapsAddress, false, 'Expanded panel must not overlap address field');
     assert.equal(expandedLayout?.overlapsForm, false, 'Expanded panel must not overlap form section');
 
-    await page.getByRole('button', { name: 'Start Interview & Load Models' }).click();
+    await page.getByRole('checkbox', { name: /External AI Disclosure/i }).check();
+    await page.getByRole('button', { name: 'Start Interview' }).click();
 
     async function speakSimulatedAnswer(durationMs = 300) {
       await page.getByText('Listening... Speak your answer.').waitFor({ timeout: 8000 });
@@ -258,12 +286,12 @@ try {
 
     const probe = await page.evaluate(() => window.__hfProbe);
     assert.equal(probe.micRequests, 1, `Expected ONE persistent getUserMedia stream, got ${probe.micRequests}`);
-    assert.equal(probe.qwenCalls, 1, 'Simple fields must bypass Qwen; only long medical description should call Qwen');
+    assert.equal(geminiCalls, 1, 'Simple fields must bypass Gemini; only long medical description should call Gemini');
 
     console.log(JSON.stringify({
       ok: true,
       micRequests: probe.micRequests,
-      qwenCalls: probe.qwenCalls,
+      geminiCalls,
       utterancesCount: probe.utterances.length,
     }));
   } finally {

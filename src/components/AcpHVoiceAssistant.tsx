@@ -24,10 +24,21 @@ import {
   getAssistantModelCache,
   loadAssistantModel,
   transcribeAssistantPcm,
-  understandAssistantAnswer,
-  type AssistantModelName,
+  understandWithGemini,
   type AssistantModelProgress,
 } from '../utils/assistantModels';
+import {
+  ASR_MODEL_PROFILES,
+  type AsrQualityTier,
+  detectDeviceCapability,
+  getSavedAsrTier,
+  saveAsrTier,
+} from '../utils/assistantModelConfig';
+import {
+  detectConversationalIntent,
+  getFieldPdfCapacity,
+  parseStructuredAssistantResponse,
+} from '../utils/conversationManager';
 import { extractDeterministicAnswer } from '../utils/assistantAnswerRules';
 import {
   computeWaveformBars,
@@ -117,12 +128,6 @@ function getCandidates(record: HealingRecord, section: SectionId, includeFilled 
   const key = SECTION_KEYS[section];
   collectCandidates(record[key], String(key), SECTIONS.find((item) => item.id === section)?.shortTitle ?? '', output, includeFilled);
   return output;
-}
-function parseJson(text: string): unknown {
-  const start = text.indexOf('{');
-  const end = text.lastIndexOf('}');
-  if (start < 0 || end <= start) throw new Error('The local model returned an unreadable answer. Please try again or type your response.');
-  return JSON.parse(text.slice(start, end + 1));
 }
 function validateValue(candidate: Candidate, raw: unknown, transcript: string): string | null {
   if (typeof raw !== 'string') return null;
@@ -218,7 +223,10 @@ export function AcpHVoiceAssistant({
 }: AcpHVoiceAssistantProps) {
   const [open, setOpen] = useState(false);
   const [minimized, setMinimized] = useState(false);
-  const [cache, setCache] = useState({ asr: false, chat: false });
+  const [asrTier, setAsrTier] = useState<AsrQualityTier>(() => getSavedAsrTier());
+  const [geminiConsent, setGeminiConsent] = useState(false);
+  const capability = useMemo(() => detectDeviceCapability(), []);
+  const [cache, setCache] = useState({ asr: false, asrModelId: '' });
   const [state, setState] = useState<AssistantState>('IDLE');
   const [progress, setProgress] = useState<AssistantModelProgress | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -266,11 +274,12 @@ export function AcpHVoiceAssistant({
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const conversationRef = useRef<Message[]>([]);
   const currentQuestionRef = useRef<Candidate | null>(null);
+  const interruptedQuestionRef = useRef<Candidate | null>(null);
   const skippedPathsRef = useRef(new Set<string>());
   const correctionPathRef = useRef<string | null>(null);
   const fieldAttemptsRef = useRef(new Map<string, number>());
   const pendingClarificationRef = useRef<{ candidate: Candidate; suggestedValue?: string } | null>(null);
-  const modelReadyRef = useRef({ asr: false, chat: false });
+  const modelReadyRef = useRef({ asr: false });
   const answerOperationRef = useRef(0);
   const slowTimerRef = useRef<number | null>(null);
   const activeTimingRef = useRef<Record<string, number | string> | null>(null);
@@ -295,9 +304,9 @@ export function AcpHVoiceAssistant({
   }, []);
 
   useEffect(() => {
-    if (open) void getAssistantModelCache().then(setCache);
+    if (open) void getAssistantModelCache({ asrTier }).then(setCache);
     onExpandedChange?.(open && !minimized);
-  }, [open, minimized, onExpandedChange]);
+  }, [open, minimized, asrTier, onExpandedChange]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -669,6 +678,15 @@ export function AcpHVoiceAssistant({
   }, []);
 
   const askNext = useCallback((from: HealingRecord, fromSection: SectionId, greeting = false) => {
+    if (interruptedQuestionRef.current) {
+      const resumed = interruptedQuestionRef.current;
+      interruptedQuestionRef.current = null;
+      currentQuestionRef.current = resumed;
+      pendingClarificationRef.current = null;
+      const q = QUESTION_OVERRIDES[resumed.key] ?? `What would you like to enter for ${resumed.label.toLowerCase()}?`;
+      announce(`Returning to our previous question: ${q}`, { expectAnswer: true });
+      return;
+    }
     const next = findNext(from, fromSection);
     if (!next) {
       currentQuestionRef.current = null;
@@ -695,7 +713,6 @@ export function AcpHVoiceAssistant({
 
   const updateProgress = (progressInfo: AssistantModelProgress) => {
     setProgress(progressInfo);
-    if (progressInfo.metrics && activeTimingRef.current) Object.assign(activeTimingRef.current, progressInfo.metrics);
   };
 
   const applyUpdates = (edits: ProposedEdit[]) => {
@@ -807,6 +824,36 @@ export function AcpHVoiceAssistant({
       return;
     }
 
+    // Hybrid conversational intent pre-check (topic changes, inline corrections, additional symptoms)
+    const allSectionCandidates = getCandidates(latestRecordRef.current, latestSectionRef.current, true);
+    const localIntent = detectConversationalIntent(clean, allSectionCandidates);
+    if (localIntent.type === 'request_field_change') {
+      if (currentQuestionRef.current && currentQuestionRef.current.path !== localIntent.target.path) {
+        interruptedQuestionRef.current = currentQuestionRef.current;
+      }
+      correctionPathRef.current = localIntent.target.path;
+      currentQuestionRef.current = localIntent.target;
+      announce(`Of course. What should I change ${localIntent.target.label.toLowerCase()} to?`);
+      return;
+    }
+    if (localIntent.type === 'inline_correction') {
+      const current = String(getAtPath(latestRecordRef.current, localIntent.target.path) ?? '');
+      const predicted = applyUpdates([
+        { path: localIntent.target.path, value: localIntent.value, source: clean, label: localIntent.target.label, before: current, override: true },
+      ]);
+      appendMessage({ role: 'assistant', text: localIntent.reply });
+      askNext(predicted, latestSectionRef.current);
+      return;
+    }
+    if (localIntent.type === 'add_symptom') {
+      const predicted = applyUpdates([
+        { path: localIntent.target.path, value: localIntent.value, source: clean, label: localIntent.target.label, before: '', override: false },
+      ]);
+      appendMessage({ role: 'assistant', text: localIntent.reply });
+      askNext(predicted, latestSectionRef.current);
+      return;
+    }
+
     // Handle confirmation of a suggested clarification value ("Did you say male?" -> "Yes.")
     const pendingClar = pendingClarificationRef.current;
     if (pendingClar?.suggestedValue && /^(?:yes|yeah|yep|correct|that'?s right)\b/i.test(clean)) {
@@ -827,30 +874,38 @@ export function AcpHVoiceAssistant({
     if (ruleResult.handled && active) {
       const value = validateValue(active, ruleResult.value, clean);
       if (!value) {
-        if (import.meta.env.DEV) console.debug('[ACPH assistant timing]', { answerReceivedAt, ruleExtractionMs: ruleMs, qwenInferenceMs: 'skipped; invalid or ambiguous simple answer', totalResponseMs: performance.now() - answerStarted });
-        handleFailedRecognition(active);
+        // Only treat short direct answers as a failed recognition on the active field;
+        // longer conversational sentences go to Gemini for intent/multi-field understanding.
+        if (clean.split(/\s+/).length <= 3) {
+          if (import.meta.env.DEV) console.debug('[ACPH assistant timing]', { answerReceivedAt, ruleExtractionMs: ruleMs, geminiInferenceMs: 'skipped; invalid short answer', totalResponseMs: performance.now() - answerStarted });
+          handleFailedRecognition(active);
+          activeTimingRef.current = null;
+          return;
+        }
+      } else {
+        fieldAttemptsRef.current.delete(active.path);
+        pendingClarificationRef.current = null;
+        const updateStarted = performance.now();
+        const current = String(getAtPath(latestRecordRef.current, active.path) ?? '');
+        const override = correctionPathRef.current === active.path;
+        const predicted = applyUpdates([{ path: active.path, value, source: clean, label: active.label, before: current, override }]);
+        const fieldUpdateMs = performance.now() - updateStarted;
+        if (override) correctionPathRef.current = null;
+        const nextStarted = performance.now();
+        askNext(predicted, latestSectionRef.current);
+        const nextQuestionMs = performance.now() - nextStarted;
+        if (import.meta.env.DEV) console.debug('[ACPH assistant timing]', { answerReceivedAt, ruleExtractionMs: ruleMs, geminiInferenceMs: 'skipped; deterministic field answer', fieldUpdateMs, nextQuestionMs, totalResponseMs: performance.now() - answerStarted });
         activeTimingRef.current = null;
         return;
       }
-      fieldAttemptsRef.current.delete(active.path);
-      pendingClarificationRef.current = null;
-      const updateStarted = performance.now();
-      const current = String(getAtPath(latestRecordRef.current, active.path) ?? '');
-      const override = correctionPathRef.current === active.path;
-      const predicted = applyUpdates([{ path: active.path, value, source: clean, label: active.label, before: current, override }]);
-      const fieldUpdateMs = performance.now() - updateStarted;
-      if (override) correctionPathRef.current = null;
-      const nextStarted = performance.now();
-      askNext(predicted, latestSectionRef.current);
-      const nextQuestionMs = performance.now() - nextStarted;
-      if (import.meta.env.DEV) console.debug('[ACPH assistant timing]', { answerReceivedAt, ruleExtractionMs: ruleMs, qwenInferenceMs: 'skipped; deterministic field answer', fieldUpdateMs, nextQuestionMs, totalResponseMs: performance.now() - answerStarted });
-      activeTimingRef.current = null;
-      return;
     }
 
     const candidates = getCandidates(latestRecordRef.current, latestSectionRef.current, Boolean(correctionPathRef.current));
     const allowedPaths = relevantCandidates(candidates, active, clean);
-    const prompt = `Extract explicit facts from one ACPH answer. Never diagnose, guess, or invent. Preserve clinical details. Return only JSON: {"reply":"short response","updates":[{"field_path":"exact allowed path","value":"faithful value","confidence":0.95}],"needs_clarification":false}. Use confidence >=0.8 only for clear facts. If unclear, return no updates and ask one short question. Current field: ${active?.path ?? 'none'} (${active?.label ?? 'current section'}). Allowed paths: ${JSON.stringify(allowedPaths)}. Patient answer: ${clean.slice(0, 4000)}`;
+    const allowedFields = candidates
+      .filter((c) => allowedPaths.includes(c.path))
+      .map((c) => ({ path: c.path, label: c.label }));
+    const capacityHint = active ? getFieldPdfCapacity(active.path) : 240;
     let slowTimer: number | null = null;
     try {
       slowTimer = window.setTimeout(() => {
@@ -858,19 +913,23 @@ export function AcpHVoiceAssistant({
       }, 8000);
       slowTimerRef.current = slowTimer;
       const inferenceStarted = performance.now();
-      const raw = await understandAssistantAnswer(prompt, updateProgress);
+      const raw = await understandWithGemini({
+        transcript: clean.slice(0, 4000),
+        activeField: active ? { path: active.path, label: active.label } : null,
+        allowedFields,
+        recentTurns: conversationRef.current.slice(-6),
+        capacityHint,
+        consent: geminiConsent,
+      });
       if (answerOperationRef.current !== operationId) return;
-      const qwenInferenceMs = performance.now() - inferenceStarted;
-      const response = parseJson(raw) as { reply?: unknown; updates?: unknown; needs_clarification?: unknown };
-      if (!Array.isArray(response.updates)) throw new Error('I could not safely interpret that answer. Please rephrase it or type it.');
+      const geminiInferenceMs = performance.now() - inferenceStarted;
+      const response = parseStructuredAssistantResponse(raw);
       const validated: ProposedEdit[] = [];
-      for (const update of response.updates) {
-        if (!update || typeof update !== 'object') continue;
-        const item = update as Record<string, unknown>;
-        const candidate = candidates.find((option) => option.path === item.field_path);
-        const confidence = typeof item.confidence === 'number' ? item.confidence : 0;
+      for (const update of response.field_updates) {
+        const candidate = candidates.find((option) => option.path === update.field_id);
+        const confidence = typeof update.confidence === 'number' ? update.confidence : 0.9;
         if (!candidate || confidence < 0.8 || (correctionPathRef.current && candidate.path !== correctionPathRef.current)) continue;
-        const value = validateValue(candidate, item.value, clean);
+        const value = validateValue(candidate, update.value, clean);
         if (!value) continue;
         const current = String(getAtPath(latestRecordRef.current, candidate.path) ?? '');
         const override = correctionPathRef.current === candidate.path;
@@ -886,18 +945,25 @@ export function AcpHVoiceAssistant({
         fieldAttemptsRef.current.delete(active.path);
         pendingClarificationRef.current = null;
       }
-      const reply = typeof response.reply === 'string' ? response.reply.slice(0, 240) : '';
+      const reply = response.assistant_message;
       const nextStarted = performance.now();
       const next = correctionPathRef.current ? undefined : findNext(predicted, latestSectionRef.current);
       if (longSummary) {
         setProposal(validated);
         announce('I have a concise suggestion for the clinical details. Please review it before I add it to the record.', { expectAnswer: false });
+      } else if (interruptedQuestionRef.current && validated.length > 0) {
+        askNext(predicted, latestSectionRef.current);
       } else if (next && next.candidate.path !== active?.path) {
         currentQuestionRef.current = next.candidate;
         if (next.section !== latestSectionRef.current) onSectionChange(next.section);
         const nextQuestion = QUESTION_OVERRIDES[next.candidate.key] ?? `What would you like to enter for ${next.candidate.label.toLowerCase()}?`;
         const sectionNotice = next.section !== latestSectionRef.current ? `Let's continue with ${SECTIONS.find((item) => item.id === next.section)?.shortTitle}.` : '';
-        announce([reply, sectionNotice, nextQuestion].filter(Boolean).join(' '));
+        const alreadyAsksQuestion = /\?\s*$/.test(reply);
+        announce(
+          alreadyAsksQuestion
+            ? [reply, sectionNotice].filter(Boolean).join(' ')
+            : [reply, sectionNotice, nextQuestion].filter(Boolean).join(' '),
+        );
       } else if (!next) {
         currentQuestionRef.current = null;
         setMachineState('COMPLETED');
@@ -908,7 +974,7 @@ export function AcpHVoiceAssistant({
         if (active) handleFailedRecognition(active);
         else announce('I could not identify a safe field update. Could you say that another way?');
       }
-      if (import.meta.env.DEV) console.debug('[ACPH assistant timing]', { answerReceivedAt, ruleExtractionMs: ruleMs, tokenizationMs: activeTimingRef.current?.tokenizationMs ?? 'unavailable', qwenGenerationMs: activeTimingRef.current?.generationMs ?? 'included in model-call time', qwenInferenceMs, fieldUpdateMs, nextQuestionMs: performance.now() - nextStarted, totalResponseMs: performance.now() - answerStarted });
+      if (import.meta.env.DEV) console.debug('[ACPH assistant timing]', { answerReceivedAt, ruleExtractionMs: ruleMs, geminiInferenceMs, fieldUpdateMs, nextQuestionMs: performance.now() - nextStarted, totalResponseMs: performance.now() - answerStarted });
     } catch (cause) {
       if (answerOperationRef.current !== operationId) return;
       setError(cause instanceof Error ? cause.message : 'The local assistant could not understand that answer.');
@@ -927,6 +993,10 @@ export function AcpHVoiceAssistant({
   processAnswerRef.current = processAnswer;
 
   const startInterview = async () => {
+    if (!geminiConsent) {
+      setError('Please review and accept the Google Gemini privacy disclosure before starting.');
+      return;
+    }
     setError('');
     setNoResponseNotice(false);
     setMachineState('INITIALISING');
@@ -935,26 +1005,22 @@ export function AcpHVoiceAssistant({
     try {
       await navigator.storage?.persist?.().catch(() => false);
       if (!modelReadyRef.current.asr) {
-        await loadAssistantModel('asr', updateProgress);
+        await loadAssistantModel('asr', updateProgress, { asrTier });
         modelReadyRef.current.asr = true;
       }
       setCache((value) => ({ ...value, asr: true }));
-      if (!modelReadyRef.current.chat) {
-        await loadAssistantModel('chat', updateProgress);
-        modelReadyRef.current.chat = true;
-      }
-      setCache({ asr: true, chat: true });
       conversationRef.current = [];
       setMessages([]);
       skippedPathsRef.current.clear();
       fieldAttemptsRef.current.clear();
       pendingClarificationRef.current = null;
+      interruptedQuestionRef.current = null;
       manualTypingRef.current = false;
       askNext(latestRecordRef.current, latestSectionRef.current, true);
     } catch (cause) {
       teardownPersistentMic();
       setMachineState('IDLE');
-      setError(cause instanceof Error ? cause.message : 'The on-device models could not be loaded.');
+      setError(cause instanceof Error ? cause.message : 'The local speech recognition model could not be loaded.');
     }
   };
 
@@ -1033,7 +1099,7 @@ export function AcpHVoiceAssistant({
     !manualTypingRef.current;
 
   return (
-    <div className="no-print w-full">
+    <div className={`no-print ${open ? 'w-full' : 'flex justify-end w-full'}`}>
       {!open && (
         <button
           type="button"
@@ -1041,16 +1107,16 @@ export function AcpHVoiceAssistant({
             setOpen(true);
             setMinimized(false);
           }}
-          className="flex w-full items-center gap-3 rounded-lg border border-blue-200 bg-white px-3.5 py-3 text-left text-blue-900 shadow-xs transition hover:border-blue-300 hover:bg-sky-50/60"
+          className="inline-flex items-center gap-2.5 rounded-lg border border-blue-200 bg-white px-3.5 py-2 text-left text-blue-900 shadow-xs transition hover:border-blue-300 hover:bg-sky-50/60"
           aria-label="Open AI Assistant"
         >
-          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-sky-50 text-blue-700">
-            <Bot className="h-5 w-5" />
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-sky-50 text-blue-700">
+            <Bot className="h-4 w-4" />
           </span>
-          <span className="min-w-0 flex-1">
+          <span className="min-w-0">
             <span className="block text-xs font-bold text-slate-900">AI Assistant</span>
-            <span className="block truncate text-[11px] text-slate-500">
-              Hands-free guided record entry
+            <span className="block text-[10px] text-slate-500">
+              Gemini + local voice
             </span>
           </span>
           <ChevronRight className="h-4 w-4 shrink-0 text-blue-600" />
@@ -1172,60 +1238,69 @@ export function AcpHVoiceAssistant({
               )}
 
               {state === 'IDLE' && (
-                <div className="flex flex-1 flex-col justify-center gap-4 overflow-y-auto p-5">
-                  <div className="rounded-2xl border border-blue-100 bg-gradient-to-br from-sky-50 to-white p-5">
-                    <span className="mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-white text-blue-700 shadow-sm">
-                      <AudioLines className="h-6 w-6" />
+                <div className="flex flex-1 flex-col justify-center gap-3.5 overflow-y-auto p-4">
+                  <div className="rounded-xl border border-blue-100 bg-gradient-to-br from-sky-50 to-white p-4">
+                    <span className="mb-2 grid h-10 w-10 place-items-center rounded-xl bg-white text-blue-700 shadow-sm">
+                      <AudioLines className="h-5 w-5" />
                     </span>
-                    <h3 className="text-lg font-bold text-slate-900">Let&apos;s complete your healing record together.</h3>
-                    <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                      Click Start Interview once for a continuous hands-free conversation. The assistant manages listening automatically between every question.
+                    <h3 className="text-base font-bold text-slate-900">Gemini-powered conversational assistant with local speech recognition</h3>
+                    <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+                      Click Start Interview once for a continuous hands-free conversation. Your voice is transcribed locally by Whisper, and Gemini interprets responses to fill the ACPH form.
                     </p>
                   </div>
-                  <div className="space-y-2 rounded-xl border border-slate-200 p-4 text-xs text-slate-700">
-                    <p className="font-semibold">On-device model status</p>
-                    <p className="flex items-center gap-2">
+                  <div className="space-y-2 rounded-xl border border-slate-200 p-3.5 text-xs text-slate-700">
+                    <div className="flex items-center justify-between">
+                      <p className="font-semibold">Local Speech Recognition (Whisper)</p>
+                      <span className="text-[10px] text-slate-500">
+                        {capability.isMobile ? 'Mobile profile' : 'Desktop profile'}
+                      </span>
+                    </div>
+                    <select
+                      aria-label="Speech Recognition Quality"
+                      value={asrTier}
+                      onChange={(e) => {
+                        const next = e.target.value as AsrQualityTier;
+                        setAsrTier(next);
+                        saveAsrTier(next);
+                        modelReadyRef.current.asr = false;
+                      }}
+                      className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                    >
+                      {Object.values(ASR_MODEL_PROFILES).map((p) => (
+                        <option key={p.tier} value={p.tier}>
+                          {p.label} ({p.approxSize})
+                        </option>
+                      ))}
+                    </select>
+                    <p className="flex items-center gap-2 pt-0.5">
                       <span className={`h-2 w-2 rounded-full ${cache.asr ? 'bg-emerald-500' : 'bg-slate-300'}`} />
-                      Whisper Tiny {cache.asr ? 'files cached' : 'downloads on start'}
+                      {ASR_MODEL_PROFILES[asrTier].label} · {cache.asr ? 'Cached locally' : 'Downloads on start'}
                     </p>
                     <p className="flex items-center gap-2">
-                      <span className={`h-2 w-2 rounded-full ${cache.chat ? 'bg-emerald-500' : 'bg-slate-300'}`} />
-                      Qwen3 0.6B {cache.chat ? 'files cached' : 'downloads on start (large model)'}
+                      <span className="h-2 w-2 rounded-full bg-blue-500" />
+                      Conversational AI: Google Gemini (via backend)
                     </p>
-                    <p className="text-[11px] text-slate-500">
-                      Cached files are checked during startup. A model is ready only after session initialization and a successful local inference check.
-                    </p>
-                    {progress?.diagnostic && (
-                      <details className="pt-1">
-                        <summary className="cursor-pointer font-semibold">Qwen model diagnostics</summary>
-                        <div className="mt-2 space-y-1 break-all text-[10px] text-slate-600">
-                          <p>Build: {progress.diagnostic.buildId}</p>
-                          <p>Source revision: {progress.diagnostic.sourceRevision}</p>
-                          <p>Model: {progress.diagnostic.modelId}</p>
-                          <p>Revision: {progress.diagnostic.revision}</p>
-                          <p>ONNX file: {progress.diagnostic.onnxFile}</p>
-                          <p>Transformers.js: {progress.diagnostic.transformersVersion} · ONNX Runtime: {progress.diagnostic.onnxRuntimeVersion}</p>
-                          <p>Backend: {progress.diagnostic.backend} · dtype: {progress.diagnostic.dtype}</p>
-                          <p>Download: {progress.diagnostic.downloadStatus} · session: {progress.diagnostic.sessionStatus} · inference: {progress.diagnostic.inferenceTestStatus}</p>
-                          {progress.diagnostic.typeMismatch && <p>Type mismatch: {progress.diagnostic.typeMismatch}</p>}
-                          {progress.diagnostic.attemptFailures?.map((failure, index) => (
-                            <p key={`${index}:${failure}`}>Attempt {index + 1}: {failure}</p>
-                          ))}
-                          {progress.diagnostic.errorStack && (
-                            <pre className="max-h-40 overflow-auto whitespace-pre-wrap">{progress.diagnostic.errorStack}</pre>
-                          )}
-                        </div>
-                      </details>
-                    )}
                   </div>
+                  <label className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-[11px] leading-relaxed text-amber-950 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={geminiConsent}
+                      onChange={(e) => setGeminiConsent(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <strong>External AI Disclosure:</strong> Speech-to-text runs locally in your browser, but conversational understanding sends the active transcript and minimal field context to <strong>Google Gemini</strong>. Attachments and unrelated patient records are never sent. I consent to process this interview with Gemini.
+                    </span>
+                  </label>
                   {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</p>}
                   <button
                     type="button"
+                    disabled={!geminiConsent}
                     onClick={() => void startInterview()}
-                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-blue-800"
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <Play className="h-4 w-4" />
-                    Start Interview &amp; Load Models
+                    Start Interview
                   </button>
                   <p className="text-center text-[10px] text-slate-500">
                     Current form progress: {recordProgress.percent}% · Section {section}: {SECTIONS.find((item) => item.id === section)?.shortTitle}
@@ -1238,41 +1313,29 @@ export function AcpHVoiceAssistant({
                   <div className="mx-auto grid h-14 w-14 animate-pulse place-items-center rounded-full bg-sky-100 text-blue-700">
                     <Bot className="h-7 w-7" />
                   </div>
-                  <h3 className="text-center text-base font-bold text-slate-900">Initialising assistant...</h3>
-                  <div className="space-y-3">
-                    {(['asr', 'chat'] as AssistantModelName[]).map((model) => (
-                      <div key={model} className="rounded-xl border border-slate-200 p-3">
-                        <div className="flex justify-between text-xs">
-                          <span className="font-semibold">{model === 'asr' ? 'Whisper Tiny' : 'Qwen3 0.6B ONNX'}</span>
-                          <span>
-                            {progress?.model === model
-                              ? progress.diagnostic
-                                ? `${progress.diagnostic.sessionStatus} · ${progress.diagnostic.inferenceTestStatus}`
-                                : `${progress.percent ?? 0}%`
-                              : modelReadyRef.current[model]
-                                ? 'Ready'
-                                : 'Waiting'}
-                          </span>
-                        </div>
-                        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100">
-                          <div
-                            className="h-full bg-blue-600 transition-all"
-                            style={{
-                              width: `${
-                                progress?.model === model
-                                  ? progress.percent ?? (progress.diagnostic?.inferenceTestStatus === 'passed' ? 100 : 4)
-                                  : modelReadyRef.current[model]
-                                    ? 100
-                                    : 0
-                              }%`,
-                            }}
-                          />
-                        </div>
-                        <p className="mt-1 truncate text-[10px] text-slate-500">
-                          {progress?.model === model ? progress.file || progress.message || 'Initializing model runtime…' : ''}
-                        </p>
-                      </div>
-                    ))}
+                  <h3 className="text-center text-base font-bold text-slate-900">Initialising local speech recognition...</h3>
+                  <div className="rounded-xl border border-slate-200 p-3">
+                    <div className="flex justify-between text-xs">
+                      <span className="font-semibold">{ASR_MODEL_PROFILES[asrTier].label}</span>
+                      <span>
+                        {progress?.diagnostic
+                          ? `${progress.diagnostic.sessionStatus} · ${progress.diagnostic.inferenceTestStatus}`
+                          : `${progress?.percent ?? 0}%`}
+                      </span>
+                    </div>
+                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                      <div
+                        className="h-full bg-blue-600 transition-all"
+                        style={{
+                          width: `${
+                            progress?.percent ?? (progress?.diagnostic?.inferenceTestStatus === 'passed' ? 100 : modelReadyRef.current.asr ? 100 : 8)
+                          }%`,
+                        }}
+                      />
+                    </div>
+                    <p className="mt-1 truncate text-[10px] text-slate-500">
+                      {progress?.file || progress?.message || 'Preparing local Whisper runtime…'}
+                    </p>
                   </div>
                   {error && (
                     <div className="rounded-lg bg-rose-50 p-3 text-xs text-rose-800">

@@ -1,3 +1,5 @@
+import { normalizeSpeechPcm } from './voiceActivityDetection';
+
 export type WhisperModelKey = 'base' | 'small';
 export type WhisperDevice = 'webgpu' | 'wasm';
 export type WhisperEngineStatus = 'idle' | 'downloading' | 'loading' | 'ready' | 'transcribing';
@@ -215,7 +217,7 @@ export async function decodeAudioBlobToFloat32(blob: Blob): Promise<Float32Array
   try {
     const arrayBuffer = await blob.arrayBuffer();
     const decoded = await ctx.decodeAudioData(arrayBuffer);
-    return resampleMonoTo16k(decoded);
+    return normalizeSpeechPcm(resampleMonoTo16k(decoded));
   } finally {
     await ctx.close().catch(() => {});
   }

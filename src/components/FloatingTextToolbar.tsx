@@ -132,6 +132,7 @@ export function FloatingTextToolbar() {
   const audioWindowSamplesRef = useRef(0);
   const chunkChainRef = useRef<Promise<void>>(Promise.resolve());
   const insertionRef = useRef({ start: 0, end: 0, confirmed: '', separator: '' });
+  const committedSegmentsRef = useRef(new Set<string>());
   const syntheticInputRef = useRef(false);
   const lastTargetValueRef = useRef('');
   const flushAudioRef = useRef<(() => void) | null>(null);
@@ -304,7 +305,7 @@ export function FloatingTextToolbar() {
     setError(''); setStatusBanner(''); releaseMediaResources(); cancelRequestedRef.current = false;
     activeSessionRef.current = session;
     if (!isModelLoadedInMemory(chosenModelKey)) {
-      setRecPhase('loading_model'); setEngineStatus('loading'); setEngineMessage('Loading local Whisper model?');
+      setRecPhase('loading_model'); setEngineStatus('loading'); setEngineMessage('Loading local Whisper model…');
       try {
         await loadLocalWhisperModel(chosenModelKey, {
           onStatus: (status, message, dev) => { setEngineStatus(status); setEngineMessage(message); if (dev) setPreferredDevice(dev); },
@@ -336,6 +337,7 @@ export function FloatingTextToolbar() {
     const before = initial.slice(0, insertAt);
     const after = initial.slice(insertAt);
     const separator = before && !/\s$/.test(before) ? ' ' : '';
+    committedSegmentsRef.current.clear();
     insertionRef.current = { start: insertAt + separator.length, end: insertAt + separator.length, confirmed: '', separator };
     if (!session.target.isConnected || document.activeElement !== session.target) {
       session.target.focus();
@@ -349,10 +351,13 @@ export function FloatingTextToolbar() {
       const chunkId = `${session.id}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`;
       chunkChainRef.current = chunkChainRef.current.then(async () => {
         if (cancelRequestedRef.current || !activeSessionRef.current) return;
-        setEngineStatus('transcribing'); setEngineMessage('Processing live audio?');
+        if (committedSegmentsRef.current.has(chunkId)) return;
+        setEngineStatus('transcribing'); setEngineMessage('Processing live audio…');
         const result = await transcribeWithLocalWhisper(blob, { sessionId: chunkId, modelKey: chosenModelKey, language,
           onStatus: (status, message, dev) => { setEngineStatus(status); setEngineMessage(message); if (dev) setPreferredDevice(dev); } });
         if (!result.text.trim() || cancelRequestedRef.current) return;
+        if (committedSegmentsRef.current.has(chunkId)) return;
+        committedSegmentsRef.current.add(chunkId);
         const targetEl = session.target;
         if (!targetEl.isConnected || activeSessionRef.current?.target !== targetEl) return;
         const insertion = insertionRef.current;
@@ -366,7 +371,7 @@ export function FloatingTextToolbar() {
         insertion.confirmed += lead + fragment;
         insertion.end += lead.length + fragment.length;
         syntheticInputRef.current = false;
-        setEngineStatus('ready'); setEngineMessage(`Live ? ${result.device.toUpperCase()}`);
+        setEngineStatus('ready'); setEngineMessage(`Live • ${result.device.toUpperCase()}`);
       }).catch((err) => { setEngineMessage('Audio is buffered while Whisper catches up.'); setError(err instanceof Error ? err.message : 'Live transcription failed.'); });
     };
     flushAudioRef.current = () => {

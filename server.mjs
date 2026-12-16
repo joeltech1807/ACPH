@@ -9,7 +9,8 @@ if (existsSync(join(root, '.env')) && typeof process.loadEnvFile === 'function')
 }
 const model = 'Olala-v1.0-summarise';
 const apiBase = 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1';
-const maxRequestBytes = 24 * 1024;
+const defaultGeminiModel = 'gemini-3.5-flash-lite';
+const maxRequestBytes = 32 * 1024;
 const fieldSpecs = {
   medical_condition: { label: 'Medical Condition / Diagnosis', width: 283.5, height: 120, font: 4.5 },
   symptom_1: { label: 'Symptom 1', width: 160, height: 21, font: 5 },
@@ -101,6 +102,80 @@ export async function enhanceText({ fieldKey, text }) {
   }
 }
 
+export async function interpretWithGemini(payload) {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    return {
+      status: 503,
+      body: { error: 'GEMINI_API_KEY is not configured on the backend server. Manual entry and local dictation remain available.' },
+    };
+  }
+  const transcript = typeof payload?.transcript === 'string' ? payload.transcript.trim() : '';
+  if (!transcript || transcript.length > 8000) {
+    return { status: 400, body: { error: 'Transcript must be a non-empty string under 8,000 characters.' } };
+  }
+  const geminiModel = process.env.GEMINI_MODEL?.trim() || defaultGeminiModel;
+  const activeField = payload?.activeField && typeof payload.activeField === 'object' ? payload.activeField : null;
+  const allowedFields = Array.isArray(payload?.allowedFields) ? payload.allowedFields.slice(0, 20) : [];
+  const recentTurns = Array.isArray(payload?.recentTurns) ? payload.recentTurns.slice(-6) : [];
+  const capacityHint = typeof payload?.capacityHint === 'number' ? payload.capacityHint : 240;
+
+  const systemInstruction = [
+    'You are the conversational AI assistant for an ACPH (Pranic Healing) Confidential Healing Data Sheet.',
+    'You receive a speech-to-text transcript from local Whisper ASR along with the active question and allowed field IDs.',
+    'Understand natural speech, incomplete sentences, corrections, topic changes, interruptions, and multiple details in one response.',
+    'Never diagnose, invent, or alter medical facts, names, dates, numbers, durations, qualifiers (mild, moderate, severe), or negations (no, not, never).',
+    'Never guess scanning results (U/O/N/C/D) or approve declarations unless explicitly stated.',
+    `When summarizing lengthy medical descriptions, aim for ~${capacityHint} characters, preserve all medically relevant facts, and set requires_confirmation: true if wording is substantially condensed.`,
+    'Return ONLY valid JSON matching this schema:',
+    '{"intent":"update_fields|correct_field|switch_section|clarify|answer_question","assistant_message":"concise, warm spoken response and next question if appropriate","field_updates":[{"field_id":"exact allowed field_id","value":"string","source_text":"snippet","requires_confirmation":false,"confidence":0.95}],"next_action":"ask_next_question|resume_interrupted|ask_clarification|complete","needs_clarification":false}',
+  ].join(' ');
+
+  const userPrompt = JSON.stringify({
+    activeField,
+    allowedFields,
+    recentTurns,
+    transcript,
+  });
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemInstruction }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          temperature: 0.1,
+          maxOutputTokens: 512,
+        },
+      }),
+      signal: AbortSignal.timeout(30000),
+    });
+
+    if (response.status === 429) {
+      return { status: 429, body: { error: 'Gemini API rate limit reached. Please wait a moment and try again.' } };
+    }
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      const detail = errData?.error?.message ? ` ${errData.error.message}` : '';
+      console.error('Gemini API returned HTTP', response.status, errData?.error?.status ?? '');
+      return { status: 502, body: { error: `Gemini could not process this response (HTTP ${response.status}).${detail}` } };
+    }
+    const data = await response.json();
+    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+    if (!text) return { status: 502, body: { error: 'Gemini returned an empty response.' } };
+    return { status: 200, body: { text, model: geminiModel } };
+  } catch (error) {
+    if (error?.name === 'TimeoutError') return { status: 504, body: { error: 'Gemini took too long to respond. Please try again.' } };
+    console.error('Gemini request failed:', error?.message ?? 'unknown error');
+    return { status: 502, body: { error: 'Gemini API could not be reached. Check the backend connection.' } };
+  }
+}
+
 function sendJson(res, status, body) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
   res.end(JSON.stringify(body));
@@ -121,7 +196,25 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://localhost');
   if (url.pathname === '/api/health') {
     if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed.' });
-    return sendJson(res, 200, { ready: true, model, authenticated: Boolean(process.env.OVH_AI_ENDPOINTS_ACCESS_TOKEN) });
+    return sendJson(res, 200, {
+      ready: true,
+      model,
+      authenticated: Boolean(process.env.OVH_AI_ENDPOINTS_ACCESS_TOKEN),
+      geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      geminiModel: process.env.GEMINI_MODEL?.trim() || defaultGeminiModel,
+    });
+  }
+  if (url.pathname === '/api/gemini-assistant') {
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed.' });
+    if (!req.headers['content-type']?.includes('application/json')) return sendJson(res, 415, { error: 'Send JSON only.' });
+    try {
+      const payload = await readJson(req);
+      if (payload?.consent !== true) return sendJson(res, 403, { error: 'Explicit consent is required before sending text to Google Gemini.' });
+      const result = await interpretWithGemini(payload);
+      return sendJson(res, result.status, result.body);
+    } catch (error) {
+      return sendJson(res, error.message === 'BODY_TOO_LARGE' ? 413 : 400, { error: error.message === 'BODY_TOO_LARGE' ? 'Request is too large.' : 'Invalid JSON request.' });
+    }
   }
   if (url.pathname === '/api/ovh-enhance') {
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed.' });

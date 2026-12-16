@@ -184,6 +184,7 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
         return_timestamps: false,
         do_sample: false,
         num_beams: 1,
+        no_repeat_ngram_size: 3,
       } as Record<string, unknown>);
 
       const rawText = Array.isArray(output)
