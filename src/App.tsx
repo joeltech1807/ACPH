@@ -60,6 +60,7 @@ export function App() {
 
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
+  const [assistantExpanded, setAssistantExpanded] = useState(false);
 
   const showToast = useCallback((text: string, tone: 'success' | 'error' = 'success') => {
     setToast({ text, tone });
@@ -311,12 +312,6 @@ export function App() {
       {view === 'editor' && activeRecord && progress && (
         <div className="min-h-screen bg-slate-50 flex flex-col">
           <FloatingTextToolbar />
-          <AcpHVoiceAssistant
-            record={activeRecord}
-            section={activeSection}
-            onSectionChange={setActiveSection}
-            onUpdateRecord={updateActiveRecord}
-          />
           {/* Top sticky action bar */}
           <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white">
             <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
@@ -414,11 +409,18 @@ export function App() {
             </div>
           </header>
 
-          {/* Main Editor Workspace: Left Sidebar + Form Content */}
-          <div className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* 6-Section Sidebar Navigation */}
-            <aside className="lg:col-span-3 space-y-4">
-              <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3 lg:sticky lg:top-20">
+          {/* Main Editor Workspace: Left Sidebar (Top-Left AI Assistant + Section Nav) + Form Content */}
+          <div className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Top-Left AI Assistant & 6-Section Sidebar Navigation */}
+            <aside className={`${assistantExpanded ? 'lg:col-span-4' : 'lg:col-span-3'} space-y-4 lg:sticky lg:top-20`}>
+              <AcpHVoiceAssistant
+                record={activeRecord}
+                section={activeSection}
+                onSectionChange={setActiveSection}
+                onUpdateRecord={updateActiveRecord}
+                onExpandedChange={setAssistantExpanded}
+              />
+              <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
                 <div>
                   <div className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1.5">
                     <span>Section Progress</span>
@@ -479,7 +481,7 @@ export function App() {
             </aside>
 
             {/* Active Section Card */}
-            <section className="lg:col-span-9 space-y-5">
+            <section className={`${assistantExpanded ? 'lg:col-span-8' : 'lg:col-span-9'} space-y-5`}>
               <div className="rounded-lg border border-slate-200 bg-white p-5 sm:p-6 shadow-xs">
                 {activeSection === 1 && (
                   <Section1PatientDetails

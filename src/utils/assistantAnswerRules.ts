@@ -13,11 +13,94 @@ function stripPrefix(value: string, patterns: RegExp[]) {
   return result.replace(/[.!?]+$/, '').trim();
 }
 
+const ONES_WORDS: Record<string, number> = {
+  zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9,
+  ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16,
+  seventeen: 17, eighteen: 18, nineteen: 19,
+};
+const TENS_WORDS: Record<string, number> = {
+  twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90,
+};
+
+export function parseSpokenInteger(raw: string): string | null {
+  const digits = raw.match(/^\d{1,3}$/);
+  if (digits) return digits[0];
+  const normalized = raw.toLowerCase().replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!normalized) return null;
+  if (normalized in ONES_WORDS) return String(ONES_WORDS[normalized]);
+  if (normalized in TENS_WORDS) return String(TENS_WORDS[normalized]);
+  const parts = normalized.split(' ');
+  if (parts.length === 2 && parts[0] in TENS_WORDS && parts[1] in ONES_WORDS && ONES_WORDS[parts[1]] < 10) {
+    return String(TENS_WORDS[parts[0]] + ONES_WORDS[parts[1]]);
+  }
+  if (parts[0] === 'one' && parts[1] === 'hundred') {
+    const rest = parts.slice(2).join(' ').replace(/^and\s+/, '');
+    if (!rest) return '100';
+    const tail = parseSpokenInteger(rest);
+    if (tail !== null && Number(tail) < 100) return String(100 + Number(tail));
+  }
+  return null;
+}
+
+const MALE_VARIATIONS = new Set([
+  'm', 'male', 'mail', 'mayl', 'mal', 'me', 'mee', 'mee1', 'meel', 'meal', 'man', 'boy', 'gentleman', 'mr',
+]);
+const FEMALE_VARIATIONS = new Set([
+  'f', 'female', 'femail', 'fe male', 'fe-male', 'femal', 'femeal', 'woman', 'lady', 'girl', 'mrs', 'ms',
+]);
+
+/** Context-aware gender normalization applied ONLY when the active field expects gender. */
+export function normalizeGenderAnswer(raw: string): 'M' | 'F' | 'Other' | null {
+  const cleaned = stripPrefix(raw, [
+    /^(?:i am|i'm|the patient is|gender is|he is|she is|it is|it's)\s+/i,
+  ]).toLowerCase();
+  if (!cleaned) return null;
+  if (MALE_VARIATIONS.has(cleaned)) return 'M';
+  if (FEMALE_VARIATIONS.has(cleaned)) return 'F';
+  if (cleaned === 'other' || cleaned === 'others') return 'Other';
+  // Handle phrases like "male patient" or "fe male" with extra spaces
+  const collapsed = cleaned.replace(/\s+/g, '');
+  if (collapsed === 'male' || collapsed === 'mail' || collapsed === 'mayl') return 'M';
+  if (collapsed === 'female' || collapsed === 'femail') return 'F';
+  return null;
+}
+
+/** Context-aware marital status normalization applied ONLY when the active field expects maritalStatus. */
+export function normalizeMaritalAnswer(raw: string): 'SINGLE' | 'MARRIED' | 'OTHERS' | null {
+  const cleaned = stripPrefix(raw, [
+    /^(?:i am|i'm|the patient is|marital status is)\s+/i,
+  ]).toLowerCase();
+  if (!cleaned) return null;
+  if (['single', 'singl', 'unmarried', 'bachelor'].includes(cleaned)) return 'SINGLE';
+  if (['married', 'maried', 'marry', 'wed'].includes(cleaned)) return 'MARRIED';
+  if (['other', 'others', 'widowed', 'divorced', 'separated'].includes(cleaned)) return 'OTHERS';
+  return null;
+}
+
+/** Context-aware scanning code normalization applied ONLY for scanning grid fields. */
+export function normalizeScanningCode(raw: string): 'U' | 'O' | 'N' | 'C' | 'D' | null {
+  const cleaned = stripPrefix(raw, [/^(?:the answer is|it is|level is|status is)\s+/i]).toLowerCase();
+  if (!cleaned) return null;
+  if (cleaned === 'u' || cleaned === 'underactivated' || cleaned === 'under activated') return 'U';
+  if (cleaned === 'o' || cleaned === 'overactivated' || cleaned === 'over activated') return 'O';
+  if (cleaned === 'n' || cleaned === 'normal') return 'N';
+  if (cleaned === 'c' || cleaned === 'congested') return 'C';
+  if (cleaned === 'd' || cleaned === 'depleted') return 'D';
+  return null;
+}
+
 function dateToIso(value: string) {
   const iso = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (iso) {
     const date = new Date(`${value}T00:00:00Z`);
     return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === value ? value : null;
+  }
+  const dmy = value.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (dmy) {
+    const [, dd, mm, yyyy] = dmy;
+    const candidate = `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`;
+    const date = new Date(`${candidate}T00:00:00Z`);
+    return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === candidate ? candidate : null;
   }
   const named = value.match(/^(?:(\d{1,2})\s+([A-Za-z]+)|(\w+)\s+(\d{1,2})),?\s+(\d{4})$/);
   if (!named) return null;
@@ -42,16 +125,16 @@ export function extractDeterministicAnswer(target: AnswerTarget | null, transcri
     return { handled: true, value: value && value.length <= 120 && !/[?\n]/.test(value) ? value : null };
   }
   if (key === 'age' || key === 'totalnoofhealings') {
-    const match = answer.match(/^(?:(?:i am|i'm|the patient is|age is|there have been)\s+)?(\d{1,3})(?:\s+(?:years? old|years?|healings?))?[.!]?$/i);
-    return { handled: true, value: match?.[1] ?? null };
+    const cleaned = stripPrefix(answer, [/^(?:i am|i'm|the patient is|age is|there have been)\s+/i])
+      .replace(/\s+(?:years? old|years?|healings?)$/i, '')
+      .trim();
+    return { handled: true, value: parseSpokenInteger(cleaned) };
   }
   if (key === 'gender') {
-    const value = stripPrefix(answer, [/^(?:i am|the patient is|gender is)\s+/i]);
-    return { handled: true, value: /^(?:m|male|f|female|other)$/i.test(value) ? value : null };
+    return { handled: true, value: normalizeGenderAnswer(answer) };
   }
   if (key === 'maritalstatus') {
-    const value = stripPrefix(answer, [/^(?:i am|the patient is|marital status is)\s+/i]);
-    return { handled: true, value: /^(?:single|married|others?)$/i.test(value) ? value : null };
+    return { handled: true, value: normalizeMaritalAnswer(answer) };
   }
   if (key === 'email') {
     const value = stripPrefix(answer, [/^(?:my )?e-?mail(?: address)? is\s+/i]);
@@ -63,16 +146,26 @@ export function extractDeterministicAnswer(target: AnswerTarget | null, transcri
     return { handled: true, value: /^[+\d().\-\s]+$/.test(value) && digits.length >= 7 && digits.length <= 15 ? value : null };
   }
   if (/^scales\[\d+\]$/i.test(key)) {
-    const match = answer.match(/^(?:(?:i would say|my rating is)\s+)?(10|[0-9])(?:\s+out of 10)?[.!]?$/i);
-    return { handled: true, value: match?.[1] ?? null };
+    const cleaned = stripPrefix(answer, [/^(?:i would say|my rating is|rating is|it is)\s+/i])
+      .replace(/\s+out of (?:10|ten)$/i, '')
+      .trim();
+    const numStr = parseSpokenInteger(cleaned);
+    if (numStr === null) return { handled: true, value: null };
+    const n = Number(numStr);
+    return { handled: true, value: n >= 0 && n <= 10 ? String(n) : null };
   }
   if (key === 'ishealingstillcontinued') {
-    const value = stripPrefix(answer, [/^(?:it is|healing is|the healing is)\s+/i]);
-    return { handled: true, value: /^(?:yes|no)$/i.test(value) ? value.toUpperCase() : null };
+    const value = stripPrefix(answer, [/^(?:it is|healing is|the healing is)\s+/i]).toLowerCase();
+    if (['yes', 'yeah', 'yep', 'yup', 'continuing', 'still continuing'].includes(value)) {
+      return { handled: true, value: 'YES' };
+    }
+    if (['no', 'nope', 'nah', 'stopped', 'not continued', 'discontinued'].includes(value)) {
+      return { handled: true, value: 'NO' };
+    }
+    return { handled: true, value: null };
   }
   if (/^(?:energy|activation)(?:before|after)$/i.test(key)) {
-    const value = stripPrefix(answer, [/^(?:the answer is|it is)\s+/i]).toUpperCase();
-    return { handled: true, value: /^[UONCD]$/.test(value) ? value : null };
+    return { handled: true, value: normalizeScanningCode(answer) };
   }
   if (key.includes('date')) {
     const value = stripPrefix(answer, [/^(?:the date is|date is)\s+/i]);

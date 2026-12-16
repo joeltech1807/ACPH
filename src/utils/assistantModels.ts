@@ -80,6 +80,11 @@ export async function transcribeAssistantAudio(blob: Blob, onProgress?: (progres
   return request('transcribe', { audio }, onProgress, [audio.buffer]);
 }
 
+export async function transcribeAssistantPcm(audio: Float32Array, onProgress?: (progress: AssistantModelProgress) => void) {
+  const copy = new Float32Array(audio);
+  return request('transcribe', { audio: copy }, onProgress, [copy.buffer]);
+}
+
 export async function understandAssistantAnswer(prompt: string, onProgress?: (progress: AssistantModelProgress) => void) {
   return request('understand', { prompt }, onProgress);
 }

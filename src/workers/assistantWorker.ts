@@ -226,7 +226,15 @@ self.addEventListener('message', async (event: MessageEvent) => {
     if (message.type === 'transcribe') {
       if (!asr) throw new Error('Whisper is not ready.');
       self.postMessage({ type: 'status', requestId: message.requestId, model: 'asr', status: 'processing', message: 'Transcribing locally…' });
-      const result = await asr(message.audio, { language: 'english', task: 'transcribe', return_timestamps: false });
+      const result = await asr(message.audio, {
+        language: 'english',
+        task: 'transcribe',
+        chunk_length_s: 30,
+        stride_length_s: 5,
+        return_timestamps: false,
+        do_sample: false,
+        num_beams: 1,
+      });
       self.postMessage({ type: 'result', requestId: message.requestId, text: Array.isArray(result) ? result.map((part: any) => part.text ?? '').join(' ').trim() : result.text ?? '' });
       return;
     }
