@@ -61,6 +61,7 @@ export function App() {
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
   const [assistantExpanded, setAssistantExpanded] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const showToast = useCallback((text: string, tone: 'success' | 'error' = 'success') => {
     setToast({ text, tone });
@@ -314,7 +315,7 @@ export function App() {
           <FloatingTextToolbar />
           {/* Top sticky action bar */}
           <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white">
-            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <div className="mx-auto flex w-full max-w-[1600px] flex-wrap items-center justify-between gap-2.5 px-4 sm:px-6 py-3">
               <div className="flex items-center gap-3">
                 <button
                   type="button"
@@ -409,10 +410,33 @@ export function App() {
             </div>
           </header>
 
-          {/* Main Editor Workspace: Left Sidebar + Form Content + Top-Right AI Assistant */}
-          <div className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* 6-Section Sidebar Navigation */}
-            <aside className={`${assistantExpanded ? 'lg:col-span-2 lg:order-1' : 'lg:col-span-3 lg:order-2'} order-2 space-y-4 lg:sticky lg:top-20`}>
+          {/* Main Editor Workspace: Responsive CSS Grid (Sidebar + Document + Top-Right AI Assistant) */}
+          <div
+            className={`mx-auto w-full max-w-[1600px] flex-1 px-4 sm:px-6 py-5 grid grid-cols-1 gap-5 items-start ${
+              assistantExpanded
+                ? 'md:grid-cols-[220px_minmax(0,1fr)] lg:grid-cols-[230px_minmax(0,1fr)_360px] xl:grid-cols-[260px_minmax(0,1fr)_400px]'
+                : 'md:grid-cols-[220px_minmax(0,1fr)] lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)]'
+            }`}
+          >
+            {/* Mobile Collapsible Section Drawer Toggle */}
+            <div className="md:hidden flex items-center justify-between gap-2 w-full order-1">
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen((v) => !v)}
+                aria-expanded={mobileNavOpen}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 shadow-xs"
+              >
+                <span>Sections ({progress.completedCount}/6)</span>
+                <span className="text-slate-500">{mobileNavOpen ? '▲' : '▼'}</span>
+              </button>
+            </div>
+
+            {/* Left Column: 6-Section Sidebar Navigation */}
+            <aside
+              className={`${
+                mobileNavOpen ? 'block' : 'hidden'
+              } md:block w-full min-w-0 order-2 md:order-none md:col-start-1 md:row-start-1 md:row-span-2 lg:row-span-1 md:sticky md:top-28 xl:top-20`}
+            >
               <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
                 <div>
                   <div className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1.5">
@@ -435,7 +459,10 @@ export function App() {
                       <button
                         key={sec.id}
                         type="button"
-                        onClick={() => setActiveSection(sec.id)}
+                        onClick={() => {
+                          setActiveSection(sec.id);
+                          setMobileNavOpen(false);
+                        }}
                         className={`w-full rounded-md border px-3 py-2.5 text-left transition-colors ${
                           isActive
                             ? 'border-blue-700 bg-blue-50 text-blue-900'
@@ -473,8 +500,12 @@ export function App() {
               </div>
             </aside>
 
-            {/* Active Section Card */}
-            <section className={`${assistantExpanded ? 'lg:col-span-6 lg:order-2' : 'lg:col-span-9 lg:order-3'} order-3 space-y-5`}>
+            {/* Main ACPH Document Column */}
+            <section
+              className={`w-full min-w-0 max-w-5xl mx-auto space-y-5 order-4 md:order-none md:col-start-2 ${
+                assistantExpanded ? 'md:row-start-2 lg:row-start-1' : 'md:row-start-2'
+              }`}
+            >
               <div className="rounded-lg border border-slate-200 bg-white p-5 sm:p-6 shadow-xs">
                 {activeSection === 1 && (
                   <Section1PatientDetails
@@ -578,8 +609,14 @@ export function App() {
               </div>
             </section>
 
-            {/* Top-Right AI Assistant (in-flow, non-overlapping) */}
-            <div className={assistantExpanded ? 'lg:col-span-4 lg:order-3 lg:sticky lg:top-20 order-1' : 'lg:col-span-12 lg:order-1 order-1 flex justify-end'}>
+            {/* Single Persistent AI Assistant Instance (Top-Right when collapsed, Right-Docked when expanded) */}
+            <div
+              className={
+                assistantExpanded
+                  ? 'w-full min-w-0 order-3 md:order-none md:col-start-2 md:row-start-1 lg:col-start-3 lg:row-start-1 lg:sticky lg:top-24 xl:top-20'
+                  : 'w-full flex justify-end order-3 md:order-none md:col-start-2 md:row-start-1'
+              }
+            >
               <AcpHVoiceAssistant
                 record={activeRecord}
                 section={activeSection}
