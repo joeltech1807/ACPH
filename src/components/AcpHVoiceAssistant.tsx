@@ -1126,7 +1126,7 @@ export function AcpHVoiceAssistant({
       {open && (
         <aside
           className={`flex w-full flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm transition-all duration-200 ${
-            minimized ? 'h-auto' : 'h-[min(56dvh,480px)] lg:h-[min(78vh,680px)]'
+            minimized ? 'h-auto' : 'h-[min(62dvh,520px)] lg:h-[min(80vh,700px)]'
           }`}
           aria-label="ACPH AI Assistant"
         >
@@ -1238,7 +1238,7 @@ export function AcpHVoiceAssistant({
               )}
 
               {state === 'IDLE' && (
-                <div className="flex flex-1 flex-col justify-center gap-3.5 overflow-y-auto p-4">
+                <div className="flex flex-1 flex-col justify-start gap-3 overflow-y-auto p-4">
                   <div className="rounded-xl border border-blue-100 bg-gradient-to-br from-sky-50 to-white p-4">
                     <span className="mb-2 grid h-10 w-10 place-items-center rounded-xl bg-white text-blue-700 shadow-sm">
                       <AudioLines className="h-5 w-5" />
