@@ -1,13 +1,15 @@
-import { env, pipeline } from '@huggingface/transformers';
+import { env, ModelRegistry, pipeline } from '@huggingface/transformers';
 
 env.allowRemoteModels = true;
 env.allowLocalModels = false;
 env.useBrowserCache = true;
 
 const DEFAULT_ASR_MODEL = 'onnx-community/whisper-base';
+const DEFAULT_CHAT_MODEL = 'onnx-community/Qwen3-0.6B-ONNX-OPT';
 type Device = 'webgpu' | 'wasm';
+type ChatDtype = 'q4f16' | 'q4' | 'q8';
 type Pipe = ((input: any, options?: any) => Promise<any>) & { dispose?: () => Promise<void> };
-type AsrDiagnostic = {
+type ModelDiagnostic = {
   buildId: string;
   sourceRevision: string;
   modelId: string;
@@ -16,6 +18,7 @@ type AsrDiagnostic = {
   transformersVersion: string;
   onnxRuntimeVersion: string;
   errorStack?: string;
+  attemptFailures?: string[];
   backend: Device;
   dtype: string;
   downloadStatus: string;
@@ -25,22 +28,38 @@ type AsrDiagnostic = {
 
 let asr: Pipe | null = null;
 let loadedAsrModelId: string | null = null;
+let loadedAsrEnglishOnly = false;
+let chat: Pipe | null = null;
+let loadedChatModelId: string | null = null;
 let loading: Promise<void> | null = null;
-let asrDiagnostic: AsrDiagnostic | null = null;
+let asrDiagnostic: ModelDiagnostic | null = null;
+let chatDiagnostic: ModelDiagnostic | null = null;
+let chatInferenceQueue: Promise<void> = Promise.resolve();
 
-async function webGpuAvailable(): Promise<boolean> {
+async function webGpuAvailable(requireFp16 = false): Promise<boolean> {
   try {
     const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<any> } }).gpu;
     const adapter = await gpu?.requestAdapter();
     if (!adapter) return false;
+    if (requireFp16 && !adapter.features.has('shader-f16')) return false;
     const device = await adapter.requestDevice();
     device.destroy();
     return true;
   } catch { return false; }
 }
 
-function report(requestId: string, diagnostic: AsrDiagnostic, message: string) {
-  self.postMessage({ type: 'status', requestId, model: 'asr', diagnostic, message });
+function generatedText(result: any): string {
+  const generated = Array.isArray(result) ? result[0]?.generated_text : result?.generated_text;
+  if (typeof generated === 'string') return generated;
+  if (Array.isArray(generated)) {
+    const content = generated.at(-1)?.content;
+    return typeof content === 'string' ? content : '';
+  }
+  return '';
+}
+
+function report(requestId: string, model: 'asr' | 'chat', diagnostic: ModelDiagnostic, message: string, extra?: Record<string, unknown>) {
+  self.postMessage({ type: 'status', requestId, model, diagnostic, message, ...extra });
 }
 
 function errorDetails(error: unknown) {
@@ -48,99 +67,266 @@ function errorDetails(error: unknown) {
   return { error: String(error), stack: String(error) };
 }
 
-async function loadAsr(requestId: string, requestedModelId?: string) {
-  const targetModel = requestedModelId || DEFAULT_ASR_MODEL;
-  if (asr && loadedAsrModelId === targetModel) {
-    self.postMessage({ type: 'ready', requestId, model: 'asr', device: asrDiagnostic?.backend, diagnostic: asrDiagnostic });
+function onnxFileFor(dtype: ChatDtype) {
+  return `onnx/model${({ q4f16: '_q4f16', q4: '_q4', q8: '_quantized' } as const)[dtype]}.onnx`;
+}
+
+function createDownloadTracker() {
+  const startedAt = new Map<string, number>();
+  return (info: { file?: string; loaded?: number; total?: number; progress?: number; status?: string }) => {
+    const key = info.file || 'model';
+    if (!startedAt.has(key)) startedAt.set(key, performance.now());
+    const elapsedSec = Math.max(0.1, (performance.now() - (startedAt.get(key) ?? performance.now())) / 1000);
+    const loaded = info.loaded ?? 0;
+    const total = info.total ?? 0;
+    const percent = typeof info.progress === 'number' ? Math.round(info.progress) : (total ? Math.round((loaded * 100) / total) : 0);
+    const speedBytesPerSec = loaded > 0 ? Math.round(loaded / elapsedSec) : 0;
+    const etaSeconds = speedBytesPerSec > 0 && total > loaded ? Math.ceil((total - loaded) / speedBytesPerSec) : undefined;
+    return { percent, loaded, total, speedBytesPerSec, etaSeconds };
+  };
+}
+
+function runChatInference(requestId: string, prompt: string, maxNewTokens = 110) {
+  const task = chatInferenceQueue.then(async () => {
+    if (!chat) throw new Error('Local conversational model is not ready.');
+    const tokenizer = (chat as any).tokenizer;
+    const originalCall = tokenizer?._call;
+    let tokenizationMs = 0;
+    if (typeof originalCall === 'function') {
+      tokenizer._call = function (this: unknown, ...args: unknown[]) {
+        const started = performance.now();
+        try { return originalCall.apply(this, args); }
+        finally { tokenizationMs += performance.now() - started; }
+      };
+    }
+    const started = performance.now();
+    try {
+      const result = await chat([{ role: 'user', content: `${prompt}\n/no_think` }], { max_new_tokens: maxNewTokens, do_sample: false });
+      const modelCallMs = performance.now() - started;
+      const metrics = { tokenizationMs, generationMs: Math.max(0, modelCallMs - tokenizationMs), modelCallMs };
+      self.postMessage({ type: 'status', requestId, model: 'chat', metrics, message: 'Processed locally.' });
+      self.postMessage({ type: 'result', requestId, text: generatedText(result), metrics });
+    } finally {
+      if (typeof originalCall === 'function') tokenizer._call = originalCall;
+    }
+  });
+  chatInferenceQueue = task.then(() => undefined, () => undefined);
+  return task;
+}
+
+async function load(
+  which: 'asr' | 'chat',
+  requestId: string,
+  requestedModelId?: string,
+  fallbackModelId?: string,
+  englishOnly?: boolean,
+  asrDtype?: { encoder_model: string; decoder_model_merged: string },
+) {
+  const targetModel = requestedModelId || (which === 'asr' ? DEFAULT_ASR_MODEL : DEFAULT_CHAT_MODEL);
+  if (which === 'asr' && asr && loadedAsrModelId === targetModel) {
+    self.postMessage({ type: 'ready', requestId, model: which, device: asrDiagnostic?.backend, diagnostic: asrDiagnostic });
+    return;
+  }
+  if (which === 'chat' && chat && (loadedChatModelId === targetModel || loadedChatModelId === fallbackModelId)) {
+    self.postMessage({ type: 'ready', requestId, model: which, device: chatDiagnostic?.backend, diagnostic: chatDiagnostic });
     return;
   }
   if (loading) await loading;
 
   loading = (async () => {
-    if (asr && loadedAsrModelId !== targetModel) {
-      await asr.dispose?.().catch(() => undefined);
-      asr = null;
-      loadedAsrModelId = null;
+    const trackDownload = createDownloadTracker();
+    if (which === 'asr') {
+      if (asr && loadedAsrModelId !== targetModel) {
+        await asr.dispose?.().catch(() => undefined);
+        asr = null;
+        loadedAsrModelId = null;
+      }
+      const isEnglish = Boolean(englishOnly || targetModel.endsWith('.en') || targetModel.includes('moonshine'));
+      const dtype = asrDtype ?? { encoder_model: 'q8', decoder_model_merged: 'quantized' };
+      const hasWebGpu = await webGpuAvailable();
+      const devices: Device[] = hasWebGpu ? ['webgpu', 'wasm'] : ['wasm'];
+      let lastError: unknown;
+
+      for (const device of devices) {
+        let pipe: Pipe | null = null;
+        const diag: ModelDiagnostic = {
+          buildId: __ACPH_BUILD_ID__,
+          sourceRevision: __ACPH_SOURCE_REVISION__,
+          modelId: targetModel,
+          revision: 'main',
+          onnxFile: `${dtype.encoder_model}/${dtype.decoder_model_merged}`,
+          transformersVersion: __TRANSFORMERS_VERSION__,
+          onnxRuntimeVersion: __ONNX_RUNTIME_VERSION__,
+          backend: device,
+          dtype: `${dtype.encoder_model}/${dtype.decoder_model_merged}`,
+          downloadStatus: 'loading',
+          sessionStatus: 'initializing',
+          inferenceTestStatus: 'waiting',
+        };
+        report(requestId, 'asr', diag, `Loading ${targetModel} on ${device.toUpperCase()}…`);
+        try {
+          pipe = await pipeline('automatic-speech-recognition', targetModel, {
+            device,
+            dtype: dtype as any,
+            progress_callback: (info: any) => {
+              const stats = trackDownload(info);
+              diag.downloadStatus = `${stats.percent}%`;
+              self.postMessage({ type: 'progress', requestId, model: 'asr', status: info.status, file: info.file ?? '', ...stats, diagnostic: diag });
+            },
+          }) as unknown as Pipe;
+          diag.downloadStatus = 'complete';
+          diag.sessionStatus = 'initialized';
+          diag.inferenceTestStatus = 'running';
+          report(requestId, 'asr', diag, 'Running local speech recognition inference check…');
+          await pipe(new Float32Array(8000), {
+            ...(isEnglish ? {} : { language: 'english', task: 'transcribe' }),
+            return_timestamps: false,
+          });
+          diag.inferenceTestStatus = 'passed';
+          asr = pipe;
+          loadedAsrModelId = targetModel;
+          loadedAsrEnglishOnly = isEnglish;
+          asrDiagnostic = diag;
+          self.postMessage({ type: 'ready', requestId, model: 'asr', device, diagnostic: diag });
+          return;
+        } catch (error) {
+          lastError = error;
+          diag.sessionStatus = 'failed';
+          diag.inferenceTestStatus = 'failed';
+          diag.errorStack = error instanceof Error ? (error.stack ?? error.message) : String(error);
+          asrDiagnostic = diag;
+          if (pipe?.dispose) await pipe.dispose().catch(() => undefined);
+        }
+      }
+      throw lastError instanceof Error ? lastError : new Error(`Could not initialize ${targetModel}.`);
     }
 
-    const hasWebGpu = await webGpuAvailable();
-    const candidates: Array<{ device: Device; dtype: { encoder_model: string; decoder_model_merged: string } }> = [];
-    if (hasWebGpu) candidates.push({ device: 'webgpu', dtype: { encoder_model: 'q8', decoder_model_merged: 'q4' } });
-    candidates.push({ device: 'wasm', dtype: { encoder_model: 'q8', decoder_model_merged: 'quantized' } });
+    // Conversational LLM loading
+    if (chat && loadedChatModelId !== targetModel) {
+      await chat.dispose?.().catch(() => undefined);
+      chat = null;
+      loadedChatModelId = null;
+    }
+    const memoryGb = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+    if (memoryGb !== undefined && memoryGb <= 2) {
+      throw new Error('This device reports 2 GB of memory or less. Local LLM may not fit safely; manual entry and direct dictation remain available.');
+    }
 
+    const modelsToTry = [targetModel, ...(fallbackModelId && fallbackModelId !== targetModel ? [fallbackModelId] : [])];
+    const hasWebGpu = await webGpuAvailable(true);
     let lastError: unknown;
-    for (const candidate of candidates) {
-      let pipe: Pipe | null = null;
-      const diag: AsrDiagnostic = {
-        buildId: __ACPH_BUILD_ID__,
-        sourceRevision: __ACPH_SOURCE_REVISION__,
-        modelId: targetModel,
-        revision: 'main',
-        onnxFile: 'encoder_model_q8 + decoder_model_merged',
-        transformersVersion: __TRANSFORMERS_VERSION__,
-        onnxRuntimeVersion: __ONNX_RUNTIME_VERSION__,
-        backend: candidate.device,
-        dtype: `${candidate.dtype.encoder_model}/${candidate.dtype.decoder_model_merged}`,
-        downloadStatus: 'loading',
-        sessionStatus: 'initializing',
-        inferenceTestStatus: 'waiting',
-      };
-      report(requestId, diag, `Loading ${targetModel} on ${candidate.device.toUpperCase()}…`);
-      try {
-        pipe = await pipeline('automatic-speech-recognition', targetModel, {
-          device: candidate.device,
-          dtype: candidate.dtype as any,
-          progress_callback: (info: any) => {
-            const percent = typeof info.progress === 'number' ? Math.round(info.progress) : (info.total ? Math.round(info.loaded * 100 / info.total) : 0);
-            self.postMessage({ type: 'progress', requestId, model: 'asr', status: info.status, file: info.file ?? '', loaded: info.loaded ?? 0, total: info.total ?? 0, percent });
-          },
-        }) as unknown as Pipe;
-        diag.downloadStatus = 'complete';
-        diag.sessionStatus = 'initialized';
-        diag.inferenceTestStatus = 'running';
-        await pipe(new Float32Array(8000), { language: 'english', task: 'transcribe', return_timestamps: false });
-        diag.inferenceTestStatus = 'passed';
-        asr = pipe;
-        loadedAsrModelId = targetModel;
-        asrDiagnostic = diag;
-        self.postMessage({ type: 'ready', requestId, model: 'asr', device: candidate.device, diagnostic: diag });
-        return;
-      } catch (error) {
+    const attemptFailures: string[] = [];
+
+    for (const modelId of modelsToTry) {
+      let dtypes: string[];
+      try { dtypes = await ModelRegistry.get_available_dtypes(modelId); }
+      catch (error) {
+        attemptFailures.push(`${modelId}: ${error instanceof Error ? error.message : String(error)}`);
         lastError = error;
-        diag.sessionStatus = 'failed';
-        diag.inferenceTestStatus = 'failed';
-        diag.errorStack = error instanceof Error ? (error.stack ?? error.message) : String(error);
-        asrDiagnostic = diag;
-        if (pipe?.dispose) await pipe.dispose().catch(() => undefined);
+        continue;
+      }
+
+      const candidates: Array<{ device: Device; dtype: ChatDtype }> = [];
+      if (hasWebGpu && dtypes.includes('q4f16')) candidates.push({ device: 'webgpu', dtype: 'q4f16' });
+      for (const dtype of ['q4', 'q8'] as const) if (dtypes.includes(dtype)) candidates.push({ device: 'wasm', dtype });
+
+      for (const candidate of candidates) {
+        let pipe: Pipe | null = null;
+        const diag: ModelDiagnostic = {
+          buildId: __ACPH_BUILD_ID__,
+          sourceRevision: __ACPH_SOURCE_REVISION__,
+          modelId,
+          revision: 'main',
+          onnxFile: onnxFileFor(candidate.dtype),
+          transformersVersion: __TRANSFORMERS_VERSION__,
+          onnxRuntimeVersion: __ONNX_RUNTIME_VERSION__,
+          backend: candidate.device,
+          dtype: candidate.dtype,
+          attemptFailures,
+          downloadStatus: 'loading',
+          sessionStatus: 'initializing',
+          inferenceTestStatus: 'waiting',
+        };
+        report(requestId, 'chat', diag, `Loading ${modelId} (${candidate.dtype}) on ${candidate.device.toUpperCase()}…`);
+        try {
+          pipe = await pipeline('text-generation', modelId, {
+            device: candidate.device,
+            dtype: candidate.dtype,
+            progress_callback: (info: any) => {
+              const stats = trackDownload(info);
+              diag.downloadStatus = info.status === 'progress' || info.status === 'progress_total' ? `${stats.percent}%` : (info.status ?? 'loading');
+              if (typeof info.file === 'string' && /\.onnx(?:_data)?(?:$|\?)/i.test(info.file)) diag.onnxFile = info.file.split('/').slice(-2).join('/').split('?')[0];
+              report(requestId, 'chat', diag, info.file || `Downloading (${diag.downloadStatus})…`, stats);
+            },
+          }) as unknown as Pipe;
+          diag.downloadStatus = 'complete';
+          diag.sessionStatus = 'initialized';
+          diag.inferenceTestStatus = 'running';
+          report(requestId, 'chat', diag, 'Running local conversational inference check…');
+          const result = await pipe([
+            { role: 'system', content: 'Ask one short question.' },
+            { role: 'user', content: 'Ask the patient for their name. /no_think' },
+          ], { max_new_tokens: 24, do_sample: false });
+          const output = generatedText(result).trim();
+          if (!output || !/(name|patient)/i.test(output)) throw new Error(`Local LLM inference check failed: ${output || '(empty)'}`);
+          diag.inferenceTestStatus = 'passed';
+          chatDiagnostic = diag;
+          chat = pipe;
+          loadedChatModelId = modelId;
+          self.postMessage({ type: 'ready', requestId, model: 'chat', device: candidate.device, diagnostic: diag });
+          return;
+        } catch (error) {
+          lastError = error;
+          if (pipe?.dispose) await pipe.dispose().catch(() => undefined);
+          diag.sessionStatus = 'failed';
+          diag.inferenceTestStatus = 'failed';
+          const message = error instanceof Error ? error.message : String(error);
+          diag.errorStack = error instanceof Error ? (error.stack ?? message) : String(error);
+          attemptFailures.push(`${modelId} ${candidate.device}/${candidate.dtype}: ${message}`);
+          diag.attemptFailures = [...attemptFailures];
+          chatDiagnostic = diag;
+          report(requestId, 'chat', diag, 'Variant failed inference check; trying fallback.');
+        }
       }
     }
     throw lastError instanceof Error ? lastError : new Error(`Could not initialize ${targetModel}.`);
   })();
   try { await loading; }
-  catch (error) { self.postMessage({ type: 'error', requestId, model: 'asr', ...errorDetails(error), diagnostic: asrDiagnostic }); }
+  catch (error) { self.postMessage({ type: 'error', requestId, model: which, ...errorDetails(error), diagnostic: which === 'asr' ? asrDiagnostic : chatDiagnostic }); }
   finally { loading = null; }
 }
 
 self.addEventListener('message', async (event: MessageEvent) => {
   const message = event.data;
   try {
-    if (message.type === 'load') { await loadAsr(message.requestId, message.modelId); return; }
+    if (message.type === 'load') {
+      await load(message.model, message.requestId, message.modelId, message.fallbackModelId, message.englishOnly, message.asrDtype);
+      return;
+    }
     if (message.type === 'transcribe') {
       if (!asr) throw new Error('Speech recognition model is not ready.');
       self.postMessage({ type: 'status', requestId: message.requestId, model: 'asr', status: 'processing', message: 'Transcribing locally…' });
       const result = await asr(message.audio, {
-        language: 'english',
-        task: 'transcribe',
-        chunk_length_s: 30,
-        stride_length_s: 5,
+        ...(loadedAsrEnglishOnly ? {} : { language: 'english', task: 'transcribe' }),
+        ...(loadedAsrModelId?.includes('moonshine') ? {} : { chunk_length_s: 30, stride_length_s: 5, do_sample: false, num_beams: 1, no_repeat_ngram_size: 3 }),
         return_timestamps: false,
-        do_sample: false,
-        num_beams: 1,
-        no_repeat_ngram_size: 3,
       });
       self.postMessage({ type: 'result', requestId: message.requestId, text: Array.isArray(result) ? result.map((part: any) => part.text ?? '').join(' ').trim() : result.text ?? '' });
+      return;
+    }
+    if (message.type === 'understand') {
+      if (!chat || !chatDiagnostic || chatDiagnostic.inferenceTestStatus !== 'passed') throw new Error('Local conversational model has not passed its inference check.');
+      self.postMessage({ type: 'status', requestId: message.requestId, model: 'chat', status: 'processing', diagnostic: chatDiagnostic, message: 'Understanding your answer locally…' });
+      await runChatInference(message.requestId, message.prompt, 110);
+      return;
+    }
+    if (message.type === 'enhance') {
+      if (!chat || !chatDiagnostic || chatDiagnostic.inferenceTestStatus !== 'passed') throw new Error('Local AI model is not loaded yet.');
+      self.postMessage({ type: 'status', requestId: message.requestId, model: 'chat', status: 'processing', diagnostic: chatDiagnostic, message: 'Enhancing text locally…' });
+      const maxTokens = typeof message.maxNewTokens === 'number' ? Math.min(256, Math.max(64, message.maxNewTokens)) : 160;
+      await runChatInference(message.requestId, message.prompt, maxTokens);
     }
   } catch (error) {
-    self.postMessage({ type: 'error', requestId: message.requestId, ...errorDetails(error), diagnostic: asrDiagnostic });
+    self.postMessage({ type: 'error', requestId: message.requestId, ...errorDetails(error), diagnostic: chatDiagnostic });
   }
 });

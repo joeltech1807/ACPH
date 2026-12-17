@@ -117,7 +117,7 @@ export function PwaControls({ blockUpdate }: PwaControlsProps) {
         </span>
         {online
           ? <span className="px-1 text-[11px] text-slate-600">Records stay on this device.</span>
-          : <span className="max-w-[240px] px-1 text-[11px] leading-4 text-slate-700">Local records and PDF/DOCX work offline. AI and WhatsApp need internet.</span>}
+          : <span className="max-w-[260px] px-1 text-[11px] leading-4 text-slate-700">Local records, PDF/DOCX, and cached local AI work offline. WhatsApp needs internet.</span>}
         {installed
           ? <span className="inline-flex items-center gap-1 px-2 text-[11px] font-semibold text-slate-600"><Download className="h-3.5 w-3.5" />Installed</span>
           : <button type="button" onClick={() => void install()} className="inline-flex shrink-0 items-center justify-center gap-1 rounded-md bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800"><Download className="h-3.5 w-3.5" />Install App</button>}

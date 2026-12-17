@@ -55,9 +55,26 @@ describe('Conversation Manager & Hybrid Intent Orchestration', () => {
     }
   });
 
-  it('parses Part 11 structured JSON and derives PDF capacities from pdfFieldMap', () => {
+  it('detects inline name corrections and section-switch commands', () => {
+    const nameFix = detectConversationalIntent("Actually, the patient's name should be Julian, not Joel.", SAMPLE_CANDIDATES);
+    expect(nameFix.type).toBe('inline_correction');
+    if (nameFix.type === 'inline_correction') {
+      expect(nameFix.target.path).toBe('patientSection.patientName');
+      expect(nameFix.value).toBe('Julian');
+    }
+
+    const goBack = detectConversationalIntent('Go back to patient details.', SAMPLE_CANDIDATES);
+    expect(goBack.type).toBe('switch_section');
+    if (goBack.type === 'switch_section') expect(goBack.sectionId).toBe(1);
+
+    const addFeedback = detectConversationalIntent('Add this to the feedback.', SAMPLE_CANDIDATES);
+    expect(addFeedback.type).toBe('switch_section');
+    if (addFeedback.type === 'switch_section') expect(addFeedback.sectionId).toBe(3);
+  });
+
+  it('strips <think> tags and parses structured JSON with pdfFieldMap capacities', () => {
     const parsed = parseStructuredAssistantResponse(
-      JSON.stringify({
+      `<think>\n</think>\n${JSON.stringify({
         intent: 'update_patient_age',
         assistant_message: "Thank you. I have updated the patient's age.",
         field_updates: [
@@ -65,7 +82,7 @@ describe('Conversation Manager & Hybrid Intent Orchestration', () => {
         ],
         next_action: 'ask_next_question',
         needs_clarification: false,
-      }),
+      })}`,
     );
     expect(parsed.intent).toBe('update_patient_age');
     expect(parsed.field_updates).toHaveLength(1);

@@ -21,18 +21,23 @@ import type { HealingRecord, SectionId } from '../types/healingRecord';
 import { SECTIONS } from '../types/healingRecord';
 import { getRecordProgress } from '../utils/recordFactory';
 import {
+  clearAssistantModelCache,
   getAssistantModelCache,
   loadAssistantModel,
   transcribeAssistantPcm,
-  understandWithGemini,
+  understandAssistantAnswer,
+  type AssistantModelName,
   type AssistantModelProgress,
 } from '../utils/assistantModels';
 import {
   ASR_MODEL_PROFILES,
-  type AsrQualityTier,
+  CHAT_MODEL_PROFILES,
+  COMBINED_PROFILES,
   detectDeviceCapability,
-  getSavedAsrTier,
-  saveAsrTier,
+  estimateStorageAvailableMb,
+  getSavedModelProfile,
+  type ModelProfileId,
+  saveModelProfile,
 } from '../utils/assistantModelConfig';
 import {
   detectConversationalIntent,
@@ -223,10 +228,13 @@ export function AcpHVoiceAssistant({
 }: AcpHVoiceAssistantProps) {
   const [open, setOpen] = useState(false);
   const [minimized, setMinimized] = useState(false);
-  const [asrTier, setAsrTier] = useState<AsrQualityTier>(() => getSavedAsrTier());
-  const [geminiConsent, setGeminiConsent] = useState(false);
+  const [profileId, setProfileId] = useState<ModelProfileId>(() => getSavedModelProfile());
+  const [storageMb, setStorageMb] = useState<number | null>(null);
   const capability = useMemo(() => detectDeviceCapability(), []);
-  const [cache, setCache] = useState({ asr: false, asrModelId: '' });
+  const activeProfile = COMBINED_PROFILES[profileId];
+  const asrProfile = ASR_MODEL_PROFILES[activeProfile.asrTier];
+  const chatProfile = CHAT_MODEL_PROFILES[activeProfile.chatTier];
+  const [cache, setCache] = useState({ asr: false, chat: false, asrModelId: '', chatModelId: '' });
   const [state, setState] = useState<AssistantState>('IDLE');
   const [progress, setProgress] = useState<AssistantModelProgress | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -279,7 +287,9 @@ export function AcpHVoiceAssistant({
   const correctionPathRef = useRef<string | null>(null);
   const fieldAttemptsRef = useRef(new Map<string, number>());
   const pendingClarificationRef = useRef<{ candidate: Candidate; suggestedValue?: string } | null>(null);
-  const modelReadyRef = useRef({ asr: false });
+  const modelReadyRef = useRef({ asr: false, chat: false });
+  const chatLoadPromiseRef = useRef<Promise<void> | null>(null);
+  const [chatWarming, setChatWarming] = useState(false);
   const answerOperationRef = useRef(0);
   const slowTimerRef = useRef<number | null>(null);
   const activeTimingRef = useRef<Record<string, number | string> | null>(null);
@@ -304,9 +314,12 @@ export function AcpHVoiceAssistant({
   }, []);
 
   useEffect(() => {
-    if (open) void getAssistantModelCache({ asrTier }).then(setCache);
+    if (open) {
+      void getAssistantModelCache({ profileId }).then(setCache);
+      void estimateStorageAvailableMb().then(setStorageMb);
+    }
     onExpandedChange?.(open && !minimized);
-  }, [open, minimized, asrTier, onExpandedChange]);
+  }, [open, minimized, profileId, onExpandedChange]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -713,6 +726,7 @@ export function AcpHVoiceAssistant({
 
   const updateProgress = (progressInfo: AssistantModelProgress) => {
     setProgress(progressInfo);
+    if (progressInfo.metrics && activeTimingRef.current) Object.assign(activeTimingRef.current, progressInfo.metrics);
   };
 
   const applyUpdates = (edits: ProposedEdit[]) => {
@@ -824,9 +838,15 @@ export function AcpHVoiceAssistant({
       return;
     }
 
-    // Hybrid conversational intent pre-check (topic changes, inline corrections, additional symptoms)
+    // Hybrid conversational intent pre-check (section switching, topic changes, inline corrections, additional symptoms)
     const allSectionCandidates = getCandidates(latestRecordRef.current, latestSectionRef.current, true);
     const localIntent = detectConversationalIntent(clean, allSectionCandidates);
+    if (localIntent.type === 'switch_section') {
+      onSectionChange(localIntent.sectionId);
+      appendMessage({ role: 'assistant', text: localIntent.reply });
+      askNext(latestRecordRef.current, localIntent.sectionId);
+      return;
+    }
     if (localIntent.type === 'request_field_change') {
       if (currentQuestionRef.current && currentQuestionRef.current.path !== localIntent.target.path) {
         interruptedQuestionRef.current = currentQuestionRef.current;
@@ -902,27 +922,38 @@ export function AcpHVoiceAssistant({
 
     const candidates = getCandidates(latestRecordRef.current, latestSectionRef.current, Boolean(correctionPathRef.current));
     const allowedPaths = relevantCandidates(candidates, active, clean);
-    const allowedFields = candidates
-      .filter((c) => allowedPaths.includes(c.path))
-      .map((c) => ({ path: c.path, label: c.label }));
     const capacityHint = active ? getFieldPdfCapacity(active.path) : 240;
+    const prompt = [
+      `Extract explicit ACPH facts only (no inventing; keep negations/durations; <=${capacityHint} chars). Return JSON only:`,
+      '{"intent":"update_fields","assistant_message":"Short reply.","field_updates":[{"field_id":"patientSection.symptom1","value":"Back pain","requires_confirmation":false,"confidence":0.95}],"next_action":"ask_next_question","needs_clarification":false}',
+      `Field: ${active?.path ?? 'none'}. Allowed: ${JSON.stringify(allowedPaths)}.`,
+      `Answer: ${clean.slice(0, 2000)}`,
+    ].join('\n');
     let slowTimer: number | null = null;
     try {
+      if (!modelReadyRef.current.chat) {
+        if (!chatLoadPromiseRef.current) {
+          setChatWarming(true);
+          chatLoadPromiseRef.current = loadAssistantModel('chat', updateProgress, { profileId })
+            .then(() => {
+              modelReadyRef.current.chat = true;
+              setCache((value) => ({ ...value, chat: true }));
+            })
+            .finally(() => {
+              chatLoadPromiseRef.current = null;
+              setChatWarming(false);
+            });
+        }
+        await chatLoadPromiseRef.current;
+      }
       slowTimer = window.setTimeout(() => {
         if (answerOperationRef.current === operationId) setSlowProcessing(true);
       }, 8000);
       slowTimerRef.current = slowTimer;
       const inferenceStarted = performance.now();
-      const raw = await understandWithGemini({
-        transcript: clean.slice(0, 4000),
-        activeField: active ? { path: active.path, label: active.label } : null,
-        allowedFields,
-        recentTurns: conversationRef.current.slice(-6),
-        capacityHint,
-        consent: geminiConsent,
-      });
+      const raw = await understandAssistantAnswer(prompt, updateProgress);
       if (answerOperationRef.current !== operationId) return;
-      const geminiInferenceMs = performance.now() - inferenceStarted;
+      const localLlmMs = performance.now() - inferenceStarted;
       const response = parseStructuredAssistantResponse(raw);
       const validated: ProposedEdit[] = [];
       for (const update of response.field_updates) {
@@ -974,7 +1005,7 @@ export function AcpHVoiceAssistant({
         if (active) handleFailedRecognition(active);
         else announce('I could not identify a safe field update. Could you say that another way?');
       }
-      if (import.meta.env.DEV) console.debug('[ACPH assistant timing]', { answerReceivedAt, ruleExtractionMs: ruleMs, geminiInferenceMs, fieldUpdateMs, nextQuestionMs: performance.now() - nextStarted, totalResponseMs: performance.now() - answerStarted });
+      if (import.meta.env.DEV) console.debug('[ACPH assistant timing]', { answerReceivedAt, ruleExtractionMs: ruleMs, localLlmMs, fieldUpdateMs, nextQuestionMs: performance.now() - nextStarted, totalResponseMs: performance.now() - answerStarted });
     } catch (cause) {
       if (answerOperationRef.current !== operationId) return;
       setError(cause instanceof Error ? cause.message : 'The local assistant could not understand that answer.');
@@ -993,10 +1024,6 @@ export function AcpHVoiceAssistant({
   processAnswerRef.current = processAnswer;
 
   const startInterview = async () => {
-    if (!geminiConsent) {
-      setError('Please review and accept the Google Gemini privacy disclosure before starting.');
-      return;
-    }
     setError('');
     setNoResponseNotice(false);
     setMachineState('INITIALISING');
@@ -1005,7 +1032,7 @@ export function AcpHVoiceAssistant({
     try {
       await navigator.storage?.persist?.().catch(() => false);
       if (!modelReadyRef.current.asr) {
-        await loadAssistantModel('asr', updateProgress, { asrTier });
+        await loadAssistantModel('asr', updateProgress, { profileId });
         modelReadyRef.current.asr = true;
       }
       setCache((value) => ({ ...value, asr: true }));
@@ -1016,11 +1043,28 @@ export function AcpHVoiceAssistant({
       pendingClarificationRef.current = null;
       interruptedQuestionRef.current = null;
       manualTypingRef.current = false;
+      // Start the interview immediately once speech recognition is ready;
+      // warm up the larger conversational LLM in the background while simple fields are answered.
       askNext(latestRecordRef.current, latestSectionRef.current, true);
+      if (!modelReadyRef.current.chat && !chatLoadPromiseRef.current) {
+        setChatWarming(true);
+        chatLoadPromiseRef.current = loadAssistantModel('chat', updateProgress, { profileId })
+          .then(() => {
+            modelReadyRef.current.chat = true;
+            setCache((value) => ({ ...value, chat: true }));
+          })
+          .catch(() => {
+            /* will retry on demand if a complex answer needs the LLM */
+          })
+          .finally(() => {
+            chatLoadPromiseRef.current = null;
+            setChatWarming(false);
+          });
+      }
     } catch (cause) {
       teardownPersistentMic();
       setMachineState('IDLE');
-      setError(cause instanceof Error ? cause.message : 'The local speech recognition model could not be loaded.');
+      setError(cause instanceof Error ? cause.message : 'The local browser AI models could not be loaded.');
     }
   };
 
@@ -1114,9 +1158,9 @@ export function AcpHVoiceAssistant({
             <Bot className="h-4 w-4" />
           </span>
           <span className="min-w-0">
-            <span className="block text-xs font-bold text-slate-900">AI Assistant</span>
+            <span className="block text-xs font-bold text-slate-900">AI Assistant – Fill My Form</span>
             <span className="block text-[10px] text-slate-500">
-              Gemini + local voice
+              100% Free Local Voice AI
             </span>
           </span>
           <ChevronRight className="h-4 w-4 shrink-0 text-blue-600" />
@@ -1130,13 +1174,13 @@ export function AcpHVoiceAssistant({
           }`}
           aria-label="ACPH AI Assistant"
         >
-          <header className="flex items-center gap-3 border-b border-slate-200 bg-sky-50 px-4 py-3">
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-blue-700 shadow-sm">
+          <header className="shrink-0 flex items-center gap-2.5 border-b border-slate-200 bg-sky-50 px-3.5 py-2.5">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white text-blue-700 shadow-sm">
               <Bot className="h-5 w-5" />
             </span>
             <div className="min-w-0 flex-1">
-              <h2 className="text-sm font-bold text-slate-900">ACPH Assistant</h2>
-              <p className="truncate text-[11px] text-slate-600">
+              <div className="truncate text-sm font-bold leading-tight text-slate-900">ACPH Assistant</div>
+              <p className="truncate text-[11px] leading-tight text-slate-600 mt-0.5">
                 {state === 'INITIALISING' ? progress?.message ?? STATE_LABELS.INITIALISING : STATE_LABELS[state]}
               </p>
             </div>
@@ -1239,65 +1283,103 @@ export function AcpHVoiceAssistant({
 
               {state === 'IDLE' && (
                 <div className="flex flex-1 flex-col justify-start gap-3 overflow-y-auto p-4">
-                  <div className="rounded-xl border border-blue-100 bg-gradient-to-br from-sky-50 to-white p-4">
-                    <span className="mb-2 grid h-10 w-10 place-items-center rounded-xl bg-white text-blue-700 shadow-sm">
+                  <div className="rounded-xl border border-blue-100 bg-gradient-to-br from-sky-50 to-white p-3.5">
+                    <span className="mb-2 grid h-9 w-9 place-items-center rounded-xl bg-white text-blue-700 shadow-sm">
                       <AudioLines className="h-5 w-5" />
                     </span>
-                    <h3 className="text-base font-bold text-slate-900">Gemini-powered conversational assistant with local speech recognition</h3>
-                    <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-                      Click Start Interview once for a continuous hands-free conversation. Your voice is transcribed locally by Whisper, and Gemini interprets responses to fill the ACPH form.
+                    <h3 className="text-sm font-bold text-slate-900">100% Free Local Browser AI Assistant</h3>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                      Both speech recognition and conversational AI run directly on your device—no API keys, no paid endpoints, works offline after one-time download.
                     </p>
                   </div>
-                  <div className="space-y-2 rounded-xl border border-slate-200 p-3.5 text-xs text-slate-700">
-                    <div className="flex items-center justify-between">
-                      <p className="font-semibold">Local Speech Recognition (Whisper)</p>
+
+                  <div className="space-y-2 rounded-xl border border-slate-200 p-3 text-xs text-slate-700">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-semibold text-slate-900">Local Model Manager</p>
                       <span className="text-[10px] text-slate-500">
-                        {capability.isMobile ? 'Mobile profile' : 'Desktop profile'}
+                        {capability.isMobile ? 'Mobile' : 'Desktop'} · {capability.webGpuSupported ? 'WebGPU' : 'WASM'}
+                        {capability.deviceMemoryGb ? ` · ${capability.deviceMemoryGb}GB RAM` : ''}
+                        {storageMb !== null ? ` · ${(storageMb / 1024).toFixed(1)}GB free` : ''}
                       </span>
                     </div>
-                    <select
-                      aria-label="Speech Recognition Quality"
-                      value={asrTier}
-                      onChange={(e) => {
-                        const next = e.target.value as AsrQualityTier;
-                        setAsrTier(next);
-                        saveAsrTier(next);
-                        modelReadyRef.current.asr = false;
-                      }}
-                      className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                    >
-                      {Object.values(ASR_MODEL_PROFILES).map((p) => (
-                        <option key={p.tier} value={p.tier}>
-                          {p.label} ({p.approxSize})
-                        </option>
-                      ))}
-                    </select>
-                    <p className="flex items-center gap-2 pt-0.5">
-                      <span className={`h-2 w-2 rounded-full ${cache.asr ? 'bg-emerald-500' : 'bg-slate-300'}`} />
-                      {ASR_MODEL_PROFILES[asrTier].label} · {cache.asr ? 'Cached locally' : 'Downloads on start'}
-                    </p>
-                    <p className="flex items-center gap-2">
-                      <span className="h-2 w-2 rounded-full bg-blue-500" />
-                      Conversational AI: Google Gemini (via backend)
-                    </p>
+
+                    <label className="block space-y-1">
+                      <span className="text-[11px] font-medium text-slate-600">Device Profile (Auto-recommended: {COMBINED_PROFILES[capability.recommendedProfile].label.split(' ')[0]})</span>
+                      <select
+                        aria-label="AI Model Profile"
+                        value={profileId}
+                        onChange={(e) => {
+                          const next = e.target.value as ModelProfileId;
+                          setProfileId(next);
+                          saveModelProfile(next);
+                          modelReadyRef.current = { asr: false, chat: false };
+                        }}
+                        className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                      >
+                        {Object.values(COMBINED_PROFILES).map((p) => (
+                          <option key={p.id} value={p.id} disabled={!p.mobileSafe && capability.isMobile}>
+                            {p.label} ({p.approxTotalSize}){!p.mobileSafe && capability.isMobile ? ' — Desktop only' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <div className="space-y-1.5 rounded-lg bg-slate-50 p-2.5 text-[11px]">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="flex items-center gap-1.5 font-medium text-slate-800">
+                          <span className={`h-2 w-2 rounded-full ${cache.asr ? 'bg-emerald-500' : 'bg-slate-300'}`} />
+                          Speech: {asrProfile.label}
+                        </span>
+                        <span className="shrink-0 text-[10px] text-slate-500">{asrProfile.approxSize} · {cache.asr ? 'Cached' : 'Download'}</span>
+                      </div>
+                      <p className="truncate text-[10px] text-slate-500">{asrProfile.id} · {asrProfile.license} · {asrProfile.languages}</p>
+
+                      <div className="flex items-start justify-between gap-2 pt-1 border-t border-slate-200/70">
+                        <span className="flex items-center gap-1.5 font-medium text-slate-800">
+                          <span className={`h-2 w-2 rounded-full ${cache.chat ? 'bg-emerald-500' : 'bg-slate-300'}`} />
+                          Chat: {chatProfile.label}
+                        </span>
+                        <span className="shrink-0 text-[10px] text-slate-500">{chatProfile.approxSize} · {cache.chat ? 'Cached' : 'Download'}</span>
+                      </div>
+                      <p className="truncate text-[10px] text-slate-500">{chatProfile.id} · {chatProfile.license}</p>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-0.5 text-[10px] text-slate-500">
+                      <span>Models are marked READY only after a verified inference check.</span>
+                      {(cache.asr || cache.chat) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void clearAssistantModelCache().then(() => {
+                              modelReadyRef.current = { asr: false, chat: false };
+                              return getAssistantModelCache({ profileId }).then(setCache);
+                            });
+                          }}
+                          className="shrink-0 font-semibold text-rose-700 underline hover:text-rose-800"
+                        >
+                          Clear Cache
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <label className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-[11px] leading-relaxed text-amber-950 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={geminiConsent}
-                      onChange={(e) => setGeminiConsent(e.target.checked)}
-                      className="mt-0.5"
-                    />
-                    <span>
-                      <strong>External AI Disclosure:</strong> Speech-to-text runs locally in your browser, but conversational understanding sends the active transcript and minimal field context to <strong>Google Gemini</strong>. Attachments and unrelated patient records are never sent. I consent to process this interview with Gemini.
-                    </span>
-                  </label>
-                  {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</p>}
+
+                  <p className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11px] leading-relaxed text-emerald-950">
+                    <strong>On-Device Privacy:</strong> Patient voice recordings and transcripts stay on your device. Only public model weights are downloaded from Hugging Face; patient records in IndexedDB are untouched.
+                  </p>
+
+                  {error && (
+                    <div role="alert" className="flex items-center justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                      <span>{error}</span>
+                      <button type="button" onClick={() => void startInterview()} className="shrink-0 font-semibold underline">
+                        Retry
+                      </button>
+                    </div>
+                  )}
+
                   <button
                     type="button"
-                    disabled={!geminiConsent}
                     onClick={() => void startInterview()}
-                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-blue-800"
                   >
                     <Play className="h-4 w-4" />
                     Start Interview
@@ -1309,33 +1391,43 @@ export function AcpHVoiceAssistant({
               )}
 
               {state === 'INITIALISING' && (
-                <div className="flex flex-1 flex-col justify-center gap-4 p-6" role="status">
-                  <div className="mx-auto grid h-14 w-14 animate-pulse place-items-center rounded-full bg-sky-100 text-blue-700">
-                    <Bot className="h-7 w-7" />
+                <div className="flex flex-1 flex-col justify-center gap-3.5 p-5" role="status">
+                  <div className="mx-auto grid h-12 w-12 animate-pulse place-items-center rounded-full bg-sky-100 text-blue-700">
+                    <Bot className="h-6 w-6" />
                   </div>
-                  <h3 className="text-center text-base font-bold text-slate-900">Initialising local speech recognition...</h3>
-                  <div className="rounded-xl border border-slate-200 p-3">
-                    <div className="flex justify-between text-xs">
-                      <span className="font-semibold">{ASR_MODEL_PROFILES[asrTier].label}</span>
-                      <span>
-                        {progress?.diagnostic
-                          ? `${progress.diagnostic.sessionStatus} · ${progress.diagnostic.inferenceTestStatus}`
-                          : `${progress?.percent ?? 0}%`}
-                      </span>
-                    </div>
-                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        className="h-full bg-blue-600 transition-all"
-                        style={{
-                          width: `${
-                            progress?.percent ?? (progress?.diagnostic?.inferenceTestStatus === 'passed' ? 100 : modelReadyRef.current.asr ? 100 : 8)
-                          }%`,
-                        }}
-                      />
-                    </div>
-                    <p className="mt-1 truncate text-[10px] text-slate-500">
-                      {progress?.file || progress?.message || 'Preparing local Whisper runtime…'}
-                    </p>
+                  <h3 className="text-center text-sm font-bold text-slate-900">Initialising local browser models…</h3>
+                  <div className="space-y-2.5">
+                    {(['asr', 'chat'] as AssistantModelName[]).map((model) => {
+                      const activeModel = progress?.model === model;
+                      const pct = activeModel
+                        ? (progress.percent ?? (progress.diagnostic?.inferenceTestStatus === 'passed' ? 100 : 6))
+                        : modelReadyRef.current[model]
+                          ? 100
+                          : 0;
+                      const speedMbps = activeModel && progress.speedBytesPerSec ? `${(progress.speedBytesPerSec / (1024 * 1024)).toFixed(1)} MB/s` : '';
+                      const eta = activeModel && progress.etaSeconds ? `~${progress.etaSeconds}s left` : '';
+                      return (
+                        <div key={model} className="rounded-xl border border-slate-200 p-3">
+                          <div className="flex justify-between text-xs">
+                            <span className="font-semibold">{model === 'asr' ? asrProfile.label : chatProfile.label}</span>
+                            <span className="text-[11px] text-slate-600">
+                              {activeModel && progress.diagnostic
+                                ? `${progress.diagnostic.backend.toUpperCase()} · ${progress.diagnostic.sessionStatus} · ${progress.diagnostic.inferenceTestStatus}`
+                                : modelReadyRef.current[model]
+                                  ? 'READY'
+                                  : `${pct}%`}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                            <div className="h-full bg-blue-600 transition-all" style={{ width: `${Math.min(100, pct)}%` }} />
+                          </div>
+                          <div className="mt-1 flex justify-between gap-2 text-[10px] text-slate-500">
+                            <span className="truncate">{activeModel ? (progress.file || progress.message || 'Loading…') : (modelReadyRef.current[model] ? 'Inference check passed' : 'Waiting')}</span>
+                            {(speedMbps || eta) && <span className="shrink-0">{[speedMbps, eta].filter(Boolean).join(' · ')}</span>}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                   {error && (
                     <div className="rounded-lg bg-rose-50 p-3 text-xs text-rose-800">
@@ -1351,7 +1443,7 @@ export function AcpHVoiceAssistant({
               {activeInterview && (
                 <>
                   {/* Status Bar */}
-                  <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2">
+                  <div className="shrink-0 flex items-center justify-between border-b border-slate-100 px-3.5 py-2">
                     <div className="flex items-center gap-2 text-[11px] font-medium text-slate-700" role="status">
                       {isListeningNow ? (
                         <span className="inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-emerald-200" />
@@ -1366,11 +1458,13 @@ export function AcpHVoiceAssistant({
                       )}
                       <span>{STATE_LABELS[state]}</span>
                     </div>
-                    <span className="text-[10px] text-slate-500">{recordProgress.percent}% form progress</span>
+                    <span className="text-[10px] text-slate-500">
+                      {chatWarming ? 'Warming up AI… · ' : ''}{recordProgress.percent}% form progress
+                    </span>
                   </div>
 
                   {/* Conversation Feed */}
-                  <div className="flex-1 space-y-3 overflow-y-auto bg-slate-50/70 p-4" aria-live="polite">
+                  <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-slate-50/70 p-3.5" aria-live="polite">
                     {messages.map((message, index) => (
                       <div
                         key={`${index}:${message.role}`}
@@ -1513,7 +1607,7 @@ export function AcpHVoiceAssistant({
                   </div>
 
                   {/* Manual Input & Essential Controls (No per-answer Microphone/Mute buttons) */}
-                  <div className="border-t border-slate-200 bg-white p-3">
+                  <div className="shrink-0 border-t border-slate-200 bg-white p-3">
                     {lastTranscript && (
                       <details className="mb-2 text-[11px] text-slate-500">
                         <summary className="cursor-pointer">View latest transcript</summary>
@@ -1561,43 +1655,43 @@ export function AcpHVoiceAssistant({
                       </button>
                     </form>
 
-                    <div className="mt-2 flex items-center justify-between gap-1">
-                      <div className="flex gap-1.5">
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap gap-1.5">
                         <button
                           type="button"
                           onClick={togglePause}
                           disabled={state === 'COMPLETED'}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
                           aria-label={state === 'PAUSED' ? 'Resume Interview' : 'Pause Interview'}
                         >
-                          {state === 'PAUSED' ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-                          {state === 'PAUSED' ? 'Resume Interview' : 'Pause Interview'}
+                          {state === 'PAUSED' ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+                          {state === 'PAUSED' ? 'Resume' : 'Pause'}
                         </button>
                         <button
                           type="button"
                           onClick={repeatQuestion}
                           disabled={state === 'TRANSCRIBING' || state === 'UPDATING_FORM'}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-2 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] text-slate-700 hover:bg-slate-50 disabled:opacity-40"
                         >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                          Repeat Question
+                          <RotateCcw className="h-3 w-3" />
+                          Repeat
                         </button>
                       </div>
-                      <div className="flex gap-1.5">
+                      <div className="flex flex-wrap gap-1.5">
                         <button
                           type="button"
                           onClick={nextSection}
                           disabled={state === 'COMPLETED'}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-2 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] text-slate-700 hover:bg-slate-50 disabled:opacity-40"
                         >
-                          Skip <ChevronRight className="h-3.5 w-3.5" />
+                          Skip <ChevronRight className="h-3 w-3" />
                         </button>
                         <button
                           type="button"
                           onClick={endInterview}
-                          className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-2 text-xs font-medium text-rose-800 hover:bg-rose-100"
+                          className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-medium text-rose-800 hover:bg-rose-100"
                         >
-                          End Interview
+                          End
                         </button>
                       </div>
                     </div>

@@ -31,9 +31,46 @@ import {
   type WhisperEngineStatus,
   type WhisperModelKey,
 } from '../utils/audioTranscription';
+import {
+  enhanceFieldTextLocally,
+  getAssistantModelCache,
+  isLocalChatModelLoaded,
+  loadAssistantModel,
+  type AssistantModelProgress,
+} from '../utils/assistantModels';
+import {
+  CHAT_MODEL_PROFILES,
+  COMBINED_PROFILES,
+  getSavedModelProfile,
+} from '../utils/assistantModelConfig';
+import {
+  PAGE1,
+  PAGE6,
+  PROTOCOL_TABLE,
+  QUAL_FEEDBACK_BOXES,
+} from '../export/pdfFieldMap';
 
 type Target = HTMLInputElement | HTMLTextAreaElement;
-type FieldContext = { key: string; label: string } | null;
+type FieldContext = {
+  key: string;
+  label: string;
+  boxWidthPt: number;
+  boxHeightPt: number;
+  maxLines: number;
+  maxCharacters: number;
+} | null;
+
+function computePdfBoxFit(width: number, height: number, minFont: number) {
+  const lineHeight = minFont * 1.12;
+  const maxLines = Math.max(1, Math.floor((height - minFont) / lineHeight) + 1);
+  const charsPerLine = Math.max(1, Math.floor(width / (minFont * 0.52)));
+  return {
+    boxWidthPt: width,
+    boxHeightPt: height,
+    maxLines,
+    maxCharacters: maxLines * charsPerLine,
+  };
+}
 type RecordingPhase = 'idle' | 'setup' | 'loading_model' | 'recording' | 'paused' | 'transcribing';
 
 interface DictationSession {
@@ -60,18 +97,40 @@ function applyValueToTarget(target: Target, nextValue: string, caretPos?: number
 
 function fieldContext(target: Target): FieldContext {
   const id = target.id;
-  if (id === 'medical-condition') return { key: 'medical_condition', label: 'Medical Condition / Diagnosis' };
-  if (/^symptom[1-4]$/.test(id)) return { key: `symptom_${id.slice(-1)}`, label: `Symptom ${id.slice(-1)}` };
-  if (id === 'healing-details') return { key: 'healing_details', label: 'Healing Details / Protocol' };
-  if (id === 'healers-additional-comments') return { key: 'additional_comments', label: "Healer's Additional Comments" };
+  const qfb = QUAL_FEEDBACK_BOXES(2);
+  if (id === 'medical-condition') {
+    const s = PAGE1.medicalCondition;
+    return { key: 'medical_condition', label: 'Medical Condition / Diagnosis', ...computePdfBoxFit(s.maxWidth, s.maxHeight ?? 120, s.minFontSize ?? 4.5) };
+  }
+  if (/^symptom[1-4]$/.test(id)) {
+    const n = id.slice(-1);
+    const s = PAGE1[`symptom${n}`];
+    return { key: `symptom_${n}`, label: `Symptom ${n}`, ...computePdfBoxFit(s.maxWidth, s.maxHeight ?? 21, s.minFontSize ?? 5.0) };
+  }
+  if (id === 'healing-details') {
+    const s = PAGE1.healingDetails;
+    return { key: 'healing_details', label: 'Healing Details / Protocol', ...computePdfBoxFit(s.maxWidth, s.maxHeight ?? 104, s.minFontSize ?? 4.5) };
+  }
+  if (id === 'healers-additional-comments') {
+    const s = PAGE6.additionalComments;
+    return { key: 'additional_comments', label: "Healer's Additional Comments", ...computePdfBoxFit(s.maxWidth, s.maxHeight ?? 622, s.minFontSize ?? 4.5) };
+  }
   if (id.startsWith('qual-feedback-')) {
     const idx = id.match(/-(\d+)$/)?.[1];
-    if (idx === '0' || idx === '1' || idx === '2') return { key: `feedback_box_${Number(idx) + 1}`, label: `Patient's Feedback – Box ${Number(idx) + 1}` };
+    if (idx === '0' || idx === '1' || idx === '2') {
+      const box = idx === '0' ? qfb.box1 : idx === '1' ? qfb.box2 : qfb.box3;
+      return {
+        key: `feedback_box_${Number(idx) + 1}`,
+        label: `Patient's Feedback – Box ${Number(idx) + 1}`,
+        ...computePdfBoxFit(box.maxWidth, box.maxHeight ?? 102, box.minFontSize ?? 4.5),
+      };
+    }
   }
   const label = (target.getAttribute('aria-label') ?? target.labels?.[0]?.textContent ?? '').toLowerCase();
-  if (/chakras \/ organs \/ affected parts/.test(label)) return { key: 'protocol_reason', label: 'Protocol: affected chakra / organ and reason' };
-  if (/cleansing colors/.test(label)) return { key: 'protocol_cleansing', label: 'Protocol: cleansing colors and properties' };
-  if (/energising colors/.test(label)) return { key: 'protocol_energising', label: 'Protocol: energising colors and properties' };
+  const protoFit = computePdfBoxFit(PROTOCOL_TABLE.colWidth, PROTOCOL_TABLE.maxHeight, 4.0);
+  if (/chakras \/ organs \/ affected parts/.test(label)) return { key: 'protocol_reason', label: 'Protocol: affected chakra / organ and reason', ...protoFit };
+  if (/cleansing colors/.test(label)) return { key: 'protocol_cleansing', label: 'Protocol: cleansing colors and properties', ...protoFit };
+  if (/energising colors/.test(label)) return { key: 'protocol_energising', label: 'Protocol: energising colors and properties', ...protoFit };
   return null;
 }
 
@@ -106,10 +165,13 @@ export function FloatingTextToolbar() {
   const [pendingSession, setPendingSession] = useState<DictationSession | null>(null);
   const [statusBanner, setStatusBanner] = useState('');
 
-  // Enhance with AI state (kept separate)
+  // Local Hugging Face Enhance with AI state (zero external APIs)
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [consentOpen, setConsentOpen] = useState(false);
+  const [enhanceLoadOpen, setEnhanceLoadOpen] = useState(false);
+  const [enhanceLoading, setEnhanceLoading] = useState(false);
+  const [enhanceProgress, setEnhanceProgress] = useState<AssistantModelProgress | null>(null);
+  const [enhanceCached, setEnhanceCached] = useState(false);
   const [review, setReview] = useState<{ original: string; enhanced: string } | null>(null);
 
   const targetRef = useRef<Target | null>(null);
@@ -224,14 +286,14 @@ export function FloatingTextToolbar() {
       if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) {
         if (el instanceof Element && targetRef.current && !targetRef.current.contains(el)) {
           restoreTargetSpacing();
-          targetRef.current = null; setTarget(null); setReview(null); setConsentOpen(false);
+          targetRef.current = null; setTarget(null); setReview(null); setEnhanceLoadOpen(false);
         }
         return;
       }
       const type = el instanceof HTMLInputElement ? el.type : 'textarea';
       if (el.disabled || el.readOnly || !['text', 'search', 'email', 'url', 'tel', 'textarea'].includes(type)) {
         restoreTargetSpacing();
-        targetRef.current = null; setTarget(null); setReview(null); setConsentOpen(false);
+        targetRef.current = null; setTarget(null); setReview(null); setEnhanceLoadOpen(false);
         return;
       }
       targetRef.current = el;
@@ -273,7 +335,7 @@ export function FloatingTextToolbar() {
       if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) { activate(node); return; }
       if (node !== targetRef.current) {
         restoreTargetSpacing();
-        targetRef.current = null; setTarget(null); setReview(null); setConsentOpen(false);
+        targetRef.current = null; setTarget(null); setReview(null); setEnhanceLoadOpen(false);
       }
     };
     document.addEventListener('focusin', onFocus);
@@ -493,27 +555,60 @@ export function FloatingTextToolbar() {
     setRecPhase('idle');
   };
 
-  const requestEnhancement = async () => {
+  const runLocalEnhancement = async () => {
     const active = targetRef.current;
     const context = active ? fieldContext(active) : null;
     const text = active?.value ?? '';
-    if (!active || !context || !text.trim()) { setConsentOpen(false); setError('AI enhancement is unavailable for this field or empty text.'); return; }
-    if (!navigator.onLine) { setConsentOpen(false); setError('AI enhancement needs an internet connection. Your local record is unchanged.'); return; }
-    setConsentOpen(false); setBusy(true); busyRef.current = true; setError(''); setReview(null);
+    if (!active || !context || !text.trim()) {
+      setEnhanceLoadOpen(false);
+      setError('AI enhancement is unavailable for this field or empty text.');
+      return;
+    }
+    setBusy(true);
+    busyRef.current = true;
+    setError('');
+    setReview(null);
     try {
-      const response = await fetch('/api/ovh-enhance', {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ fieldKey: context.key, text, consent: true }),
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error ?? `OVH AI Endpoints request failed (HTTP ${response.status}).`);
-      setReview({ original: text, enhanced: result.enhancedText });
+      if (!isLocalChatModelLoaded()) {
+        setEnhanceLoading(true);
+        const profileId = getSavedModelProfile();
+        await loadAssistantModel('chat', setEnhanceProgress, { profileId });
+        setEnhanceLoading(false);
+        setEnhanceCached(true);
+      }
+      setEnhanceLoadOpen(false);
+      const enhanced = await enhanceFieldTextLocally(
+        {
+          fieldLabel: context.label,
+          text,
+          boxWidthPt: context.boxWidthPt,
+          boxHeightPt: context.boxHeightPt,
+          maxLines: context.maxLines,
+          maxCharacters: context.maxCharacters,
+        },
+        setEnhanceProgress,
+      );
+      setReview({ original: text, enhanced });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'OVH AI Endpoints could not enhance this text.');
+      setEnhanceLoading(false);
+      setError(cause instanceof Error ? cause.message : 'Local AI model could not enhance this text.');
     } finally {
-      setBusy(false); busyRef.current = false;
+      setBusy(false);
+      busyRef.current = false;
       requestAnimationFrame(reposition);
     }
+  };
+
+  const handleEnhanceClick = async () => {
+    setError('');
+    if (isLocalChatModelLoaded()) {
+      await runLocalEnhancement();
+      return;
+    }
+    const cacheInfo = await getAssistantModelCache();
+    setEnhanceCached(cacheInfo.chat);
+    setEnhanceProgress(null);
+    setEnhanceLoadOpen(true);
   };
 
   const text = target?.value ?? '';
@@ -595,9 +690,9 @@ export function FloatingTextToolbar() {
 
         {recPhase === 'idle' && (
           <>
-            <button type="button" disabled={!text.trim() || !context || identity || busy} onClick={() => { setError(''); setConsentOpen(true); }}
+            <button type="button" disabled={!text.trim() || !context || identity || busy} onClick={() => void handleEnhanceClick()}
               className="inline-flex items-center gap-1 rounded px-2 py-1.5 text-xs font-semibold text-blue-800 hover:bg-sky-100 focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
-              aria-label="Enhance with AI" title={identity ? 'AI rewriting is disabled for personal identity fields.' : undefined}>
+              aria-label="Enhance with AI" title={identity ? 'AI rewriting is disabled for personal identity fields.' : 'Enhance grammar & clarity locally in your browser'}>
               <Sparkles className="h-3.5 w-3.5 text-blue-700" />Enhance with AI
             </button>
             {busy && <span className="inline-flex items-center gap-1 px-2 text-xs text-blue-800" role="status"><LoaderCircle className="h-3.5 w-3.5 animate-spin" />Enhancing</span>}
@@ -742,20 +837,63 @@ export function FloatingTextToolbar() {
       document.body,
     )}
 
-    {/* Enhance with AI Consent & Review Modals (unchanged) */}
-    {consentOpen && createPortal(<div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/50 p-4" role="dialog" aria-modal="true" aria-labelledby="ovh-consent-title">
-      <div className="w-full max-w-xl rounded-xl bg-white p-5 shadow-2xl">
-        <div className="flex items-start justify-between gap-3"><div><h2 id="ovh-consent-title" className="text-lg font-bold text-slate-900">Send this field to OVH?</h2><p className="mt-1 text-sm text-slate-600">Only “{context?.label}”, its field purpose, and the PDF box capacity are sent. No other record fields, attachments, or patient name are included.</p></div><button type="button" onClick={() => setConsentOpen(false)} aria-label="Cancel" className="rounded p-2 hover:bg-slate-100"><X className="h-4 w-4" /></button></div>
-        <div className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm leading-relaxed text-amber-950"><strong>Privacy notice:</strong> OVHcloud states that AI Endpoints retain only data required for billing. This field may contain confidential health information. Proceed only if you have the patient’s authorization and are permitted to share this text. Do not send information you cannot share with OVHcloud.</div>
-        <p className="mt-3 text-xs leading-relaxed text-slate-600">Requests use the fixed Olala-v1.0-summarise model, which OVHcloud currently lists as free. Anonymous access is limited to 2 requests per minute per IP and model. No paid-model fallback is used. Review OVHcloud’s <a className="font-semibold text-blue-700 underline" href="https://docs.ovh.com/gb/en/public-cloud/ai-endpoints/" target="_blank" rel="noreferrer">AI Endpoints information</a> and <a className="font-semibold text-blue-700 underline" href="https://www.ovhcloud.com/en/terms-and-conditions/" target="_blank" rel="noreferrer">terms</a>. Consent is requested for each enhancement.</p>
-        <div className="mt-5 flex flex-wrap justify-end gap-2"><button type="button" onClick={() => setConsentOpen(false)} className="rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700">Cancel</button><button type="button" onClick={() => void requestEnhancement()} className="rounded-md bg-blue-700 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-800">I agree — send this field</button></div>
-      </div>
-    </div>, document.body)}
+    {/* Local Hugging Face AI Model Load Modal (reuses existing assistant chat model) */}
+    {enhanceLoadOpen && createPortal((() => {
+      const profile = COMBINED_PROFILES[getSavedModelProfile()];
+      const chatModel = CHAT_MODEL_PROFILES[profile.chatTier];
+      const pct = enhanceProgress?.percent ?? (enhanceProgress?.diagnostic?.inferenceTestStatus === 'passed' ? 100 : 0);
+      return (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/50 p-4" role="dialog" aria-modal="true" aria-labelledby="local-enhance-title">
+          <div className="w-full max-w-lg rounded-xl bg-white p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="local-enhance-title" className="text-lg font-bold text-slate-900">Load Local AI Model</h2>
+                <p className="mt-1 text-sm text-slate-600">
+                  Enhance “{context?.label}” directly in your browser using <strong>{chatModel.label}</strong> ({chatModel.approxSize}).
+                </p>
+              </div>
+              <button type="button" disabled={enhanceLoading} onClick={() => setEnhanceLoadOpen(false)} aria-label="Cancel" className="rounded p-2 hover:bg-slate-100 disabled:opacity-40">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs leading-relaxed text-emerald-950">
+              <strong>100% Free &amp; On-Device:</strong> No API keys, no OVH/external inference, and no billing. Reuses the same cached Hugging Face ONNX model ({chatModel.id}) as the AI Assistant. {enhanceCached ? 'Model files are already cached on this device.' : 'One-time download from Hugging Face, then works offline.'}
+            </div>
+
+            {enhanceLoading && (
+              <div className="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-3 space-y-2" role="status">
+                <div className="flex items-center justify-between text-xs font-semibold text-blue-900">
+                  <span>{enhanceProgress?.message || 'Loading local AI model…'}</span>
+                  <span>{pct}%</span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-blue-200">
+                  <div className="h-full bg-blue-700 transition-all" style={{ width: `${Math.min(100, pct)}%` }} />
+                </div>
+                {enhanceProgress?.file && <p className="truncate text-[11px] text-blue-800">{enhanceProgress.file}</p>}
+              </div>
+            )}
+
+            {error && <p role="alert" className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</p>}
+
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button type="button" disabled={enhanceLoading} onClick={() => setEnhanceLoadOpen(false)} className="rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-40">
+                Cancel
+              </button>
+              <button type="button" disabled={enhanceLoading} onClick={() => void runLocalEnhancement()} className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50">
+                {enhanceLoading ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                {enhanceLoading ? 'Loading Model…' : (error ? 'Retry Load AI Model' : 'Load AI Model')}
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    })(), document.body)}
 
     {review && createPortal(<div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/50 p-4" role="dialog" aria-modal="true" aria-labelledby="enhance-title">
-      <div className="w-full max-w-3xl rounded-xl bg-white p-5 shadow-2xl"><div className="flex items-center justify-between"><h2 id="enhance-title" className="text-lg font-bold text-slate-900">Review OVH suggestion</h2><button type="button" onClick={() => setReview(null)} aria-label="Cancel" className="rounded p-2 hover:bg-slate-100"><X className="h-4 w-4" /></button></div>
-        <p className="mt-1 text-sm text-slate-500">Compare the original with OVHcloud’s suggestion. Your field changes only if you accept.</p><div className="mt-4 grid gap-4 md:grid-cols-2"><label className="text-xs font-semibold uppercase text-slate-600">Original<textarea readOnly rows={7} value={review.original} className="mt-1 w-full rounded border border-slate-300 p-3 text-sm font-normal normal-case text-slate-800" /></label><label className="text-xs font-semibold uppercase text-slate-600">OVH suggestion<textarea readOnly rows={7} value={review.enhanced} className="mt-1 w-full rounded border border-blue-300 bg-sky-50 p-3 text-sm font-normal normal-case text-slate-800" /></label></div>
-        <p className="mt-3 text-xs text-slate-500">Check that no medical facts or patient-reported details changed.</p><div className="mt-5 flex justify-end gap-2"><button type="button" onClick={() => setReview(null)} className="rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700">Cancel</button><button type="button" onClick={() => { setReview(null); setConsentOpen(true); }} className="rounded-md border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-700">Try Again</button><button type="button" onClick={() => { const el = targetRef.current; if (el) { const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')?.set; setter?.call(el, review.enhanced); el.dispatchEvent(new Event('input', { bubbles: true })); } setReview(null); }} className="rounded-md bg-blue-700 px-3 py-2 text-sm font-semibold text-white">Accept</button></div>
+      <div className="w-full max-w-3xl rounded-xl bg-white p-5 shadow-2xl"><div className="flex items-center justify-between"><h2 id="enhance-title" className="text-lg font-bold text-slate-900">Review Local AI Suggestion</h2><button type="button" onClick={() => setReview(null)} aria-label="Cancel" className="rounded p-2 hover:bg-slate-100"><X className="h-4 w-4" /></button></div>
+        <p className="mt-1 text-sm text-slate-500">Compare the original with the on-device suggestion ({context?.maxCharacters} char PDF capacity). Your field changes only if you click Accept.</p><div className="mt-4 grid gap-4 md:grid-cols-2"><label className="text-xs font-semibold uppercase text-slate-600">Original<textarea readOnly rows={7} value={review.original} className="mt-1 w-full rounded border border-slate-300 p-3 text-sm font-normal normal-case text-slate-800" /></label><label className="text-xs font-semibold uppercase text-slate-600">Enhanced suggestion<textarea readOnly rows={7} value={review.enhanced} className="mt-1 w-full rounded border border-blue-300 bg-sky-50 p-3 text-sm font-normal normal-case text-slate-800" /></label></div>
+        <p className="mt-3 text-xs text-slate-500">Check that no medical facts, numbers, durations, or negations changed.</p><div className="mt-5 flex justify-end gap-2"><button type="button" onClick={() => setReview(null)} className="rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700">Cancel</button><button type="button" onClick={() => { setReview(null); void runLocalEnhancement(); }} className="rounded-md border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-700">Try Again</button><button type="button" onClick={() => { const el = targetRef.current; if (el) { const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')?.set; setter?.call(el, review.enhanced); el.dispatchEvent(new Event('input', { bubbles: true })); } setReview(null); }} className="rounded-md bg-blue-700 px-3 py-2 text-sm font-semibold text-white">Accept</button></div>
       </div></div>, document.body)}
   </>, document.body);
 }

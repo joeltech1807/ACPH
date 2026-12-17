@@ -1,11 +1,13 @@
 import { decodeAudioBlobToFloat32 } from './audioTranscription';
 import {
   ASR_MODEL_PROFILES,
-  type AsrQualityTier,
-  getSavedAsrTier,
+  CHAT_MODEL_PROFILES,
+  COMBINED_PROFILES,
+  getSavedModelProfile,
+  type ModelProfileId,
 } from './assistantModelConfig';
 
-export type AssistantModelName = 'asr';
+export type AssistantModelName = 'asr' | 'chat';
 export interface AssistantModelDiagnostic {
   modelId: string;
   revision: string;
@@ -20,6 +22,7 @@ export interface AssistantModelDiagnostic {
   sessionStatus: string;
   inferenceTestStatus: string;
   errorStack?: string;
+  attemptFailures?: string[];
 }
 export interface AssistantModelProgress {
   model: AssistantModelName;
@@ -28,13 +31,18 @@ export interface AssistantModelProgress {
   loaded?: number;
   total?: number;
   percent?: number;
+  speedBytesPerSec?: number;
+  etaSeconds?: number;
   message?: string;
   diagnostic?: AssistantModelDiagnostic;
+  metrics?: { tokenizationMs?: number; generationMs?: number; modelCallMs?: number };
 }
+
 type Pending = { resolve: (text: string) => void; reject: (error: Error) => void; onProgress?: (progress: AssistantModelProgress) => void };
 let worker: Worker | null = null;
 const pending = new Map<string, Pending>();
 let sequence = 0;
+let chatLoadedInMemory = false;
 
 function getWorker() {
   if (!worker) {
@@ -45,20 +53,24 @@ function getWorker() {
       if (!operation) return;
       if (data.type === 'progress' || data.type === 'status') {
         operation.onProgress?.({
-          model: data.model ?? 'asr',
+          model: data.model,
           status: data.status,
           file: data.file,
           loaded: data.loaded,
           total: data.total,
           percent: data.percent,
+          speedBytesPerSec: data.speedBytesPerSec,
+          etaSeconds: data.etaSeconds,
           message: data.message,
           diagnostic: data.diagnostic,
+          metrics: data.metrics,
         });
       } else if (data.type === 'ready') {
+        if (data.model === 'chat') chatLoadedInMemory = true;
         if (data.diagnostic) {
           operation.onProgress?.({
-            model: 'asr',
-            message: 'Local speech recognition model ready after verified inference check.',
+            model: data.model,
+            message: `${data.model === 'asr' ? 'Speech' : 'Conversational'} model ready after verified inference check.`,
             diagnostic: data.diagnostic,
           });
         }
@@ -70,17 +82,17 @@ function getWorker() {
       } else if (data.type === 'error') {
         if (data.diagnostic) {
           operation.onProgress?.({
-            model: 'asr',
-            message: 'Local speech recognition initialization failed.',
+            model: data.model,
+            message: 'Model initialization failed.',
             diagnostic: data.diagnostic,
           });
         }
-        operation.reject(new Error(data.error || 'Local speech recognition failed.'));
+        operation.reject(new Error(data.error || 'Local assistant model failed.'));
         pending.delete(data.requestId);
       }
     });
     worker.addEventListener('error', (event) => {
-      for (const item of pending.values()) item.reject(new Error(event.message || 'Speech recognition worker stopped unexpectedly.'));
+      for (const item of pending.values()) item.reject(new Error(event.message || 'Assistant worker stopped unexpectedly.'));
       pending.clear();
       worker = null;
     });
@@ -97,12 +109,21 @@ function request(type: string, payload: Record<string, unknown>, onProgress?: (p
 }
 
 export async function loadAssistantModel(
-  _model: AssistantModelName,
+  model: AssistantModelName,
   onProgress?: (progress: AssistantModelProgress) => void,
-  options?: { asrTier?: AsrQualityTier },
+  options?: { profileId?: ModelProfileId },
 ) {
-  const asrProfile = ASR_MODEL_PROFILES[options?.asrTier ?? getSavedAsrTier()];
-  await request('load', { model: 'asr', modelId: asrProfile.id }, onProgress);
+  const profile = COMBINED_PROFILES[options?.profileId ?? getSavedModelProfile()];
+  const asrProfile = ASR_MODEL_PROFILES[profile.asrTier];
+  const chatProfile = CHAT_MODEL_PROFILES[profile.chatTier];
+
+  await request('load', {
+    model,
+    modelId: model === 'asr' ? asrProfile.id : chatProfile.id,
+    fallbackModelId: model === 'chat' ? chatProfile.fallbackId : undefined,
+    englishOnly: model === 'asr' ? asrProfile.englishOnly : undefined,
+    asrDtype: model === 'asr' ? asrProfile.dtype : undefined,
+  }, onProgress);
 }
 
 export async function transcribeAssistantAudio(blob: Blob, onProgress?: (progress: AssistantModelProgress) => void) {
@@ -115,43 +136,70 @@ export async function transcribeAssistantPcm(audio: Float32Array, onProgress?: (
   return request('transcribe', { audio: copy }, onProgress, [copy.buffer]);
 }
 
-export interface GeminiAssistantRequest {
-  transcript: string;
-  activeField: { path: string; label: string } | null;
-  allowedFields: Array<{ path: string; label: string }>;
-  recentTurns: Array<{ role: 'assistant' | 'user'; text: string }>;
-  capacityHint: number;
-  consent: boolean;
+export function isLocalChatModelLoaded(): boolean {
+  return chatLoadedInMemory;
 }
 
-export async function understandWithGemini(payload: GeminiAssistantRequest): Promise<string> {
-  if (!payload.consent) {
-    throw new Error('Explicit user consent is required before sending text to Google Gemini.');
-  }
-  if (!navigator.onLine) {
-    throw new Error('Google Gemini requires an internet connection. Manual entry and local dictation remain available.');
-  }
-  const response = await fetch('/api/gemini-assistant', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(data.error ?? `Gemini request failed (HTTP ${response.status}).`);
-  }
-  return typeof data.text === 'string' ? data.text : '';
+export async function understandAssistantAnswer(prompt: string, onProgress?: (progress: AssistantModelProgress) => void) {
+  return request('understand', { prompt }, onProgress);
 }
 
-export async function getAssistantModelCache(options?: { asrTier?: AsrQualityTier }) {
-  const asrProfile = ASR_MODEL_PROFILES[options?.asrTier ?? getSavedAsrTier()];
-  const result = { asr: false, asrModelId: asrProfile.id };
+export interface LocalEnhanceInput {
+  fieldLabel: string;
+  text: string;
+  boxWidthPt: number;
+  boxHeightPt: number;
+  maxLines: number;
+  maxCharacters: number;
+}
+
+export async function enhanceFieldTextLocally(
+  input: LocalEnhanceInput,
+  onProgress?: (progress: AssistantModelProgress) => void,
+): Promise<string> {
+  const prompt = [
+    'You are a copy editor for an ACPH healing data sheet, not a clinician.',
+    'Fix grammar, spelling, clarity, and remove unnecessary repetition while preserving the writer’s exact meaning, voice, medical facts, durations, numbers, and negations (no, not, never).',
+    'Never invent, diagnose, or add disclaimers or commentary.',
+    `Field: "${input.fieldLabel}" (PDF box ${input.boxWidthPt}x${input.boxHeightPt} pt, ~${input.maxLines} lines, max ${input.maxCharacters} chars).`,
+    'Return ONLY the improved text, with no quotes, no markdown, and no explanation.',
+    `Text:\n${input.text.trim().slice(0, 6000)}`,
+  ].join('\n');
+
+  const maxNewTokens = Math.min(256, Math.max(80, Math.ceil(input.text.length / 2.5) + 40));
+  const raw = await request('enhance', { prompt, maxNewTokens }, onProgress);
+  const cleaned = raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/^["“]|["”]$/g, '')
+    .trim();
+  if (!cleaned) throw new Error('The local AI model returned an empty suggestion. Please try again.');
+  if (cleaned.length > input.maxCharacters) {
+    throw new Error(`The suggestion (${cleaned.length} chars) exceeded this PDF field’s estimated capacity (${input.maxCharacters} chars). Try shorter text.`);
+  }
+  return cleaned;
+}
+
+export async function getAssistantModelCache(options?: { profileId?: ModelProfileId }) {
+  const profile = COMBINED_PROFILES[options?.profileId ?? getSavedModelProfile()];
+  const asrProfile = ASR_MODEL_PROFILES[profile.asrTier];
+  const chatProfile = CHAT_MODEL_PROFILES[profile.chatTier];
+  const result = { asr: false, chat: false, asrModelId: asrProfile.id, chatModelId: chatProfile.id };
   if (typeof caches === 'undefined') return result;
   try {
     const cache = await caches.open('transformers-cache');
     const keys = await cache.keys();
     const urls = keys.map((req) => req.url);
     result.asr = urls.some((url) => url.includes(asrProfile.id) && /\.onnx/i.test(url));
-  } catch { /* cache inspection is only advisory */ }
+    result.chat = urls.some(
+      (url) => (url.includes(chatProfile.id) || (chatProfile.fallbackId ? url.includes(chatProfile.fallbackId) : false)) && /\.onnx/i.test(url),
+    );
+  } catch { /* advisory only */ }
   return result;
+}
+
+/** Clears only Transformers.js model cache; never touches IndexedDB patient records. */
+export async function clearAssistantModelCache(): Promise<void> {
+  if (typeof caches !== 'undefined') {
+    await caches.delete('transformers-cache');
+  }
 }

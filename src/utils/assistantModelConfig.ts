@@ -1,41 +1,135 @@
+export type ModelProfileId = 'lightweight' | 'balanced' | 'high_accuracy';
 export type AsrQualityTier = 'lightweight' | 'balanced' | 'higher_accuracy';
+export type ChatQualityTier = 'standard' | 'higher_accuracy';
 
 export interface AsrModelProfile {
   tier: AsrQualityTier;
   id: string;
   label: string;
   approxSize: string;
+  approxBytes: number;
   languages: string;
+  license: string;
+  englishOnly: boolean;
+  dtype: { encoder_model: string; decoder_model_merged: string };
   description: string;
+  mobileSafe: boolean;
+}
+
+export interface ChatModelProfile {
+  tier: ChatQualityTier;
+  id: string;
+  fallbackId?: string;
+  label: string;
+  approxSize: string;
+  approxBytes: number;
+  license: string;
+  description: string;
+  desktopRecommendedOnly: boolean;
+}
+
+export interface CombinedModelProfile {
+  id: ModelProfileId;
+  label: string;
+  summary: string;
+  asrTier: AsrQualityTier;
+  chatTier: ChatQualityTier;
+  approxTotalSize: string;
   mobileSafe: boolean;
 }
 
 export const ASR_MODEL_PROFILES: Record<AsrQualityTier, AsrModelProfile> = {
   lightweight: {
     tier: 'lightweight',
-    id: 'onnx-community/whisper-base',
-    label: 'Lightweight · Whisper Base',
-    approxSize: '~73 MB',
-    languages: 'Multilingual',
-    description: 'Recommended for mobile and low-memory devices. Multilingual with much higher accuracy than Whisper Tiny.',
+    id: 'onnx-community/moonshine-base-ONNX',
+    label: 'Moonshine Base ONNX',
+    approxSize: '~61 MB',
+    approxBytes: 61 * 1024 * 1024,
+    languages: 'English (variable-length)',
+    license: 'MIT',
+    englishOnly: true,
+    dtype: { encoder_model: 'quantized', decoder_model_merged: 'quantized' },
+    description: 'Fastest local English ASR (~270 ms avg in benchmark, 10/10 semantic accuracy). Ideal for mobile and instant hands-free turns.',
     mobileSafe: true,
   },
   balanced: {
     tier: 'balanced',
-    id: 'onnx-community/distil-small.en',
-    label: 'Balanced · Distil-Whisper Small EN',
-    approxSize: '~164 MB',
-    languages: 'English (166M params)',
-    description: 'Recommended desktop default for English interviews. Fast distilled Whisper Small with strong medical & short-word accuracy.',
-    mobileSafe: false,
+    id: 'onnx-community/whisper-base',
+    label: 'Whisper Base (Multilingual)',
+    approxSize: '~73 MB',
+    approxBytes: 73 * 1024 * 1024,
+    languages: 'Multilingual (Indian English + regional)',
+    license: 'Apache-2.0',
+    englishOnly: false,
+    dtype: { encoder_model: 'q8', decoder_model_merged: 'quantized' },
+    description: 'Balanced multilingual ASR (~1.55 s avg in benchmark, 10/10 semantic accuracy). Strong Indian English & medical terminology support.',
+    mobileSafe: true,
   },
   higher_accuracy: {
     tier: 'higher_accuracy',
-    id: 'onnx-community/whisper-small',
-    label: 'Higher Accuracy · Whisper Small',
-    approxSize: '~237 MB',
-    languages: 'Multilingual',
-    description: 'Highest accuracy for accented, code-switched, or complex medical speech on capable desktops.',
+    id: 'onnx-community/distil-small.en',
+    label: 'Distil-Whisper Small EN',
+    approxSize: '~164 MB',
+    approxBytes: 164 * 1024 * 1024,
+    languages: 'English (166M params)',
+    license: 'MIT',
+    englishOnly: true,
+    dtype: { encoder_model: 'q8', decoder_model_merged: 'quantized' },
+    description: 'High-accuracy 166M-parameter English ASR for capable desktops and WebGPU devices.',
+    mobileSafe: false,
+  },
+};
+
+export const CHAT_MODEL_PROFILES: Record<ChatQualityTier, ChatModelProfile> = {
+  standard: {
+    tier: 'standard',
+    id: 'onnx-community/Qwen3-0.6B-ONNX-OPT',
+    fallbackId: 'onnx-community/Qwen3-0.6B-ONNX',
+    label: 'Qwen3 0.6B Optimised',
+    approxSize: '~339–384 MB',
+    approxBytes: 384 * 1024 * 1024,
+    license: 'Apache-2.0',
+    description: 'Optimised 0.6B ONNX model with /no_think mode. 2× faster and half the download size of unoptimised Q4.',
+    desktopRecommendedOnly: false,
+  },
+  higher_accuracy: {
+    tier: 'higher_accuracy',
+    id: 'onnx-community/Qwen3-1.7B-ONNX',
+    label: 'Qwen3 1.7B ONNX',
+    approxSize: '~1.36–2.05 GB',
+    approxBytes: 1400 * 1024 * 1024,
+    license: 'Apache-2.0',
+    description: 'Larger desktop-only conversational model for complex multi-field extraction and summarisation.',
+    desktopRecommendedOnly: true,
+  },
+};
+
+export const COMBINED_PROFILES: Record<ModelProfileId, CombinedModelProfile> = {
+  lightweight: {
+    id: 'lightweight',
+    label: 'Lightweight (Mobile / Fast)',
+    summary: 'Moonshine Base (~61 MB) + Qwen3 0.6B Opt (~384 MB)',
+    asrTier: 'lightweight',
+    chatTier: 'standard',
+    approxTotalSize: '~400–445 MB',
+    mobileSafe: true,
+  },
+  balanced: {
+    id: 'balanced',
+    label: 'Balanced (Recommended Desktop)',
+    summary: 'Whisper Base (~73 MB) + Qwen3 0.6B Opt (~384 MB)',
+    asrTier: 'balanced',
+    chatTier: 'standard',
+    approxTotalSize: '~412–457 MB',
+    mobileSafe: true,
+  },
+  high_accuracy: {
+    id: 'high_accuracy',
+    label: 'High Accuracy (Capable Desktop)',
+    summary: 'Distil-Whisper Small EN (~164 MB) + Qwen3 1.7B (~1.36+ GB)',
+    asrTier: 'higher_accuracy',
+    chatTier: 'higher_accuracy',
+    approxTotalSize: '~1.5–2.2 GB',
     mobileSafe: false,
   },
 };
@@ -44,7 +138,10 @@ export interface DeviceCapability {
   isMobile: boolean;
   deviceMemoryGb: number | null;
   hardwareConcurrency: number | null;
-  recommendedAsrTier: AsrQualityTier;
+  wasmSupported: boolean;
+  webGpuSupported: boolean;
+  storageAvailableMb: number | null;
+  recommendedProfile: ModelProfileId;
 }
 
 export function detectDeviceCapability(): DeviceCapability {
@@ -58,26 +155,45 @@ export function detectDeviceCapability(): DeviceCapability {
     typeof navigator !== 'undefined' && typeof navigator.hardwareConcurrency === 'number'
       ? navigator.hardwareConcurrency
       : null;
+  const wasmSupported = typeof WebAssembly === 'object';
+  const webGpuSupported = typeof navigator !== 'undefined' && 'gpu' in navigator;
 
-  const capableDesktop = !isMobile && (deviceMemoryGb === null || deviceMemoryGb >= 4);
+  let recommendedProfile: ModelProfileId = 'balanced';
+  if (isMobile || (deviceMemoryGb !== null && deviceMemoryGb <= 4)) {
+    recommendedProfile = 'lightweight';
+  }
+
   return {
     isMobile,
     deviceMemoryGb,
     hardwareConcurrency,
-    recommendedAsrTier: capableDesktop ? 'balanced' : 'lightweight',
+    wasmSupported,
+    webGpuSupported,
+    storageAvailableMb: null,
+    recommendedProfile,
   };
 }
 
-const ASR_TIER_KEY = 'acph_assistant_asr_tier_v2';
-
-export function getSavedAsrTier(): AsrQualityTier {
+export async function estimateStorageAvailableMb(): Promise<number | null> {
   try {
-    const val = localStorage.getItem(ASR_TIER_KEY);
-    if (val === 'lightweight' || val === 'balanced' || val === 'higher_accuracy') return val;
+    const est = await navigator.storage?.estimate?.();
+    if (est?.quota && est.usage !== undefined) {
+      return Math.round((est.quota - est.usage) / (1024 * 1024));
+    }
   } catch { /* ignore */ }
-  return detectDeviceCapability().recommendedAsrTier;
+  return null;
 }
 
-export function saveAsrTier(tier: AsrQualityTier): void {
-  try { localStorage.setItem(ASR_TIER_KEY, tier); } catch { /* ignore */ }
+const PROFILE_KEY = 'acph_local_ai_profile_v3';
+
+export function getSavedModelProfile(): ModelProfileId {
+  try {
+    const val = localStorage.getItem(PROFILE_KEY);
+    if (val === 'lightweight' || val === 'balanced' || val === 'high_accuracy') return val;
+  } catch { /* ignore */ }
+  return detectDeviceCapability().recommendedProfile;
+}
+
+export function saveModelProfile(profile: ModelProfileId): void {
+  try { localStorage.setItem(PROFILE_KEY, profile); } catch { /* ignore */ }
 }

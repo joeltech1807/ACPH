@@ -27,6 +27,7 @@ export interface StructuredAssistantResponse {
 
 export type LocalIntentResolution =
   | { type: 'none' }
+  | { type: 'switch_section'; sectionId: 1 | 2 | 3 | 4 | 5 | 6; reply: string }
   | { type: 'request_field_change'; target: ConversationCandidate }
   | { type: 'inline_correction'; target: ConversationCandidate; value: string; reply: string }
   | { type: 'add_symptom'; target: ConversationCandidate; value: string; reply: string };
@@ -93,7 +94,39 @@ export function detectConversationalIntent(
   const clean = transcript.trim();
   if (!clean) return { type: 'none' };
 
-  // 1. Inline correction of age ("The age I gave earlier was wrong. The patient is sixteen, not seventeen.")
+  // 0. Section switching ("Go back to patient details.", "Add this to the feedback.")
+  if (/\b(?:go back to|switch to|move to|open)\s+(?:patient details|section 1|page 1)\b/i.test(clean)) {
+    return { type: 'switch_section', sectionId: 1, reply: 'Switching back to Patient Details.' };
+  }
+  if (/\b(?:go to|switch to|move to|open)\s+(?:scanning|section 2|page 2)\b/i.test(clean)) {
+    return { type: 'switch_section', sectionId: 2, reply: 'Switching to Scanning Results.' };
+  }
+  if (/\b(?:go to|switch to|add (?:this )?to(?: the)?|open)\s+(?:patient )?feedback\b/i.test(clean)) {
+    return { type: 'switch_section', sectionId: 3, reply: 'Switching to Patient Feedback.' };
+  }
+  if (/\b(?:go to|switch to|open)\s+(?:protocol|section 5)\b/i.test(clean)) {
+    return { type: 'switch_section', sectionId: 5, reply: "Switching to Healer's Protocol Understanding." };
+  }
+  if (/\b(?:go to|switch to|open)\s+(?:additional comments|section 6)\b/i.test(clean)) {
+    return { type: 'switch_section', sectionId: 6, reply: 'Switching to Additional Comments.' };
+  }
+
+  // 1a. Inline correction of patient name ("Actually, the patient's name should be Julian, not Joel.")
+  if (/\bname\b/i.test(clean) && /\b(?:should be|is actually|not\s+\w+|name\s+to\s+)\b/i.test(clean)) {
+    const nameCandidate = allCandidates.find((c) => /patientName$/i.test(c.path));
+    const nameMatch = clean.match(/\bname\b.*?\b(?:should be|is actually|to)\s+([A-Za-z][A-Za-z\s.'-]{0,60}?)(?:,\s*not\b|[.!?]|$)/i);
+    if (nameCandidate && nameMatch?.[1]?.trim()) {
+      const value = nameMatch[1].trim();
+      return {
+        type: 'inline_correction',
+        target: nameCandidate,
+        value,
+        reply: `I've updated the patient's name to ${value}.`,
+      };
+    }
+  }
+
+  // 1b. Inline correction of age ("The age I gave earlier was wrong. The patient is sixteen, not seventeen.")
   if (/\b(?:wrong|mistake|earlier|actually|not\s+\w+)\b/i.test(clean) && /\bage\b/i.test(clean)) {
     const ageCandidate = allCandidates.find((c) => /\.age$/i.test(c.path));
     const isMatch = clean.match(/\b(?:is|am|to)\s+([a-z0-9-]+)(?:[.,!]|(?:\s+years?|\s*,\s*not))/i);
@@ -163,14 +196,15 @@ export function extractNaturalAge(transcript: string): string | null {
   return num >= 0 && num <= 130 ? String(num) : null;
 }
 
-/** Parses either the Part 11 structured JSON schema or the legacy compact JSON schema. */
+/** Parses either the structured JSON schema or the legacy compact JSON schema, stripping <think> tags. */
 export function parseStructuredAssistantResponse(rawText: string): StructuredAssistantResponse {
-  const start = rawText.indexOf('{');
-  const end = rawText.lastIndexOf('}');
+  const cleaned = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
   if (start < 0 || end <= start) {
     throw new Error('The local model returned an unreadable answer. Please try again or type your response.');
   }
-  const parsed = JSON.parse(rawText.slice(start, end + 1)) as Record<string, unknown>;
+  const parsed = JSON.parse(cleaned.slice(start, end + 1)) as Record<string, unknown>;
 
   const rawUpdates = Array.isArray(parsed.field_updates)
     ? parsed.field_updates

@@ -150,30 +150,6 @@ try {
     const page = await context.newPage();
     page.on('pageerror', (err) => console.error('PAGEERROR:', err));
 
-    let geminiCalls = 0;
-    await page.route('**/api/gemini-assistant', async (route) => {
-      const body = route.request().postDataJSON();
-      assert.equal(body?.consent, true, 'Gemini request must include explicit user consent');
-      geminiCalls += 1;
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          model: 'gemini-2.5-flash',
-          text: JSON.stringify({
-            intent: 'update_fields',
-            assistant_message: 'I recorded the lower back pain and symptoms.',
-            field_updates: [
-              { field_id: 'patientSection.medicalConditionDiagnosis', value: 'Severe lower back pain for three months, especially while bending forward and walking for long distances.', source_text: body.transcript, requires_confirmation: false, confidence: 0.95 },
-              { field_id: 'patientSection.symptom1', value: 'Lower back pain when bending forward', source_text: body.transcript, requires_confirmation: false, confidence: 0.95 },
-            ],
-            next_action: 'ask_next_question',
-            needs_clarification: false,
-          }),
-        }),
-      });
-    });
-
     await page.goto('http://127.0.0.1:4173');
     await page.getByRole('button', { name: /New Healing Record/ }).click();
 
@@ -217,7 +193,6 @@ try {
     assert.equal(expandedLayout?.overlapsAddress, false, 'Expanded panel must not overlap address field');
     assert.equal(expandedLayout?.overlapsForm, false, 'Expanded panel must not overlap form section');
 
-    await page.getByRole('checkbox', { name: /External AI Disclosure/i }).check();
     await page.getByRole('button', { name: 'Start Interview' }).click();
 
     async function speakSimulatedAnswer(durationMs = 300) {
@@ -286,12 +261,12 @@ try {
 
     const probe = await page.evaluate(() => window.__hfProbe);
     assert.equal(probe.micRequests, 1, `Expected ONE persistent getUserMedia stream, got ${probe.micRequests}`);
-    assert.equal(geminiCalls, 1, 'Simple fields must bypass Gemini; only long medical description should call Gemini');
+    assert.equal(probe.qwenCalls, 1, 'Simple fields must bypass local LLM; only long medical description should call local LLM');
 
     console.log(JSON.stringify({
       ok: true,
       micRequests: probe.micRequests,
-      geminiCalls,
+      localLlmCalls: probe.qwenCalls,
       utterancesCount: probe.utterances.length,
     }));
   } finally {

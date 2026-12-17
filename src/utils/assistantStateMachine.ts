@@ -14,7 +14,7 @@ export type AssistantState =
   | 'COMPLETED';
 
 export const STATE_LABELS: Record<AssistantState, string> = {
-  IDLE: 'Gemini AI + local speech recognition',
+  IDLE: '100% Free Local Browser AI',
   INITIALISING: 'Initialising assistant...',
   AI_SPEAKING: 'AI Speaking...',
   LISTENING: 'Listening...',
