@@ -494,8 +494,8 @@ export function App() {
           <div
             className={`safe-x mx-auto w-full max-w-[1600px] min-h-[calc(100dvh-5rem)] flex-1 pt-3 pb-24 sm:px-6 md:py-5 md:pb-10 grid grid-cols-[minmax(0,1fr)_auto] gap-3 md:gap-5 items-start ${
               assistantExpanded
-                ? 'md:grid-cols-[220px_minmax(0,1fr)] lg:grid-cols-[230px_minmax(0,1fr)_360px] xl:grid-cols-[260px_minmax(0,1fr)_400px]'
-                : 'md:grid-cols-[220px_minmax(0,1fr)] lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)]'
+                ? 'md:grid-cols-[220px_minmax(0,1fr)] md:grid-rows-[auto_1fr] lg:grid-cols-[230px_minmax(0,1fr)_360px] xl:grid-cols-[260px_minmax(0,1fr)_400px]'
+                : 'md:grid-cols-[220px_minmax(0,1fr)] md:grid-rows-[auto_1fr] lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)]'
             }`}
           >
             {/* Phone toolbar row: Sections drawer button (left) + AI launcher shares this row (right) */}
@@ -522,7 +522,7 @@ export function App() {
               aria-label="Section navigation"
               className={`${
                 mobileNavOpen ? 'translate-x-0 visible' : '-translate-x-full invisible'
-              } fixed inset-y-0 left-0 z-50 w-[min(86vw,320px)] overflow-y-auto bg-slate-50 p-3 shadow-2xl transition-transform duration-200 safe-bottom md:visible md:sticky md:top-20 md:bottom-auto md:z-auto md:w-full md:min-w-0 md:translate-x-0 md:max-h-[calc(100dvh-7.5rem)] md:overflow-y-auto md:bg-transparent md:p-0 md:shadow-none md:transition-none md:col-start-1 md:row-start-1 md:row-span-2 lg:row-span-1`}
+              } fixed inset-y-0 left-0 z-50 w-[min(86vw,320px)] overflow-y-auto bg-slate-50 p-3 shadow-2xl transition-transform duration-200 safe-bottom md:visible md:sticky md:top-20 md:bottom-auto md:z-auto md:w-full md:min-w-0 md:translate-x-0 md:max-h-[calc(100dvh-7.5rem)] md:overflow-y-auto md:bg-transparent md:p-0 md:shadow-none md:transition-none md:col-start-1 md:row-start-1 md:row-span-2`}
               style={mobileNavOpen ? { paddingTop: 'max(0.75rem, env(safe-area-inset-top))' } : undefined}
             >
               <div className="md:hidden mb-2 flex items-center justify-between">

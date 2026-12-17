@@ -150,7 +150,7 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
   const protocolFiles = data.attachments.filter((a) => a.category === 'protocol');
 
   return (
-    <div className="space-y-6">
+    <div className="@container space-y-6">
       {/* Header matching PDF Page 1 */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between border-b border-slate-200 pb-4 gap-2">
         <div className="flex items-center gap-3">
@@ -170,9 +170,9 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
       </div>
 
       {/* A. Patient Information + Address */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 @[760px]:grid-cols-2 gap-5 items-stretch">
         {/* Left Box: Patient Info */}
-        <div className="rounded-lg border border-slate-300 bg-white p-4 space-y-4">
+        <div className="@container/card min-w-0 rounded-lg border border-slate-300 bg-white p-4 space-y-4">
           <div className="border-b border-slate-200 pb-2">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
               Patient Information
@@ -196,8 +196,8 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-            <div className="sm:col-span-3">
+          <div className="grid grid-cols-1 @[300px]/card:grid-cols-2 @[405px]/card:grid-cols-[minmax(64px,0.7fr)_minmax(108px,1fr)_minmax(168px,1.55fr)] gap-3">
+            <div className="min-w-0">
               <label
                 htmlFor="patient-age"
                 className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1"
@@ -210,15 +210,15 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
                 value={data.age}
                 onChange={(e) => updateField('age', e.target.value)}
                 placeholder="Age"
-                className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                className="w-full min-w-0 rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
               />
             </div>
 
-            <div className="sm:col-span-4">
+            <div className="min-w-0">
               <span className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1">
                 Gender
               </span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {(['M', 'F'] as const).map((g) => {
                   const selected = data.gender === g;
                   return (
@@ -227,7 +227,7 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
                       type="button"
                       onClick={() => updateField('gender', selected ? '' : g)}
                       aria-pressed={selected}
-                      className={`flex-1 rounded-md border px-2.5 py-2 text-xs font-semibold transition-colors ${
+                      className={`min-w-0 flex-1 whitespace-nowrap rounded-md border px-2 py-2 text-xs font-semibold transition-colors ${
                         selected
                           ? 'border-blue-700 bg-blue-50 text-blue-800'
                           : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
@@ -240,11 +240,11 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
               </div>
             </div>
 
-            <div className="sm:col-span-5">
+            <div className="min-w-0 @[300px]/card:col-span-2 @[405px]/card:col-span-1">
               <span className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1">
                 Marital Status
               </span>
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1">
                 {(['SINGLE', 'MARRIED', 'OTHERS'] as const).map((ms) => {
                   const selected = data.maritalStatus === ms;
                   return (
@@ -253,7 +253,7 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
                       type="button"
                       onClick={() => updateField('maritalStatus', selected ? '' : ms)}
                       aria-pressed={selected}
-                      className={`flex-1 rounded-md border px-1.5 py-2 text-[11px] font-semibold tracking-tight transition-colors ${
+                      className={`min-w-0 flex-1 whitespace-nowrap rounded-md border px-1.5 py-2 text-[11px] font-semibold tracking-tight transition-colors ${
                         selected
                           ? 'border-blue-700 bg-blue-50 text-blue-800'
                           : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
@@ -284,8 +284,8 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
+          <div className="grid grid-cols-1 @[340px]/card:grid-cols-2 gap-3">
+            <div className="min-w-0">
               <label
                 htmlFor="patient-contact"
                 className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1"
@@ -301,7 +301,7 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
                 className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label
                 htmlFor="patient-occupation"
                 className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1"
@@ -321,7 +321,7 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
         </div>
 
         {/* Right Box: Address */}
-        <div className="rounded-lg border border-slate-300 bg-white p-4 space-y-4 flex flex-col justify-between">
+        <div className="@container/card min-w-0 rounded-lg border border-slate-300 bg-white p-4 space-y-4 flex flex-col justify-between">
           <div className="space-y-4">
             <div className="border-b border-slate-200 pb-2">
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
@@ -364,8 +364,8 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
+          <div className="grid grid-cols-1 @[340px]/card:grid-cols-2 gap-3">
+            <div className="min-w-0">
               <label
                 htmlFor="patient-state"
                 className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1"
@@ -381,7 +381,7 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
                 className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label
                 htmlFor="patient-zip"
                 className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1"
@@ -407,9 +407,9 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
           PATIENT&apos;S CONDITION
         </h3>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="grid grid-cols-1 @[760px]:grid-cols-12 gap-5">
           {/* Medical Condition / Diagnosis */}
-          <div className="lg:col-span-7 rounded-lg border border-slate-300 bg-white p-4 flex flex-col justify-between space-y-3">
+          <div className="@[760px]:col-span-7 min-w-0 rounded-lg border border-slate-300 bg-white p-4 flex flex-col justify-between space-y-3">
             <div>
               <label
                 htmlFor="medical-condition"
@@ -502,7 +502,7 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
           </div>
 
           {/* Symptoms 1-4 */}
-          <div className="lg:col-span-5 rounded-lg border border-slate-300 bg-white p-4 space-y-3">
+          <div className="@[760px]:col-span-5 min-w-0 rounded-lg border border-slate-300 bg-white p-4 space-y-3">
             <div>
               <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-700">
                 Symptoms
@@ -587,7 +587,7 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
         </div>
 
         {/* D. Signature Details */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-slate-200 pt-4 mt-4">
+        <div className="grid grid-cols-1 @[480px]:grid-cols-2 gap-4 border-t border-slate-200 pt-4 mt-4">
           <div>
             <span className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1">
               Patient Signature (Image Upload)
@@ -658,8 +658,8 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
       </div>
 
       {/* E. Healing Details + Book Page Numbers */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-8 rounded-lg border border-slate-300 bg-white p-4 space-y-3">
+      <div className="grid grid-cols-1 @[760px]:grid-cols-12 gap-5">
+        <div className="@[760px]:col-span-8 min-w-0 rounded-lg border border-slate-300 bg-white p-4 space-y-3">
           <div>
             <label
               htmlFor="healing-details"
@@ -744,7 +744,7 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
           </div>
         </div>
 
-        <div className="lg:col-span-4 rounded-lg border border-slate-300 bg-white p-4 space-y-4">
+        <div className="@[760px]:col-span-4 min-w-0 rounded-lg border border-slate-300 bg-white p-4 space-y-4">
           <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 border-b border-slate-200 pb-2">
             Reference Book Page Numbers
           </h4>

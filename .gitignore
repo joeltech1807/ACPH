@@ -10,3 +10,5 @@ analyze-pdf.cjs
 clean-*.png
 diff-page-*.png
 crop.png
+
+test-results/
