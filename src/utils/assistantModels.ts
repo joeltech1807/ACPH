@@ -166,7 +166,7 @@ export async function enhanceFieldTextLocally(
     `Text:\n${input.text.trim().slice(0, 6000)}`,
   ].join('\n');
 
-  const maxNewTokens = Math.min(256, Math.max(80, Math.ceil(input.text.length / 2.5) + 40));
+  const maxNewTokens = Math.min(180, Math.max(48, Math.ceil(input.text.length / 3) + 24));
   const raw = await request('enhance', { prompt, maxNewTokens }, onProgress);
   const cleaned = raw
     .replace(/<think>[\s\S]*?<\/think>/gi, '')

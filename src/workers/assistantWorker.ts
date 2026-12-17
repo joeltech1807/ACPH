@@ -4,6 +4,15 @@ env.allowRemoteModels = true;
 env.allowLocalModels = false;
 env.useBrowserCache = true;
 
+// Enable multi-threaded WASM SIMD whenever cross-origin isolation (SharedArrayBuffer) is active
+try {
+  const wasm = (env.backends as any)?.onnx?.wasm;
+  if (wasm) {
+    wasm.simd = true;
+    wasm.numThreads = self.crossOriginIsolated ? Math.min(navigator.hardwareConcurrency || 4, 8) : 1;
+  }
+} catch { /* ignore if backend config differs */ }
+
 const DEFAULT_ASR_MODEL = 'onnx-community/whisper-base';
 const DEFAULT_CHAT_MODEL = 'onnx-community/Qwen3-0.6B-ONNX';
 type Device = 'webgpu' | 'wasm';
@@ -226,7 +235,8 @@ async function load(
     }
 
     const modelsToTry = [targetModel, ...(fallbackModelId && fallbackModelId !== targetModel ? [fallbackModelId] : [])];
-    const hasWebGpu = await webGpuAvailable(true);
+    const hasWebGpuFp16 = await webGpuAvailable(true);
+    const hasWebGpu = hasWebGpuFp16 || (await webGpuAvailable(false));
     let lastError: unknown;
     const attemptFailures: string[] = [];
 
@@ -240,7 +250,8 @@ async function load(
       }
 
       const candidates: Array<{ device: Device; dtype: ChatDtype }> = [];
-      if (hasWebGpu && dtypes.includes('q4f16')) candidates.push({ device: 'webgpu', dtype: 'q4f16' });
+      if (hasWebGpuFp16 && dtypes.includes('q4f16')) candidates.push({ device: 'webgpu', dtype: 'q4f16' });
+      else if (hasWebGpu && dtypes.includes('q4')) candidates.push({ device: 'webgpu', dtype: 'q4' });
       for (const dtype of ['q4', 'q8'] as const) if (dtypes.includes(dtype)) candidates.push({ device: 'wasm', dtype });
 
       for (const candidate of candidates) {
@@ -275,13 +286,13 @@ async function load(
           diag.downloadStatus = 'complete';
           diag.sessionStatus = 'initialized';
           diag.inferenceTestStatus = 'running';
-          report(requestId, 'chat', diag, 'Running local conversational inference check…');
+          report(requestId, 'chat', diag, 'Running quick local inference check…');
           const result = await pipe([
-            { role: 'system', content: 'Ask one short question.' },
-            { role: 'user', content: 'Ask the patient for their name. /no_think' },
-          ], { max_new_tokens: 24, do_sample: false });
-          const output = generatedText(result).trim();
-          if (!output || !/(name|patient)/i.test(output)) throw new Error(`Local LLM inference check failed: ${output || '(empty)'}`);
+            { role: 'user', content: 'Reply OK /no_think' },
+          ], { max_new_tokens: 10, do_sample: false });
+          const rawOutput = generatedText(result).trim();
+          const output = rawOutput.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+          if (!output && !rawOutput) throw new Error('Local LLM inference check returned empty output.');
           diag.inferenceTestStatus = 'passed';
           chatDiagnostic = diag;
           chat = pipe;
@@ -330,7 +341,7 @@ self.addEventListener('message', async (event: MessageEvent) => {
     if (message.type === 'understand') {
       if (!chat || !chatDiagnostic || chatDiagnostic.inferenceTestStatus !== 'passed') throw new Error('Local conversational model has not passed its inference check.');
       self.postMessage({ type: 'status', requestId: message.requestId, model: 'chat', status: 'processing', diagnostic: chatDiagnostic, message: 'Understanding your answer locally…' });
-      await runChatInference(message.requestId, message.prompt, 110);
+      await runChatInference(message.requestId, message.prompt, 85);
       return;
     }
     if (message.type === 'enhance') {

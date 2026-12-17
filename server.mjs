@@ -37,7 +37,12 @@ const server = createServer(async (req, res) => {
   const isHashedAsset = /[.-][A-Za-z0-9_-]{8,}\.(?:js|mjs|css|woff2?|ttf|png|svg|webp)$/i.test(filePath);
   const isServiceWorker = requested === 'sw.js' || /^workbox-.*\.js$/i.test(requested);
   const cacheControl = isHashedAsset ? 'public, max-age=31536000, immutable' : isServiceWorker || extname(filePath) === '.html' ? 'no-cache, no-store, must-revalidate' : 'public, max-age=0, must-revalidate';
-  res.writeHead(200, { 'content-type': contentTypes[extname(filePath)] ?? 'application/octet-stream', 'cache-control': cacheControl, 'x-acph-build': process.env.ACPH_BUILD_ID || 'static-dist' });
+  const headers = { 'content-type': contentTypes[extname(filePath)] ?? 'application/octet-stream', 'cache-control': cacheControl, 'x-acph-build': process.env.ACPH_BUILD_ID || 'static-dist' };
+  if (extname(filePath) === '.html' || extname(filePath) === '.js' || extname(filePath) === '.mjs') {
+    headers['cross-origin-opener-policy'] = 'same-origin';
+    headers['cross-origin-embedder-policy'] = 'credentialless';
+  }
+  res.writeHead(200, headers);
   res.end(readFileSync(filePath));
 });
 
