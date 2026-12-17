@@ -2,6 +2,7 @@ import React from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { ProtocolRow } from '../../types/healingRecord';
 import { createBlankProtocolRow } from '../../utils/recordFactory';
+import { useIsMobile } from '../../hooks/useMediaQuery';
 
 interface Section5ProtocolUnderstandingProps {
   rows: ProtocolRow[];
@@ -12,6 +13,7 @@ export const Section5ProtocolUnderstanding: React.FC<Section5ProtocolUnderstandi
   rows,
   onChange,
 }) => {
+  const isMobile = useIsMobile();
   const updateCell = (
     rowId: string,
     field: keyof Omit<ProtocolRow, 'id'>,
@@ -43,7 +45,78 @@ export const Section5ProtocolUnderstanding: React.FC<Section5ProtocolUnderstandi
         <p className="mt-0.5 text-xs text-slate-500">ACPH Guidebook – Page 26</p>
       </div>
 
-      {/* Three-column table */}
+      {/* Mobile stacked cards vs. Tablet/Desktop three-column table */}
+      {isMobile ? (
+        <div className="space-y-4">
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs italic text-slate-600 space-y-1 leading-relaxed">
+            <span className="not-italic font-semibold text-slate-500 block text-[10px] uppercase">
+              Instructional Example (Reference Only)
+            </span>
+            <p><strong>Chakra/Reason:</strong> Front &amp; back SP &amp; Liver (suppressed emotions)</p>
+            <p><strong>Cleansing:</strong> LWG (cleansing), LWO (expelling stress)</p>
+            <p><strong>Energising:</strong> LWG, LWB (pain relief), LWV (increase potency)</p>
+          </div>
+          {rows.map((row, idx) => (
+            <div key={row.id} className="rounded-lg border border-slate-300 bg-white p-3 space-y-3 shadow-xs">
+              <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                  Protocol Entry {idx + 1}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => deleteRow(row.id)}
+                  disabled={rows.length <= 1}
+                  title="Delete row"
+                  aria-label={`Delete protocol row ${idx + 1}`}
+                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-30"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Remove
+                </button>
+              </div>
+              <div className="space-y-1">
+                <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-700">
+                  Chakras / Organs / Affected Parts &amp; Reason
+                </label>
+                <textarea
+                  rows={3}
+                  value={row.chakrasOrgansReason}
+                  onChange={(e) => updateCell(row.id, 'chakrasOrgansReason', e.target.value)}
+                  aria-label={`Row ${idx + 1} Chakras / Organs / Affected Parts and Reason`}
+                  placeholder="Enter treated chakra / organ and reason..."
+                  className="w-full rounded border border-slate-300 px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-700">
+                  Cleansing Colors &amp; Properties
+                </label>
+                <textarea
+                  rows={3}
+                  value={row.cleansingColorsProperties}
+                  onChange={(e) => updateCell(row.id, 'cleansingColorsProperties', e.target.value)}
+                  aria-label={`Row ${idx + 1} Cleansing Colors and Properties`}
+                  placeholder="Enter cleansing colors and their properties..."
+                  className="w-full rounded border border-slate-300 px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-700">
+                  Energising Colors &amp; Properties
+                </label>
+                <textarea
+                  rows={3}
+                  value={row.energisingColorsProperties}
+                  onChange={(e) => updateCell(row.id, 'energisingColorsProperties', e.target.value)}
+                  aria-label={`Row ${idx + 1} Energising Colors and Properties`}
+                  placeholder="Enter energising colors and their properties..."
+                  className="w-full rounded border border-slate-300 px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
       <div className="overflow-x-auto rounded-lg border border-slate-300 bg-white">
         <table className="w-full min-w-[820px] border-collapse text-left text-xs">
           <thead>
@@ -140,6 +213,7 @@ export const Section5ProtocolUnderstanding: React.FC<Section5ProtocolUnderstandi
           </tbody>
         </table>
       </div>
+      )}
 
       <button
         type="button"

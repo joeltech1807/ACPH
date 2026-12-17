@@ -1,10 +1,30 @@
 @import "tailwindcss";
 
 @layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
   body {
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     color: #0f172a;
     background-color: #f8fafc;
+    /* Safety net only: real overflow is fixed per component and checked by scripts/validate-responsive.mjs */
+    overflow-x: clip;
+  }
+
+  /* Keep focused fields clear of the sticky header and the bottom status pill. */
+  input,
+  textarea,
+  select {
+    scroll-margin-top: 96px;
+    scroll-margin-bottom: 96px;
+  }
+
+  :focus-visible {
+    outline: 2px solid #1d4ed8;
+    outline-offset: 2px;
   }
 
   /* Keep the data-entry controls visually consistent across all form sections. */
@@ -63,6 +83,60 @@
   td.align-middle {
     vertical-align: middle;
   }
+
+  /* Phones/tablets: 16px inputs stop iOS Safari zooming on focus; 44px touch targets. */
+  @media (max-width: 767px), (pointer: coarse) {
+    input:not([type='checkbox']):not([type='radio']):not([type='range']),
+    textarea,
+    select {
+      font-size: 16px !important;
+      min-height: 44px;
+    }
+
+    button,
+    select,
+    summary,
+    [role='button'] {
+      min-height: 44px;
+      min-width: 44px;
+    }
+
+    button:has(> svg:only-child) {
+      min-width: 44px;
+    }
+
+    input[type='checkbox'],
+    input[type='radio'] {
+      width: 1.35rem;
+      height: 1.35rem;
+    }
+
+    label:has(> input[type='checkbox']),
+    label:has(> input[type='radio']) {
+      min-height: 44px;
+      min-width: 44px;
+      display: inline-flex;
+      align-items: center;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+.safe-bottom {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.safe-x {
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
 }
 
 /* The printable document is also the source DOM for PDF export. */

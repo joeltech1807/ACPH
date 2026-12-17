@@ -7,6 +7,7 @@ import {
   ScanningSheet,
 } from '../../types/healingRecord';
 import { createBlankScanningRow, createBlankScanningSheet } from '../../utils/recordFactory';
+import { useIsMobile } from '../../hooks/useMediaQuery';
 
 interface Section2ScanningResultsProps {
   sheets: ScanningSheet[];
@@ -46,7 +47,7 @@ const ScanningCellSelect: React.FC<ScanningCellSelectProps> = ({
         aria-label={ariaLabel}
         value={value}
         onChange={(e) => onChange(e.target.value as ScanningCode)}
-        className="w-full min-w-[132px] rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+        className="w-full min-w-0 md:min-w-[132px] rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
       >
         <option value="">— Blank —</option>
         {SCANNING_OPTIONS.map((opt) => (
@@ -74,6 +75,7 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
   sheets,
   onChange,
 }) => {
+  const isMobile = useIsMobile();
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
   const safeIdx = Math.min(activeSheetIdx, Math.max(0, sheets.length - 1));
   const currentSheet = sheets[safeIdx];
@@ -242,7 +244,93 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
         </button>
       </div>
 
-      {/* Horizontally scrollable 5-column scanning table */}
+      {/* Mobile stacked cards vs. Tablet/Desktop 5-column scanning table */}
+      {isMobile ? (
+        <div className="space-y-5">
+          {[
+            { title: 'Major Chakras', rows: majorRows, editableName: false },
+            { title: 'Minor Chakras', rows: minorRows, editableName: false },
+            { title: 'Organs & Mini Chakras', rows: organRows, editableName: true },
+          ].map((group) => (
+            <div key={group.title} className="space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 border-b border-slate-200 pb-1">
+                {group.title}
+              </h3>
+              {group.rows.map((row, idx) => (
+                <div key={row.id} className="rounded-lg border border-slate-300 bg-white p-3 space-y-2.5 shadow-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    {group.editableName ? (
+                      <input
+                        type="text"
+                        value={row.name}
+                        onChange={(e) => updateRowField(row.id, 'name', e.target.value)}
+                        placeholder={`Organ / Mini Chakra ${idx + 1}`}
+                        aria-label={`Organ or Mini Chakra ${idx + 1} Name`}
+                        className="w-full min-w-0 rounded border border-slate-300 px-2.5 py-1.5 text-sm font-medium text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                      />
+                    ) : (
+                      <span className="text-sm font-semibold text-slate-900">{row.name}</span>
+                    )}
+                    {group.editableName && organRows.length > 2 && (
+                      <button
+                        type="button"
+                        onClick={() => deleteOrganRow(row.id)}
+                        title="Remove row"
+                        aria-label={`Remove Organ or Mini Chakra ${idx + 1}`}
+                        className="rounded p-1.5 text-red-600 hover:bg-red-50 shrink-0"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2">
+                    <div>
+                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-slate-600 mb-1">
+                        Energy Level – Before Healing
+                      </span>
+                      <ScanningCellSelect
+                        value={row.energyBefore}
+                        ariaLabel={`${row.name || 'Organ/Mini Chakra'} Energy Level Before Healing`}
+                        onChange={(val) => updateRowField(row.id, 'energyBefore', val)}
+                      />
+                    </div>
+                    <div>
+                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-slate-600 mb-1">
+                        Energy Level – After Healing
+                      </span>
+                      <ScanningCellSelect
+                        value={row.energyAfter}
+                        ariaLabel={`${row.name || 'Organ/Mini Chakra'} Energy Level After Healing`}
+                        onChange={(val) => updateRowField(row.id, 'energyAfter', val)}
+                      />
+                    </div>
+                    <div>
+                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-slate-600 mb-1">
+                        Activation Level – Before Healing
+                      </span>
+                      <ScanningCellSelect
+                        value={row.activationBefore}
+                        ariaLabel={`${row.name || 'Organ/Mini Chakra'} Activation Level Before Healing`}
+                        onChange={(val) => updateRowField(row.id, 'activationBefore', val)}
+                      />
+                    </div>
+                    <div>
+                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-slate-600 mb-1">
+                        Activation Level – After Healing
+                      </span>
+                      <ScanningCellSelect
+                        value={row.activationAfter}
+                        ariaLabel={`${row.name || 'Organ/Mini Chakra'} Activation Level After Healing`}
+                        onChange={(val) => updateRowField(row.id, 'activationAfter', val)}
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      ) : (
       <div className="overflow-x-auto rounded-lg border border-slate-300 bg-white shadow-xs">
         <table className="w-full min-w-[880px] border-collapse text-left text-xs">
           <thead>
@@ -367,6 +455,7 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
           </tbody>
         </table>
       </div>
+      )}
 
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <button

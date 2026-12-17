@@ -19,6 +19,7 @@ import {
   matchesSearchQuery,
 } from '../utils/recordFactory';
 import { ConfirmDialog } from './ConfirmDialog';
+import { useIsMobile } from '../hooks/useMediaQuery';
 
 interface DashboardProps {
   records: HealingRecord[];
@@ -43,6 +44,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onShareWhatsApp,
   onDeleteRecord,
 }) => {
+  const isMobile = useIsMobile();
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | RecordStatus>('all');
   const [pendingDelete, setPendingDelete] = useState<HealingRecord | null>(null);
@@ -61,12 +63,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
   }, [records, statusFilter, searchQuery]);
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="min-h-[100dvh] bg-slate-50 pb-20 sm:pb-10">
       {/* Top Navbar */}
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-col sm:flex-row sm:items-center sm:justify-between gap-4 px-4 sm:px-6 py-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-12 flex-col items-center justify-center rounded border border-slate-300 bg-slate-900 text-white">
+      <header className="border-b border-slate-200 bg-white" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+        <div className="safe-x mx-auto flex max-w-7xl flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 sm:px-6 py-3 sm:py-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-10 w-12 shrink-0 flex-col items-center justify-center rounded border border-slate-300 bg-slate-900 text-white">
               <span className="text-xs font-black leading-none">PH</span>
               <span className="text-[6px] font-semibold tracking-wider uppercase mt-0.5 text-slate-200">
                 ACPH
@@ -142,7 +144,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               />
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {(['all', 'draft', 'completed'] as const).map((st) => (
                 <button
                   key={st}
@@ -189,6 +191,51 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   Create First Healing Record
                 </button>
               )}
+            </div>
+          ) : isMobile ? (
+            <div className="divide-y divide-slate-200">
+              {filteredRecords.map((record) => {
+                const progress = getRecordProgress(record);
+                const healingNumbers = extractAllHealingNumbers(record);
+                return (
+                  <div key={record.id} className="p-3.5 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate font-semibold text-slate-900">
+                          {record.patientSection.patientName || 'Untitled Patient'}
+                        </div>
+                        <div className="text-xs text-slate-500 line-clamp-2">
+                          {record.patientSection.medicalConditionDiagnosis || 'No diagnosis entered'}
+                        </div>
+                      </div>
+                      {record.status === 'completed' ? (
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+                          <CheckCircle2 className="h-3 w-3" />
+                          Completed
+                        </span>
+                      ) : (
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                          <Clock className="h-3 w-3" />
+                          Draft
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+                      <span>Sections: {progress.completedCount}/6</span>
+                      {healingNumbers.length > 0 && <span>Healing #: {healingNumbers.join(', ')}</span>}
+                      <span>{new Date(record.updatedAt).toLocaleDateString()}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      <button type="button" onClick={() => onEditRecord(record)} className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"><Edit3 className="h-3.5 w-3.5" />Edit</button>
+                      <button type="button" onClick={() => onPreviewRecord(record)} className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"><Eye className="h-3.5 w-3.5" />Preview</button>
+                      <button type="button" onClick={() => onExportPdf(record)} className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"><Download className="h-3.5 w-3.5" />PDF</button>
+                      <button type="button" onClick={() => onExportDocx(record)} className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"><FileText className="h-3.5 w-3.5" />DOCX</button>
+                      <button type="button" onClick={() => onShareWhatsApp(record)} className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-white px-2.5 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-50"><MessageCircle className="h-3.5 w-3.5" />WhatsApp</button>
+                      <button type="button" onClick={() => setPendingDelete(record)} aria-label={`Delete record ${record.patientSection.patientName || 'Untitled'}`} className="inline-flex items-center justify-center rounded border border-red-200 bg-white p-1.5 text-red-600 hover:bg-red-50"><Trash2 className="h-3.5 w-3.5" /></button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           ) : (
             <div className="overflow-x-auto">

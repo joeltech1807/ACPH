@@ -11,6 +11,10 @@ import {
   MessageCircle,
   Printer,
   Save,
+  Menu,
+  MoreVertical,
+  X,
+  type LucideIcon,
 } from 'lucide-react';
 import {
   HealingRecord,
@@ -45,6 +49,21 @@ import { AcpHVoiceAssistant } from './components/AcpHVoiceAssistant';
 import { PwaControls } from './components/PwaControls';
 
 type ViewMode = 'dashboard' | 'editor' | 'preview';
+type ActionTone = 'neutral' | 'emerald' | 'dark' | 'blue';
+
+const ACTION_TONES: Record<ActionTone, string> = {
+  neutral: 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50',
+  emerald: 'bg-emerald-700 text-white hover:bg-emerald-800',
+  dark: 'bg-slate-900 text-white hover:bg-slate-800',
+  blue: 'bg-blue-700 text-white hover:bg-blue-800',
+};
+
+const ACTION_ICON_TONES: Record<ActionTone, string> = {
+  neutral: 'text-slate-600',
+  emerald: 'text-emerald-700',
+  dark: 'text-slate-900',
+  blue: 'text-blue-700',
+};
 
 export function App() {
   const [view, setView] = useState<ViewMode>('dashboard');
@@ -62,6 +81,28 @@ export function App() {
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
   const [assistantExpanded, setAssistantExpanded] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
+
+  // Escape closes the phone section drawer and the header "More" menu
+  useEffect(() => {
+    if (!mobileNavOpen && !actionsOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMobileNavOpen(false);
+        setActionsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileNavOpen, actionsOpen]);
+
+  // Close the phone drawer automatically if the viewport grows to tablet/desktop
+  useEffect(() => {
+    const mql = window.matchMedia('(min-width: 768px)');
+    const onChange = () => { if (mql.matches) setMobileNavOpen(false); };
+    mql.addEventListener?.('change', onChange);
+    return () => mql.removeEventListener?.('change', onChange);
+  }, []);
 
   const showToast = useCallback((text: string, tone: 'success' | 'error' = 'success') => {
     setToast({ text, tone });
@@ -235,13 +276,26 @@ export function App() {
     [activeRecord]
   );
 
+  // Single source of truth for header actions (inline on wide screens, "More" menu below xl)
+  const editorActions: Array<{ key: string; label: string; icon: LucideIcon; tone: ActionTone; disabled?: boolean; onClick: () => void }> = activeRecord
+    ? [
+        { key: 'clear', label: 'Clear Form', icon: Eraser, tone: 'neutral', onClick: () => setShowClearConfirm(true) },
+        { key: 'save', label: 'Save Draft', icon: Save, tone: 'neutral', onClick: () => void persistRecord('draft') },
+        { key: 'complete', label: 'Mark as Completed', icon: CheckCircle2, tone: 'emerald', onClick: () => void persistRecord('completed') },
+        { key: 'preview', label: 'Preview Before Export', icon: Eye, tone: 'neutral', onClick: () => setView('preview') },
+        { key: 'pdf', label: 'EXPORT AS PDF', icon: Download, tone: 'dark', disabled: isExporting, onClick: () => void handleExportPdf(activeRecord) },
+        { key: 'docx', label: 'EXPORT AS WORD (DOCX)', icon: FileText, tone: 'blue', disabled: isExporting, onClick: () => void handleExportDocx(activeRecord) },
+        { key: 'whatsapp', label: 'WhatsApp', icon: MessageCircle, tone: 'emerald', onClick: () => handleShareWhatsApp(activeRecord) },
+      ]
+    : [];
+
   return (
     <>
       <PwaControls blockUpdate={view === 'editor' && isDirty} />
       {toast && (
         <div
           role="status"
-          className={`no-print fixed bottom-5 right-5 z-50 rounded-lg border px-4 py-3 text-sm font-medium shadow-lg ${
+          className={`no-print fixed bottom-16 right-3 left-3 sm:left-auto sm:right-5 sm:bottom-5 sm:max-w-md z-[85] rounded-lg border px-4 py-3 text-sm font-medium shadow-lg ${
             toast.tone === 'error'
               ? 'border-red-300 bg-red-50 text-red-900'
               : 'border-emerald-300 bg-emerald-50 text-emerald-900'
@@ -266,39 +320,52 @@ export function App() {
       )}
 
       {view === 'preview' && activeRecord && (
-        <div className="min-h-screen bg-slate-100 flex flex-col">
-          <header className="sticky top-0 z-30 border-b border-slate-200 bg-white px-4 py-3 flex items-center gap-3 shadow-sm">
+        <div className="min-h-[100dvh] bg-slate-100 flex flex-col">
+          <header className="sticky top-0 z-30 border-b border-slate-200 bg-white safe-x py-2.5 flex flex-wrap items-center gap-2 shadow-sm" style={{ paddingTop: 'max(0.625rem, env(safe-area-inset-top))' }}>
             <button
+              type="button"
               onClick={() => setView('editor')}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              aria-label="Back to Editor"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Back to Editor
+              <ArrowLeft className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+              <span className="hidden sm:inline">Back to Editor</span>
             </button>
-            <span className="text-sm font-bold text-slate-900 flex-1">
-              Original ACPH Document Preview — {activeRecord.patientSection.patientName || 'New Record'}
+            <span className="min-w-0 truncate text-xs sm:text-sm font-bold text-slate-900 flex-1">
+              <span className="hidden md:inline">Original ACPH Document Preview — </span>
+              {activeRecord.patientSection.patientName || 'New Record'}
             </span>
-            <button
-              disabled={isExporting}
-              onClick={() => void handleExportPdf(activeRecord)}
-              className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Export PDF
-            </button>
-            <button
-              disabled={isExporting}
-              onClick={() => void handleExportDocx(activeRecord)}
-              className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
-            >
-              <FileText className="h-3.5 w-3.5" />
-              Export Word
-            </button>
-            <button type="button" onClick={() => handleShareWhatsApp(activeRecord)} className="inline-flex items-center gap-1.5 rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800">
-              <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={() => void handleExportPdf(activeRecord)}
+                className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>PDF</span>
+              </button>
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={() => void handleExportDocx(activeRecord)}
+                className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                <span>Word</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleShareWhatsApp(activeRecord)}
+                aria-label="Share on WhatsApp"
+                className="inline-flex items-center gap-1.5 rounded-md bg-emerald-700 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">WhatsApp</span>
+              </button>
+            </div>
           </header>
-          <div className="flex-1 p-4 flex justify-center">
+          <div className="flex-1 p-2 sm:p-4 pb-20 flex justify-center overflow-x-auto">
             <div className="w-full max-w-3xl">
               <PdfPreview
                 record={activeRecord}
@@ -311,27 +378,28 @@ export function App() {
       )}
 
       {view === 'editor' && activeRecord && progress && (
-        <div className="min-h-screen bg-slate-50 flex flex-col">
+        <div className="min-h-[100dvh] bg-slate-50 flex flex-col">
           <FloatingTextToolbar />
-          {/* Top sticky action bar */}
-          <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white">
-            <div className="mx-auto flex w-full max-w-[1600px] flex-wrap items-center justify-between gap-2.5 px-4 sm:px-6 py-3">
-              <div className="flex items-center gap-3">
+          {/* Top sticky action bar: full toolbar on wide screens, compact bar + More menu below xl */}
+          <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+            <div className="safe-x mx-auto flex w-full max-w-[1600px] items-center justify-between gap-2 py-2 sm:px-6 md:py-3">
+              <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
                 <button
                   type="button"
                   onClick={handleBackToDashboard}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  aria-label="Back to Dashboard"
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:px-3"
                 >
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  Back to Dashboard
+                  <ArrowLeft className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                  <span className="hidden sm:inline">Back to Dashboard</span>
                 </button>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-bold text-slate-900">
+                <div className="min-w-0 flex-1">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="truncate text-sm font-bold text-slate-900">
                       {activeRecord.patientSection.patientName || 'New Healing Record'}
                     </span>
                     <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase ${
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase ${
                         activeRecord.status === 'completed'
                           ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
                           : 'bg-amber-50 text-amber-800 border border-amber-200'
@@ -340,103 +408,134 @@ export function App() {
                       {activeRecord.status}
                     </span>
                     {isDirty && (
-                      <span className="text-[11px] font-medium text-amber-700">
+                      <span className="hidden shrink-0 text-[11px] font-medium text-amber-700 sm:inline">
                         • Unsaved changes
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-slate-500">
-                    ACPH Healing Data Management System · {progress.completedCount} of 6 sections
-                    populated
+                  <p className="truncate text-xs text-slate-500">
+                    {isDirty && <span className="font-medium text-amber-700 sm:hidden">Unsaved · </span>}
+                    <span className="hidden sm:inline">ACPH Healing Data Management System · </span>
+                    {progress.completedCount} of 6 sections populated
                   </p>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowClearConfirm(true)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  <Eraser className="h-3.5 w-3.5" />
-                  Clear Form
-                </button>
+              {/* Wide screens: every action visible */}
+              <div className="hidden xl:flex flex-wrap items-center gap-2">
+                {editorActions.map((action) => (
+                  <button
+                    key={action.key}
+                    type="button"
+                    disabled={action.disabled}
+                    onClick={action.onClick}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${ACTION_TONES[action.tone]}`}
+                  >
+                    <action.icon className="h-3.5 w-3.5" />
+                    {action.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Phones, tablets, small laptops: Save + More menu */}
+              <div className="relative flex shrink-0 items-center gap-1.5 xl:hidden">
                 <button
                   type="button"
                   onClick={() => void persistRecord('draft')}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                  aria-label="Save Draft"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 sm:px-3"
                 >
-                  <Save className="h-3.5 w-3.5" />
-                  Save Draft
+                  <Save className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                  <span className="hidden sm:inline">Save Draft</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => void persistRecord('completed')}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+                  onClick={() => setActionsOpen((v) => !v)}
+                  aria-haspopup="menu"
+                  aria-expanded={actionsOpen}
+                  aria-label="More actions: export, share, complete"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-md bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 sm:px-3"
                 >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  Mark as Completed
+                  <MoreVertical className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                  <span className="hidden sm:inline">Export &amp; More</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setView('preview')}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-                >
-                  <Eye className="h-3.5 w-3.5" />
-                  Preview Before Export
-                </button>
-                <button
-                  type="button"
-                  disabled={isExporting}
-                  onClick={() => void handleExportPdf(activeRecord)}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  EXPORT AS PDF
-                </button>
-                <button
-                  type="button"
-                  disabled={isExporting}
-                  onClick={() => void handleExportDocx(activeRecord)}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  EXPORT AS WORD (DOCX)
-                </button>
-                <button type="button" onClick={() => handleShareWhatsApp(activeRecord)} className="inline-flex items-center gap-1.5 rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800">
-                  <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
-                </button>
+                {actionsOpen && (
+                  <>
+                    <div className="fixed inset-0 z-40" aria-hidden="true" onClick={() => setActionsOpen(false)} />
+                    <div
+                      role="menu"
+                      aria-label="Record actions"
+                      className="absolute right-0 top-full z-50 mt-2 w-[min(18rem,calc(100vw-1.5rem))] overflow-hidden rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl"
+                    >
+                      {editorActions.map((action) => (
+                        <button
+                          key={action.key}
+                          type="button"
+                          role="menuitem"
+                          disabled={action.disabled}
+                          onClick={() => {
+                            setActionsOpen(false);
+                            action.onClick();
+                          }}
+                          className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+                        >
+                          <action.icon className={`h-4 w-4 shrink-0 ${ACTION_ICON_TONES[action.tone]}`} />
+                          {action.label}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           </header>
 
           {/* Main Editor Workspace: Responsive CSS Grid (Sidebar + Document + Top-Right AI Assistant) */}
           <div
-            className={`mx-auto w-full max-w-[1600px] flex-1 px-4 sm:px-6 py-5 grid grid-cols-1 gap-5 items-start ${
+            className={`safe-x mx-auto w-full max-w-[1600px] min-h-[calc(100dvh-5rem)] flex-1 pt-3 pb-24 sm:px-6 md:py-5 md:pb-10 grid grid-cols-[minmax(0,1fr)_auto] gap-3 md:gap-5 items-start ${
               assistantExpanded
                 ? 'md:grid-cols-[220px_minmax(0,1fr)] lg:grid-cols-[230px_minmax(0,1fr)_360px] xl:grid-cols-[260px_minmax(0,1fr)_400px]'
                 : 'md:grid-cols-[220px_minmax(0,1fr)] lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)]'
             }`}
           >
-            {/* Mobile Collapsible Section Drawer Toggle */}
-            <div className="md:hidden flex items-center justify-between gap-2 w-full order-1">
+            {/* Phone toolbar row: Sections drawer button (left) + AI launcher shares this row (right) */}
+            <div className="md:hidden col-start-1 row-start-1 flex min-w-0 items-center">
               <button
                 type="button"
-                onClick={() => setMobileNavOpen((v) => !v)}
+                onClick={() => setMobileNavOpen(true)}
                 aria-expanded={mobileNavOpen}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 shadow-xs"
+                aria-controls="acph-section-drawer"
+                className="inline-flex min-w-0 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 shadow-xs"
               >
-                <span>Sections ({progress.completedCount}/6)</span>
-                <span className="text-slate-500">{mobileNavOpen ? '▲' : '▼'}</span>
+                <Menu className="h-4 w-4 shrink-0" />
+                <span className="truncate">Sections ({progress.completedCount}/6) · {activeSection}. {SECTIONS.find((s) => s.id === activeSection)?.shortTitle}</span>
               </button>
             </div>
 
-            {/* Left Column: 6-Section Sidebar Navigation */}
+            {mobileNavOpen && (
+              <div className="md:hidden fixed inset-0 z-40 bg-slate-950/40" aria-hidden="true" onClick={() => setMobileNavOpen(false)} />
+            )}
+
+            {/* Left Column: 6-Section Sidebar Navigation (off-canvas drawer on phones) */}
             <aside
+              id="acph-section-drawer"
+              aria-label="Section navigation"
               className={`${
-                mobileNavOpen ? 'block' : 'hidden'
-              } md:block w-full min-w-0 order-2 md:order-none md:col-start-1 md:row-start-1 md:row-span-2 lg:row-span-1 md:sticky md:top-28 xl:top-20`}
+                mobileNavOpen ? 'translate-x-0 visible' : '-translate-x-full invisible'
+              } fixed inset-y-0 left-0 z-50 w-[min(86vw,320px)] overflow-y-auto bg-slate-50 p-3 shadow-2xl transition-transform duration-200 safe-bottom md:visible md:sticky md:top-20 md:bottom-auto md:z-auto md:w-full md:min-w-0 md:translate-x-0 md:max-h-[calc(100dvh-7.5rem)] md:overflow-y-auto md:bg-transparent md:p-0 md:shadow-none md:transition-none md:col-start-1 md:row-start-1 md:row-span-2 lg:row-span-1`}
+              style={mobileNavOpen ? { paddingTop: 'max(0.75rem, env(safe-area-inset-top))' } : undefined}
             >
+              <div className="md:hidden mb-2 flex items-center justify-between">
+                <span className="text-sm font-bold text-slate-900">ACPH Form Sections</span>
+                <button
+                  type="button"
+                  onClick={() => setMobileNavOpen(false)}
+                  aria-label="Close sections menu"
+                  className="inline-flex items-center justify-center rounded-md border border-slate-300 bg-white p-2 text-slate-700"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
               <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
                 <div>
                   <div className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1.5">
@@ -502,11 +601,11 @@ export function App() {
 
             {/* Main ACPH Document Column */}
             <section
-              className={`w-full min-w-0 max-w-5xl mx-auto space-y-5 order-4 md:order-none md:col-start-2 ${
+              className={`w-full min-w-0 max-w-5xl mx-auto space-y-3 md:space-y-5 col-span-2 row-start-2 md:col-span-1 md:col-start-2 ${
                 assistantExpanded ? 'md:row-start-2 lg:row-start-1' : 'md:row-start-2'
               }`}
             >
-              <div className="rounded-lg border border-slate-200 bg-white p-5 sm:p-6 shadow-xs">
+              <div className="rounded-lg border border-slate-200 bg-white p-3 sm:p-6 shadow-xs">
                 {activeSection === 1 && (
                   <Section1PatientDetails
                     recordId={activeRecord.id}
@@ -565,22 +664,22 @@ export function App() {
               </div>
 
               {/* Section Footer Navigation & Quick Save */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-5 py-3">
+              <div className="grid grid-cols-2 items-center gap-2 rounded-lg border border-slate-200 bg-white p-3 sm:flex sm:flex-wrap sm:justify-between sm:gap-3 sm:px-5">
                 <button
                   type="button"
                   disabled={activeSection === 1}
                   onClick={() => setActiveSection((s) => Math.max(1, s - 1) as SectionId)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" />
-                  Previous Section
+                  Previous<span className="hidden sm:inline">&nbsp;Section</span>
                 </button>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="contents sm:flex sm:flex-wrap sm:items-center sm:gap-2">
                   <button
                     type="button"
                     onClick={() => void persistRecord('draft')}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                    className="order-3 col-span-2 inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 sm:order-none"
                   >
                     <Save className="h-3.5 w-3.5" />
                     Save Draft
@@ -590,7 +689,7 @@ export function App() {
                     <button
                       type="button"
                       onClick={() => void persistRecord('completed')}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                      className="inline-flex items-center justify-center gap-1.5 rounded-md bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" />
                       Save &amp; Complete
@@ -599,9 +698,9 @@ export function App() {
                     <button
                       type="button"
                       onClick={() => setActiveSection((s) => Math.min(6, s + 1) as SectionId)}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+                      className="inline-flex items-center justify-center gap-1.5 rounded-md bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800"
                     >
-                      Next Section
+                      Next<span className="hidden sm:inline">&nbsp;Section</span>
                       <ChevronRight className="h-3.5 w-3.5" />
                     </button>
                   )}
@@ -613,8 +712,8 @@ export function App() {
             <div
               className={
                 assistantExpanded
-                  ? 'w-full min-w-0 order-3 md:order-none md:col-start-2 md:row-start-1 lg:col-start-3 lg:row-start-1 lg:sticky lg:top-24 xl:top-20'
-                  : 'w-full flex justify-end order-3 md:order-none md:col-start-2 md:row-start-1'
+                  ? 'col-start-2 row-start-1 min-w-0 md:col-start-2 md:row-start-1 md:w-full lg:col-start-3 lg:row-start-1 lg:sticky lg:top-20'
+                  : 'col-start-2 row-start-1 flex justify-end md:w-full md:col-start-2 md:row-start-1'
               }
             >
               <AcpHVoiceAssistant

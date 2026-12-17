@@ -2,6 +2,7 @@ import React from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { FeedbackRatingEntry, FeedbackSheet } from '../../types/healingRecord';
 import { createBlankFeedbackEntry } from '../../utils/recordFactory';
+import { useIsMobile } from '../../hooks/useMediaQuery';
 
 interface FeedbackSheetEditorProps {
   sheet: FeedbackSheet;
@@ -18,6 +19,7 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
   subtitleTag,
   onChange,
 }) => {
+  const isMobile = useIsMobile();
   const updateSymptomName = (idx: 0 | 1 | 2 | 3, value: string) => {
     const nextNames = [...sheet.symptomNames] as [string, string, string, string];
     nextNames[idx] = value;
@@ -108,8 +110,111 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
         </div>
       </div>
 
-      {/* Quantitative Rating Table */}
+      {/* Quantitative Rating: stacked cards on mobile, table on tablet/desktop */}
       <div className="space-y-3">
+        {isMobile ? (
+          <div className="space-y-4">
+            <div className="rounded-lg border border-slate-300 bg-slate-50 p-3 space-y-2.5">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                Symptoms Tracked (Scale 0–10)
+              </p>
+              <div className="grid grid-cols-1 gap-2">
+                {([0, 1, 2, 3] as const).map((idx) => (
+                  <div key={idx}>
+                    <label
+                      htmlFor={`symptom-col-${sheet.id}-${idx}`}
+                      className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1"
+                    >
+                      Symptom Name {idx + 1}
+                    </label>
+                    <input
+                      id={`symptom-col-${sheet.id}-${idx}`}
+                      type="text"
+                      value={sheet.symptomNames[idx]}
+                      onChange={(e) => updateSymptomName(idx, e.target.value)}
+                      placeholder={`Enter symptom ${idx + 1}`}
+                      className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {sheet.entries.map((entry, rowIdx) => (
+              <div key={entry.id} className="rounded-lg border border-slate-300 bg-white p-3 space-y-3 shadow-xs">
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                    Healing Entry {rowIdx + 1}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => deleteEntry(entry.id)}
+                    disabled={sheet.entries.length <= 1}
+                    title="Delete healing entry"
+                    aria-label={`Delete healing entry ${rowIdx + 1}`}
+                    className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-30"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Remove
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">
+                      Healing No.
+                    </label>
+                    <input
+                      type="text"
+                      value={entry.healingNo}
+                      onChange={(e) =>
+                        updateEntry(entry.id, (prev) => ({ ...prev, healingNo: e.target.value }))
+                      }
+                      aria-label={`Row ${rowIdx + 1} Healing No`}
+                      placeholder="#"
+                      className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">
+                      Healing Date
+                    </label>
+                    <input
+                      type="date"
+                      value={entry.healingDate}
+                      onChange={(e) =>
+                        updateEntry(entry.id, (prev) => ({ ...prev, healingDate: e.target.value }))
+                      }
+                      aria-label={`Row ${rowIdx + 1} Healing Date`}
+                      className="w-full rounded border border-slate-300 px-2 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {([0, 1, 2, 3] as const).map((colIdx) => (
+                    <div key={colIdx}>
+                      <label className="block truncate text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">
+                        {sheet.symptomNames[colIdx]?.trim() || `Symptom ${colIdx + 1}`}
+                      </label>
+                      <select
+                        value={entry.scales[colIdx]}
+                        onChange={(e) => updateEntryScale(entry.id, colIdx, e.target.value)}
+                        aria-label={`Row ${rowIdx + 1} Symptom ${colIdx + 1} Scale 0 to 10`}
+                        className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                      >
+                        <option value="">— (0–10)</option>
+                        {SCALE_VALUES.map((num) => (
+                          <option key={num} value={num}>
+                            {num}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
         <div className="overflow-x-auto rounded-lg border border-slate-300 bg-white">
           <table className="w-full min-w-[780px] border-collapse text-left text-xs">
             <thead>
@@ -208,6 +313,7 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
             </tbody>
           </table>
         </div>
+        )}
 
         <button
           type="button"

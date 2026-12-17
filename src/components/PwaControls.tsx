@@ -88,6 +88,12 @@ export function PwaControls({ blockUpdate }: PwaControlsProps) {
     };
   }, []);
 
+  useEffect(() => {
+    if (!offlineReady || needRefresh) return;
+    const t = window.setTimeout(() => setOfflineReady(false), 4500);
+    return () => window.clearTimeout(t);
+  }, [offlineReady, needRefresh]);
+
   const install = async () => {
     if (!installPrompt) {
       setInstallHelp(true);
@@ -110,17 +116,20 @@ export function PwaControls({ blockUpdate }: PwaControlsProps) {
 
   return (
     <>
-      <div className="no-print fixed bottom-3 left-3 z-[70] flex max-w-[calc(100vw-24px)] flex-col gap-1 rounded-lg border border-slate-200 bg-white/95 p-2 shadow-lg backdrop-blur sm:flex-row sm:items-center">
-        <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[11px] font-semibold ${online ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900'}`} role="status" aria-live="polite">
-          {online ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
+      <div
+        className="no-print fixed bottom-2 left-2 z-[60] flex max-w-[calc(100vw-16px)] items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-2.5 py-1 shadow-md backdrop-blur sm:bottom-3 sm:left-3 sm:rounded-lg sm:p-2"
+        style={{ bottom: 'max(0.5rem, env(safe-area-inset-bottom))', left: 'max(0.5rem, env(safe-area-inset-left))' }}
+      >
+        <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${online ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900'}`} role="status" aria-live="polite">
+          {online ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
           {online ? 'Online' : 'Offline'}
         </span>
         {online
-          ? <span className="px-1 text-[11px] text-slate-600">Records stay on this device.</span>
-          : <span className="max-w-[260px] px-1 text-[11px] leading-4 text-slate-700">Local records, PDF/DOCX, and cached local AI work offline. WhatsApp needs internet.</span>}
+          ? <span className="hidden sm:inline px-1 text-[11px] text-slate-600">Records stay on this device.</span>
+          : <span className="max-w-[200px] sm:max-w-[260px] truncate sm:whitespace-normal px-1 text-[11px] leading-4 text-slate-700">Cached offline mode</span>}
         {installed
-          ? <span className="inline-flex items-center gap-1 px-2 text-[11px] font-semibold text-slate-600"><Download className="h-3.5 w-3.5" />Installed</span>
-          : <button type="button" onClick={() => void install()} className="inline-flex shrink-0 items-center justify-center gap-1 rounded-md bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800"><Download className="h-3.5 w-3.5" />Install App</button>}
+          ? <span className="hidden sm:inline-flex items-center gap-1 px-2 text-[11px] font-semibold text-slate-600"><Download className="h-3.5 w-3.5" />Installed</span>
+          : <button type="button" onClick={() => void install()} className="inline-flex shrink-0 items-center justify-center gap-1 rounded-full sm:rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800"><Download className="h-3 w-3 sm:h-3.5 sm:w-3.5" /><span>Install</span><span className="hidden sm:inline"> App</span></button>}
       </div>
 
       {(needRefresh || offlineReady) && (

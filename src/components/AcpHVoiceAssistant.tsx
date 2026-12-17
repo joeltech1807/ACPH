@@ -1151,27 +1151,31 @@ export function AcpHVoiceAssistant({
             setOpen(true);
             setMinimized(false);
           }}
-          className="inline-flex items-center gap-2.5 rounded-lg border border-blue-200 bg-white px-3.5 py-2 text-left text-blue-900 shadow-xs transition hover:border-blue-300 hover:bg-sky-50/60"
+          className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-blue-200 bg-white px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-left text-blue-900 shadow-xs transition hover:border-blue-300 hover:bg-sky-50/60"
           aria-label="Open AI Assistant"
         >
-          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-sky-50 text-blue-700">
+          <span className="grid h-7 w-7 sm:h-8 sm:w-8 shrink-0 place-items-center rounded-lg bg-sky-50 text-blue-700">
             <Bot className="h-4 w-4" />
           </span>
           <span className="min-w-0">
-            <span className="block text-xs font-bold text-slate-900">AI Assistant – Fill My Form</span>
-            <span className="block text-[10px] text-slate-500">
+            <span className="block text-xs font-bold text-slate-900 sm:hidden">AI Fill</span>
+            <span className="hidden sm:block text-xs font-bold text-slate-900">AI Assistant – Fill My Form</span>
+            <span className="hidden sm:block text-[10px] text-slate-500">
               100% Free Local Voice AI
             </span>
           </span>
-          <ChevronRight className="h-4 w-4 shrink-0 text-blue-600" />
+          <ChevronRight className="hidden sm:block h-4 w-4 shrink-0 text-blue-600" />
         </button>
       )}
 
       {open && (
         <aside
-          className={`flex w-full flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm transition-all duration-200 ${
-            minimized ? 'h-auto' : 'h-[min(62dvh,520px)] lg:h-[min(80vh,700px)]'
+          className={`flex flex-col overflow-hidden bg-white transition-all duration-200 ${
+            minimized
+              ? 'w-full h-auto rounded-lg border border-slate-200 shadow-sm'
+              : 'fixed inset-0 z-[70] h-[100dvh] w-full rounded-none border-0 shadow-2xl md:static md:inset-auto md:z-auto md:h-[min(62dvh,520px)] md:rounded-lg md:border md:border-slate-200 md:shadow-sm lg:h-[min(80dvh,700px)]'
           }`}
+          style={!minimized ? { paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' } : undefined}
           aria-label="ACPH AI Assistant"
         >
           <header className="shrink-0 flex items-center gap-2.5 border-b border-slate-200 bg-sky-50 px-3.5 py-2.5">

@@ -82,7 +82,7 @@ export const PdfPreview: React.FC<Props> = ({ record, activePage = 1, onPageChan
 
   return (
     <div className="flex w-full flex-col items-center gap-3">
-      <div className="flex w-full max-w-3xl items-center gap-3 rounded-lg border border-gray-200 bg-white px-4 py-2 shadow-sm">
+      <div className="flex w-full max-w-3xl flex-wrap items-center justify-between gap-2 sm:gap-3 rounded-lg border border-gray-200 bg-white px-3 sm:px-4 py-2 shadow-sm">
         <button type="button" onClick={() => changePage(activePage - 1)} disabled={activePage <= 1} className="rounded border px-3 py-1 text-sm disabled:opacity-40">← Prev</button>
         <span className="flex-1 text-center text-sm">Page {activePage} of {pageCount}</span>
         <button type="button" onClick={() => changePage(activePage + 1)} disabled={activePage >= pageCount} className="rounded border px-3 py-1 text-sm disabled:opacity-40">Next →</button>
