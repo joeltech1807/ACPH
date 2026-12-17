@@ -250,7 +250,7 @@ export function AcpHVoiceAssistant({
   const [undoEntries, setUndoEntries] = useState<ProposedEdit[]>([]);
   const [textInput, setTextInput] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [silenceThresholdMs, setSilenceThresholdMs] = useState(1800);
+  const [silenceThresholdMs, setSilenceThresholdMs] = useState(1100);
   const [maxAnswerDurationMs, setMaxAnswerDurationMs] = useState(45000);
   const [postSpeechDelayMs, setPostSpeechDelayMs] = useState(DEFAULT_POST_SPEECH_DELAY_MS);
   const [waveformBars, setWaveformBars] = useState<number[]>(() => new Array(14).fill(0.08));
@@ -269,7 +269,7 @@ export function AcpHVoiceAssistant({
   const autoListenTimerRef = useRef<number | null>(null);
   const speechWatchdogRef = useRef<number | null>(null);
   const speechPollRef = useRef<number | null>(null);
-  const vadRef = useRef(new VoiceActivityDetector({ silenceThresholdMs: 1800, maxAnswerDurationMs: 45000 }));
+  const vadRef = useRef(new VoiceActivityDetector({ silenceThresholdMs: 1100, maxAnswerDurationMs: 45000 }));
   const isSpeakingRef = useRef(false);
   const manualTypingRef = useRef(false);
   const stateRef = useRef<AssistantState>('IDLE');
@@ -929,6 +929,35 @@ export function AcpHVoiceAssistant({
       `Field: ${active?.path ?? 'none'}. Allowed: ${JSON.stringify(allowedPaths)}.`,
       `Answer: ${clean.slice(0, 2000)}`,
     ].join('\n');
+    const isFreeTextDirectField = Boolean(
+      active &&
+      /medicalConditionDiagnosis|symptom\d|healingDetails|feedback|additionalComments|chakrasOrgansReason|cleansingColorsProperties|energisingColorsProperties/i.test(active.path) &&
+      !/\b(?:actually|instead|change|correct|update|go to|skip to|switch to|wait)\b/i.test(clean) &&
+      !/\b(?:my|the|his|her)?\s*(?:name|age|gender|marital|email|phone|whatsapp|occupation|address|city|state|pincode)\s+is\b/i.test(clean) &&
+      !/[?]/.test(clean)
+    );
+
+    const applyDirectFreeTextFallback = () => {
+      if (!active) return false;
+      const directVal = validateValue(active, clean.slice(0, capacityHint).trim(), clean);
+      if (!directVal) return false;
+      fieldAttemptsRef.current.delete(active.path);
+      pendingClarificationRef.current = null;
+      const current = String(getAtPath(latestRecordRef.current, active.path) ?? '');
+      const override = correctionPathRef.current === active.path;
+      const predicted = applyUpdates([{ path: active.path, value: directVal, source: clean, label: active.label, before: current, override }]);
+      if (override) correctionPathRef.current = null;
+      askNext(predicted, latestSectionRef.current);
+      activeTimingRef.current = null;
+      return true;
+    };
+
+    // If the local LLM is still warming up in the background on a direct free-text answer,
+    // record the user's exact spoken words immediately (< 1 ms) so the interview stays at 1–2s per turn.
+    if (isFreeTextDirectField && !modelReadyRef.current.chat && applyDirectFreeTextFallback()) {
+      return;
+    }
+
     let slowTimer: number | null = null;
     try {
       if (!modelReadyRef.current.chat) {
@@ -951,8 +980,17 @@ export function AcpHVoiceAssistant({
       }, 8000);
       slowTimerRef.current = slowTimer;
       const inferenceStarted = performance.now();
-      const raw = await understandAssistantAnswer(prompt, updateProgress);
+      const raw = isFreeTextDirectField
+        ? await Promise.race([
+            understandAssistantAnswer(prompt, updateProgress),
+            new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2000)),
+          ])
+        : await understandAssistantAnswer(prompt, updateProgress);
       if (answerOperationRef.current !== operationId) return;
+      if (raw === null && applyDirectFreeTextFallback()) {
+        return;
+      }
+      if (raw === null) throw new Error('Local AI took too long to respond.');
       const localLlmMs = performance.now() - inferenceStarted;
       const response = parseStructuredAssistantResponse(raw);
       const validated: ProposedEdit[] = [];

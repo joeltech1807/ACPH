@@ -330,9 +330,17 @@ self.addEventListener('message', async (event: MessageEvent) => {
     if (message.type === 'transcribe') {
       if (!asr) throw new Error('Speech recognition model is not ready.');
       self.postMessage({ type: 'status', requestId: message.requestId, model: 'asr', status: 'processing', message: 'Transcribing locally…' });
+      const isLongClip = message.audio && message.audio.length > 28 * 16000;
       const result = await asr(message.audio, {
         ...(loadedAsrEnglishOnly ? {} : { language: 'english', task: 'transcribe' }),
-        ...(loadedAsrModelId?.includes('moonshine') ? {} : { chunk_length_s: 30, stride_length_s: 5, do_sample: false, num_beams: 1, no_repeat_ngram_size: 3 }),
+        ...(loadedAsrModelId?.includes('moonshine')
+          ? {}
+          : {
+              ...(isLongClip ? { chunk_length_s: 30, stride_length_s: 5 } : {}),
+              do_sample: false,
+              num_beams: 1,
+              no_repeat_ngram_size: 3,
+            }),
         return_timestamps: false,
       });
       self.postMessage({ type: 'result', requestId: message.requestId, text: Array.isArray(result) ? result.map((part: any) => part.text ?? '').join(' ').trim() : result.text ?? '' });

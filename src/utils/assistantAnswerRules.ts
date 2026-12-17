@@ -2,10 +2,14 @@ export type AnswerTarget = { path: string; key: string; label: string };
 
 const SIMPLE_KEYS = new Set([
   'patientname', 'age', 'gender', 'maritalstatus', 'email', 'contactwhatsapp',
-  'city', 'state', 'zippincode', 'healingnumber', 'healingno', 'totalnoofhealings',
+  'occupation', 'addressline1and2', 'city', 'state', 'zippincode',
+  'healingnumber', 'healingno', 'totalnoofhealings',
   'ishealingstillcontinued', 'healingdate', 'lasthealingdate', 'lastfeedbackdate',
-  'declarationdate', 'date',
+  'declarationdate', 'date', 'healersname', 'healername', 'signatureofpatient',
+  'bookpagenumbers',
 ]);
+
+const SHORT_SYMPTOM_KEYS = new Set(['symptom1', 'symptom2', 'symptom3', 'symptom4']);
 
 function stripPrefix(value: string, patterns: RegExp[]) {
   let result = value.trim().replace(/^['“”"]|['“”"]$/g, '').trim();
@@ -118,10 +122,13 @@ export function extractDeterministicAnswer(target: AnswerTarget | null, transcri
   const key = target.key.toLowerCase();
   const answer = transcript.trim();
   if (!answer) return { handled: false };
-  if (/\b(?:and also|and|also|plus)\b|[;\n]/i.test(answer)) return { handled: false };
+  // Allow "and" inside street addresses (e.g. "12 Park and Main St"), otherwise defer compound answers to the LLM
+  if (key !== 'addressline1and2' && /\b(?:and also|and|also|plus)\b|[;\n]/i.test(answer)) return { handled: false };
 
   if (key === 'patientname') {
-    const value = stripPrefix(answer, [/^(?:my name is|the patient's name is|patient name is|i am called|i'm called)\s+/i]);
+    const value = stripPrefix(answer, [
+      /^(?:my name is|the patient's name is|patient'?s? name is|his name is|her name is|name is|i am called|i'm called|i am|i'm|it is|it's)\s+/i,
+    ]);
     return { handled: true, value: value && value.length <= 120 && !/[?\n]/.test(value) ? value : null };
   }
   if (key === 'age' || key === 'totalnoofhealings') {
@@ -139,7 +146,10 @@ export function extractDeterministicAnswer(target: AnswerTarget | null, transcri
     return { handled: true, value: normalizeMaritalAnswer(answer) };
   }
   if (key === 'email') {
-    const value = stripPrefix(answer, [/^(?:my )?e-?mail(?: address)? is\s+/i]);
+    const value = stripPrefix(answer, [/^(?:my )?e-?mail(?: address)? is\s+/i])
+      .replace(/\s+at\s+/gi, '@')
+      .replace(/\s+dot\s+/gi, '.')
+      .replace(/\s+/g, '');
     return { handled: true, value: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) ? value : null };
   }
   if (key === 'contactwhatsapp') {
@@ -173,9 +183,18 @@ export function extractDeterministicAnswer(target: AnswerTarget | null, transcri
     const value = stripPrefix(answer, [/^(?:the date is|date is)\s+/i]);
     return { handled: true, value: dateToIso(value) };
   }
+  if (SHORT_SYMPTOM_KEYS.has(key)) {
+    const value = stripPrefix(answer, [/^(?:the symptom is|symptom is|patient has|he has|she has|i have)\s+/i]);
+    if (value && value.length <= 100 && !/[?\n]/.test(value) && !/\b(?:actually|instead|change|correct|go to|skip to)\b/i.test(value)) {
+      return { handled: true, value };
+    }
+    return { handled: false };
+  }
   if (SIMPLE_KEYS.has(key)) {
-    const value = stripPrefix(answer, [/^(?:my (?:city|state|pincode|postal code) is|i live in|the healing number is|healing number is)\s+/i]);
-    return { handled: true, value: value && value.length <= 180 && !/[?\n]/.test(value) ? value : null };
+    const value = stripPrefix(answer, [
+      /^(?:my (?:city|state|pincode|postal code|occupation|address) is|(?:his|her|the patient'?s?) (?:occupation|address|city|state) is|i live (?:in|at)|(?:he|she) lives (?:in|at)|i am an?|he is an?|she is an?|(?:i|he|she) works? as an?|the healing number is|healing number is|address is|occupation is)\s+/i,
+    ]);
+    return { handled: true, value: value && value.length <= 240 && !/[?\n]/.test(value) ? value : null };
   }
   return { handled: false };
 }
