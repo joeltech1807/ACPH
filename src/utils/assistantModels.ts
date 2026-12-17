@@ -197,6 +197,20 @@ export async function getAssistantModelCache(options?: { profileId?: ModelProfil
   return result;
 }
 
+/** Removes only incompatible Qwen3-0.6B-ONNX-OPT cache entries; never touches Whisper, verified Qwen3, or IndexedDB patient records. */
+export async function pruneIncompatibleModelCache(): Promise<number> {
+  if (typeof caches === 'undefined') return 0;
+  try {
+    const cache = await caches.open('transformers-cache');
+    const keys = await cache.keys();
+    const incompatible = keys.filter((req) => /Qwen3-0\.6B-ONNX-OPT/i.test(req.url));
+    await Promise.all(incompatible.map((req) => cache.delete(req)));
+    return incompatible.length;
+  } catch {
+    return 0;
+  }
+}
+
 /** Clears only Transformers.js model cache; never touches IndexedDB patient records. */
 export async function clearAssistantModelCache(): Promise<void> {
   if (typeof caches !== 'undefined') {

@@ -5,7 +5,7 @@ env.allowLocalModels = false;
 env.useBrowserCache = true;
 
 const DEFAULT_ASR_MODEL = 'onnx-community/whisper-base';
-const DEFAULT_CHAT_MODEL = 'onnx-community/Qwen3-0.6B-ONNX-OPT';
+const DEFAULT_CHAT_MODEL = 'onnx-community/Qwen3-0.6B-ONNX';
 type Device = 'webgpu' | 'wasm';
 type ChatDtype = 'q4f16' | 'q4' | 'q8';
 type Pipe = ((input: any, options?: any) => Promise<any>) & { dispose?: () => Promise<void> };
@@ -210,6 +210,19 @@ async function load(
     const memoryGb = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
     if (memoryGb !== undefined && memoryGb <= 2) {
       throw new Error('This device reports 2 GB of memory or less. Local LLM may not fit safely; manual entry and direct dictation remain available.');
+    }
+
+    // Safely prune only incompatible OPT model cache entries; never touch Whisper or verified Qwen3 caches
+    if (typeof caches !== 'undefined') {
+      try {
+        const cache = await caches.open('transformers-cache');
+        const keys = await cache.keys();
+        await Promise.all(
+          keys
+            .filter((req) => /Qwen3-0\.6B-ONNX-OPT/i.test(req.url))
+            .map((req) => cache.delete(req)),
+        );
+      } catch { /* advisory only */ }
     }
 
     const modelsToTry = [targetModel, ...(fallbackModelId && fallbackModelId !== targetModel ? [fallbackModelId] : [])];

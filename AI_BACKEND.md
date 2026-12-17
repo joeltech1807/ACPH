@@ -13,7 +13,7 @@ All AI features in ACPH Healing Data Management run **100% locally in the browse
    - Balanced (default): `onnx-community/whisper-base`
    - High Accuracy: `onnx-community/distil-small.en`
 2. **Conversational Interview & Enhance with AI** (reusing the same cached local model):
-   - Lightweight / Balanced: `onnx-community/Qwen3-0.6B-ONNX-OPT`
+   - Lightweight / Balanced: `onnx-community/Qwen3-0.6B-ONNX` (verified `q4` on WASM / `q4f16` on WebGPU)
    - High Accuracy (desktop with WebGPU / sufficient RAM): `onnx-community/Qwen3-1.7B-ONNX`
 
 ## Local development
