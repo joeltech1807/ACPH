@@ -175,7 +175,7 @@ export function createApiHandler(db) {
         if (!username || !password) return sendJson(res, 400, { error: 'Username and password are required.' });
         const user = await db.get('SELECT * FROM users WHERE LOWER(username) = LOWER(?)', username);
         if (!user) {
-          const totalUsers = await db.get('SELECT COUNT(*) AS cnt FROM users', ).cnt;
+          const totalUsers = Number((await db.get('SELECT COUNT(*) AS cnt FROM users'))?.cnt ?? 0);
           if (totalUsers === 0) {
             return sendJson(res, 503, {
               error: 'No Admin account is provisioned yet. Set INITIAL_ADMIN_USERNAME and INITIAL_ADMIN_PASSWORD in your Vercel/server environment variables and redeploy.',
