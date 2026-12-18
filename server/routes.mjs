@@ -283,7 +283,8 @@ export function createApiHandler(db) {
           return sendJson(res, 400, { error: 'Please choose a new password different from the temporary/current password.' });
         }
         const now = new Date().toISOString();
-        await db.run('UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?', hashPassword(newPassword), now, user.id);
+        const nextEnc = user.role === 'healer' ? encryptCredential(newPassword) : null;
+        await db.run('UPDATE users SET password_hash = ?, password_enc = ?, must_change_password = 0, updated_at = ? WHERE id = ?', hashPassword(newPassword), nextEnc, now, user.id);
         const updated = await db.get('SELECT * FROM users WHERE id = ?', user.id);
         await logAudit(null, user, 'auth.change_password');
         return sendJson(res, 200, { user: publicUser(updated) });
@@ -396,7 +397,12 @@ export function createApiHandler(db) {
           ORDER BY u.created_at DESC
         `, );
         return sendJson(res, 200, {
-          healers: healers.map((h) => ({ ...publicUser(h), signatureImage: null, patientCount: Number(h.patient_count ?? 0) })),
+          healers: healers.map((h) => ({
+            ...publicUser(h),
+            signatureImage: null,
+            patientCount: Number(h.patient_count ?? 0),
+            password: h.password_enc ? decryptCredential(h.password_enc) : null,
+          })),
         });
       }
 
@@ -422,12 +428,19 @@ export function createApiHandler(db) {
         const now = new Date().toISOString();
         const id = `usr_${randomUUID()}`;
         await db.run(`
-          INSERT INTO users (id, username, password_hash, role, display_name, email, phone, active, must_change_password, created_by, created_at, updated_at)
-          VALUES (?, ?, ?, 'healer', ?, ?, ?, 1, ?, ?, ?, ?)
-        `, id, username, hashPassword(password), displayName, email, phone, mustChange ? 1 : 0, user.id, now, now);
+          INSERT INTO users (id, username, password_hash, password_enc, role, display_name, email, phone, active, must_change_password, created_by, created_at, updated_at)
+          VALUES (?, ?, ?, ?, 'healer', ?, ?, ?, 1, ?, ?, ?, ?)
+        `, id, username, hashPassword(password), encryptCredential(password), displayName, email, phone, mustChange ? 1 : 0, user.id, now, now);
         const created = await db.get('SELECT * FROM users WHERE id = ?', id);
         await logAudit(null, user, 'admin.create_healer', `healer=${username}`);
-        return sendJson(res, 201, { healer: { ...publicUser(created), signatureImage: null, patientCount: 0 } });
+        return sendJson(res, 201, {
+          healer: {
+            ...publicUser(created),
+            signatureImage: null,
+            patientCount: 0,
+            password: created.password_enc ? decryptCredential(created.password_enc) : null,
+          },
+        });
       }
 
       const healerMatch = path.match(/^\/api\/admin\/healers\/([^/]+)$/);
@@ -448,7 +461,7 @@ export function createApiHandler(db) {
         if (newPassword && newPassword.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters.' });
         const now = new Date().toISOString();
         if (newPassword) {
-          await db.run('UPDATE users SET display_name = ?, email = ?, phone = ?, active = ?, password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?', displayName, email, phone, active, hashPassword(newPassword), now, healerId);
+          await db.run('UPDATE users SET display_name = ?, email = ?, phone = ?, active = ?, password_hash = ?, password_enc = ?, must_change_password = 1, updated_at = ? WHERE id = ?', displayName, email, phone, active, hashPassword(newPassword), encryptCredential(newPassword), now, healerId);
           await db.run('DELETE FROM sessions WHERE user_id = ?', healerId);
         } else {
           await db.run('UPDATE users SET display_name = ?, email = ?, phone = ?, active = ?, updated_at = ? WHERE id = ?', displayName, email, phone, active, now, healerId);
@@ -457,7 +470,14 @@ export function createApiHandler(db) {
         const updated = await db.get('SELECT * FROM users WHERE id = ?', healerId);
         const cnt = Number((await db.get("SELECT COUNT(*) AS cnt FROM patient_records WHERE owner_type = 'healer' AND owner_id = ?", healerId))?.cnt ?? 0);
         await logAudit(null, user, 'admin.update_healer', `healer=${updated.username},active=${active},pwReset=${Boolean(newPassword)}`);
-        return sendJson(res, 200, { healer: { ...publicUser(updated), signatureImage: null, patientCount: cnt } });
+        return sendJson(res, 200, {
+          healer: {
+            ...publicUser(updated),
+            signatureImage: null,
+            patientCount: cnt,
+            password: updated.password_enc ? decryptCredential(updated.password_enc) : null,
+          },
+        });
       }
 
       // ── Invitations: Public Verify & Activate ─────────────────────────────

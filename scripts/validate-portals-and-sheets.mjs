@@ -331,9 +331,12 @@ try {
   assert.equal((await hlrARe('GET', '/api/records/rec_a_1')).data.meta.ownerSignatureImage, tinyPngA);
   assert.equal((await hlrARe('POST', '/api/records', { record: blankRecord('rec_a_2', 'Patient Alpha 2') })).status, 201);
   assert.equal((await hlrARe('GET', '/api/records/rec_a_2')).data.meta.ownerSignatureImage, tinyPngA);
-  // Admin cannot see Healer A's signature in /api/admin/healers
+  // Admin cannot see Healer A's signature in /api/admin/healers, CAN see decrypted healer password (updated after change-password)
   const admHealers = await admin('GET', '/api/admin/healers');
   assert.ok(admHealers.data.healers.every((h) => h.signatureImage === null));
+  const healerAEntry = admHealers.data.healers.find((h) => h.username === 'healerA');
+  assert.equal(healerAEntry?.password, 'HealerPassA#1');
+  assert.equal((await healerA('GET', '/api/admin/healers')).status, 403);
   // Healer B has no signature & uploads a separate one without affecting Healer A
   assert.equal((await healerB('GET', '/api/records/rec_b_1')).data.meta.ownerSignatureImage, null);
   assert.equal((await healerB('PUT', '/api/auth/signature', { signatureImage: tinyPngB })).status, 200);
@@ -792,6 +795,9 @@ try {
   await adminPage.locator('#login-password').fill('AdminStrong#1');
   await adminPage.getByRole('button', { name: /Sign in as Admin/i }).click();
   await adminPage.getByText('Healer Accounts').waitFor({ timeout: 10000 });
+  // Admin can reveal registered healer username & password
+  await adminPage.getByRole('button', { name: /Show password for Dr\. Healer Alpha/i }).click();
+  await adminPage.getByText('HealerPassA#1').waitFor();
 
   // Back to Patient tab: edit My Details -> click Save -> expect "Saved successfully."
   await ptPage.getByRole('button', { name: /My Details/i }).click();

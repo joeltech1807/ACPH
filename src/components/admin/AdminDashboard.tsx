@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, KeyRound, LogOut, ShieldCheck, Stethoscope, UserPlus, Users, XCircle } from 'lucide-react';
+import { Check, CheckCircle2, Copy, Eye, EyeOff, KeyRound, LogOut, ShieldCheck, Stethoscope, UserPlus, Users, XCircle } from 'lucide-react';
 import { adminApi, authApi, type AuthUser, type HealerSummary, type RecordEnvelope } from '../../api/client';
 import type { HealingRecord } from '../../types/healingRecord';
 import { Dashboard } from '../Dashboard';
@@ -42,6 +42,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [healersLoading, setHealersLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
+  const [copiedKey, setCopiedKey] = useState('');
+
+  const handleCopy = async (key: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((cur) => (cur === key ? '' : cur)), 1500);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
 
   // Create healer form
   const [newUser, setNewUser] = useState('');
@@ -277,6 +289,51 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <p className="text-xs text-slate-500 mt-0.5">
                             {h.email || 'No email'} · {h.phone || 'No phone'} · {h.patientCount} private patient record(s)
                           </p>
+                          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-700">
+                            <span className="inline-flex items-center gap-1">
+                              <span className="font-semibold text-slate-500">Username:</span>
+                              <code className="rounded bg-white border border-slate-200 px-1.5 py-0.5 font-mono text-slate-900">{h.username}</code>
+                              <button
+                                type="button"
+                                onClick={() => void handleCopy(`u:${h.id}`, h.username)}
+                                title="Copy username"
+                                aria-label={`Copy username for ${h.displayName}`}
+                                className="rounded p-0.5 text-slate-500 hover:bg-slate-200 hover:text-slate-900"
+                              >
+                                {copiedKey === `u:${h.id}` ? <Check className="h-3 w-3 text-emerald-700" /> : <Copy className="h-3 w-3" />}
+                              </button>
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <span className="font-semibold text-slate-500">Password:</span>
+                              {h.password ? (
+                                <>
+                                  <code className="rounded bg-white border border-slate-200 px-1.5 py-0.5 font-mono text-slate-900">
+                                    {revealedIds[h.id] ? h.password : '••••••••'}
+                                  </code>
+                                  <button
+                                    type="button"
+                                    onClick={() => setRevealedIds((prev) => ({ ...prev, [h.id]: !prev[h.id] }))}
+                                    title={revealedIds[h.id] ? 'Hide password' : 'Show password'}
+                                    aria-label={revealedIds[h.id] ? `Hide password for ${h.displayName}` : `Show password for ${h.displayName}`}
+                                    className="rounded p-0.5 text-slate-500 hover:bg-slate-200 hover:text-slate-900"
+                                  >
+                                    {revealedIds[h.id] ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleCopy(`p:${h.id}`, h.password!)}
+                                    title="Copy password"
+                                    aria-label={`Copy password for ${h.displayName}`}
+                                    className="rounded p-0.5 text-slate-500 hover:bg-slate-200 hover:text-slate-900"
+                                  >
+                                    {copiedKey === `p:${h.id}` ? <Check className="h-3 w-3 text-emerald-700" /> : <Copy className="h-3 w-3" />}
+                                  </button>
+                                </>
+                              ) : (
+                                <span className="italic text-slate-400">Not saved — use Edit / Reset PW</span>
+                              )}
+                            </span>
+                          </div>
                         </div>
                         <div className="flex flex-wrap gap-1.5 shrink-0">
                           <button

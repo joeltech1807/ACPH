@@ -19,6 +19,8 @@ export interface AuthUser {
 
 export interface HealerSummary extends AuthUser {
   patientCount: number;
+  /** Decrypted password returned strictly to Admin on /api/admin/healers (encrypted at rest). */
+  password?: string | null;
 }
 
 export interface PatientAccountSummary {
