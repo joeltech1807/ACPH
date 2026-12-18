@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
+  Copy,
   Download,
   Edit3,
   Eye,
@@ -26,6 +27,7 @@ interface DashboardProps {
   isLoading: boolean;
   onNewRecord: () => void;
   onEditRecord: (record: HealingRecord) => void;
+  onDuplicateRecord: (record: HealingRecord) => void;
   onPreviewRecord: (record: HealingRecord) => void;
   onExportPdf: (record: HealingRecord) => void;
   onExportDocx: (record: HealingRecord) => void;
@@ -38,6 +40,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   isLoading,
   onNewRecord,
   onEditRecord,
+  onDuplicateRecord,
   onPreviewRecord,
   onExportPdf,
   onExportDocx,
@@ -227,6 +230,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
                       <button type="button" onClick={() => onEditRecord(record)} className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"><Edit3 className="h-3.5 w-3.5" />Edit</button>
+                      <button type="button" onClick={() => onDuplicateRecord(record)} className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"><Copy className="h-3.5 w-3.5" />Make a Copy</button>
                       <button type="button" onClick={() => onPreviewRecord(record)} className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"><Eye className="h-3.5 w-3.5" />Preview</button>
                       <button type="button" onClick={() => onExportPdf(record)} className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"><Download className="h-3.5 w-3.5" />PDF</button>
                       <button type="button" onClick={() => onExportDocx(record)} className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"><FileText className="h-3.5 w-3.5" />DOCX</button>
@@ -239,7 +243,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[820px] border-collapse text-left text-sm">
+              <table className="w-full min-w-[960px] border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold uppercase tracking-wider text-slate-600">
                     <th className="px-4 py-3">Patient</th>
@@ -307,11 +311,20 @@ export const Dashboard: React.FC<DashboardProps> = ({
                             <button
                               type="button"
                               onClick={() => onEditRecord(record)}
-                              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                              className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                               title="Edit Record"
                             >
                               <Edit3 className="h-3.5 w-3.5" />
                               Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDuplicateRecord(record)}
+                              className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                              title="Make a Copy of this Record"
+                            >
+                              <Copy className="h-3.5 w-3.5" />
+                              Make a Copy
                             </button>
                             <button
                               type="button"

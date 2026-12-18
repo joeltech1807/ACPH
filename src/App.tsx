@@ -26,6 +26,7 @@ import {
 } from './types/healingRecord';
 import {
   createBlankHealingRecord,
+  createId,
   getRecordProgress,
 } from './utils/recordFactory';
 import {
@@ -350,6 +351,29 @@ export function App() {
     }
   };
 
+  const handleDuplicateRecord = async (record: HealingRecord) => {
+    try {
+      const now = new Date().toISOString();
+      const copy = structuredClone(record);
+      copy.id = createId('record');
+      copy.status = 'draft';
+      copy.createdAt = now;
+      copy.updatedAt = now;
+      const baseName = copy.patientSection.patientName.trim() || 'Untitled Patient';
+      copy.patientSection.patientName = `${baseName} (Copy)`;
+      // Do not carry over attachment links pointing at the original record's ID
+      copy.patientSection.attachments = [];
+      copy.scanningSheets = copy.scanningSheets.map((sh) => ({ ...sh, id: createId('scan_sheet') }));
+      copy.primaryFeedback = { ...copy.primaryFeedback, id: createId('feedback_sheet') };
+      copy.continuationSheets = copy.continuationSheets.map((sh) => ({ ...sh, id: createId('feedback_sheet') }));
+      await recordsApi.create(copy);
+      await refreshRecords(true);
+      showToast(`Created a copy of "${baseName}".`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to copy record.', 'error');
+    }
+  };
+
   const handleExportPdf = async (targetRecord?: HealingRecord) => {
     const rec = targetRecord ?? activeRecord;
     if (!rec) return;
@@ -502,6 +526,7 @@ export function App() {
             onLogout={() => void handleLogout()}
             onNewRecord={handleNewRecord}
             onEditRecord={handleEditRecord}
+            onDuplicateRecord={(rec) => void handleDuplicateRecord(rec)}
             onPreviewRecord={handlePreviewFromDashboard}
             onExportPdf={(rec) => void handleExportPdf(rec)}
             onExportDocx={(rec) => void handleExportDocx(rec)}
@@ -533,6 +558,7 @@ export function App() {
               isLoading={isLoading}
               onNewRecord={handleNewRecord}
               onEditRecord={handleEditRecord}
+              onDuplicateRecord={(rec) => void handleDuplicateRecord(rec)}
               onPreviewRecord={handlePreviewFromDashboard}
               onExportPdf={(rec) => void handleExportPdf(rec)}
               onExportDocx={(rec) => void handleExportDocx(rec)}

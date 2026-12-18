@@ -12,6 +12,7 @@ interface AdminDashboardProps {
   onLogout: () => void;
   onNewRecord: () => void;
   onEditRecord: (record: HealingRecord) => void;
+  onDuplicateRecord: (record: HealingRecord) => void;
   onPreviewRecord: (record: HealingRecord) => void;
   onExportPdf: (record: HealingRecord) => void;
   onExportDocx: (record: HealingRecord) => void;
@@ -27,6 +28,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onLogout,
   onNewRecord,
   onEditRecord,
+  onDuplicateRecord,
   onPreviewRecord,
   onExportPdf,
   onExportDocx,
@@ -192,6 +194,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           isLoading={isLoading}
           onNewRecord={onNewRecord}
           onEditRecord={onEditRecord}
+          onDuplicateRecord={onDuplicateRecord}
           onPreviewRecord={onPreviewRecord}
           onExportPdf={onExportPdf}
           onExportDocx={onExportDocx}
