@@ -440,17 +440,82 @@ export function parseSpokenOrTypedDate(rawInput: string): ParsedDateResult | { o
   };
 }
 
-export function parseSpokenSmallInt(raw: string): number | null {
-  const norm = raw.toLowerCase().replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
+/**
+ * Normalises spoken English number words or numeric digits (0–9999) into an integer.
+ * Returns null if the string is not a clean single integer (does not guess).
+ */
+export function normalizeSpokenNumber(raw: string): number | null {
+  const norm = raw
+    .toLowerCase()
+    .replace(/-/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!norm) return null;
-  if (/^\d{1,3}$/.test(norm)) return Number(norm);
-  if (norm in ONES) return ONES[norm];
+  if (/^\d{1,4}$/.test(norm)) return Number(norm);
+  if (norm === 'a hundred' || norm === 'hundred' || norm === 'hundredth') return 100;
+  if (norm === 'a thousand' || norm === 'thousand' || norm === 'thousandth') return 1000;
+  if (norm in ONES && norm !== 'o' && norm !== 'oh') return ONES[norm];
   if (norm in TENS) return TENS[norm];
-  const parts = norm.split(' ');
-  if (parts.length === 2 && parts[0] in TENS && parts[1] in ONES && ONES[parts[1]] >= 1 && ONES[parts[1]] <= 9) {
-    return TENS[parts[0]] + ONES[parts[1]];
+
+  const tokens = norm.split(' ').filter((t) => t !== 'and');
+  if (tokens.length === 0) return null;
+
+  let total = 0;
+  let current = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t === 'a' && (tokens[i + 1] === 'hundred' || tokens[i + 1] === 'thousand')) {
+      if (current !== 0) return null;
+      current = 1;
+      continue;
+    }
+    if (/^\d{1,4}$/.test(t)) {
+      if (current !== 0 || total !== 0) return null;
+      current = Number(t);
+      continue;
+    }
+    if (t in ONES && t !== 'o' && t !== 'oh') {
+      const val = ONES[t];
+      // Prevent merging two standalone ones like "two three" into 5
+      if (current % 100 >= 20 && val >= 1 && val <= 9 && current % 10 === 0) {
+        current += val;
+      } else if (current === 0) {
+        current = val;
+      } else {
+        return null;
+      }
+      continue;
+    }
+    if (t in TENS) {
+      if (current !== 0) return null;
+      current = TENS[t];
+      continue;
+    }
+    if (t === 'hundred' || t === 'hundredth') {
+      if (current === 0) current = 1;
+      if (current >= 100) return null;
+      current *= 100;
+      total += current;
+      current = 0;
+      continue;
+    }
+    if (t === 'thousand' || t === 'thousandth') {
+      if (current === 0) current = 1;
+      if (current >= 10 || total > 0) return null;
+      total += current * 1000;
+      current = 0;
+      continue;
+    }
+    return null;
   }
-  return null;
+
+  const result = total + current;
+  return result >= 0 && result <= 9999 ? result : null;
+}
+
+export function parseSpokenSmallInt(raw: string): number | null {
+  const n = normalizeSpokenNumber(raw);
+  return n !== null && n <= 999 ? n : null;
 }
 
 const RATING_ERROR = 'The rating must be between 0 and 10. Please provide a valid rating.';
@@ -505,39 +570,94 @@ export function parseRatingResponse(rawInput: string): { ok: true; value: string
 }
 
 export function parseHealingNumber(rawInput: string): { ok: true; value: string } | { ok: false; message: string } {
-  const cleaned = rawInput
-    .trim()
-    .replace(/[.,!?;:'"()[\]]+/g, ' ')
+  const original = rawInput.trim();
+  if (!original) {
+    return { ok: false, message: 'Please say or type a healing number, such as 1, 2 or 3.' };
+  }
+
+  // Expand contractions BEFORE stripping apostrophes so "it's 3" doesn't become "it s 3"
+  let cleaned = original
+    .replace(/\bit['’]s\b/gi, 'it is')
+    .replace(/\bthat['’]s\b/gi, 'that is')
+    .replace(/\bhere['’]s\b/gi, 'here is')
+    .replace(/\bno\./gi, 'no')
+    .replace(/[,!?;:'"()[\]]+/g, ' ')
+    .replace(/\.+$/g, '')
     .replace(/\s+/g, ' ')
-    .replace(/^(?:healing\s+)?(?:number|no\.?|entry|session|#)\s*(?:is|was)?\s*/i, '')
-    .replace(/^(?:it\s+is|it's)\s+/i, '')
+    .trim();
+
+  // Strip optional leading row reference (e.g. "for row 2, three" -> "three")
+  cleaned = cleaned.replace(/^(?:for\s+)?row\s+(?:\d+|[a-z]+)\s*(?:it\s+is\s+|is\s+|was\s+)?/i, '').trim();
+
+  // Strip leading filler words in any order (e.g. "the healing number is 3", "it is number three", "healing 3")
+  let prev = '';
+  while (prev !== cleaned) {
+    prev = cleaned;
+    cleaned = cleaned
+      .replace(/^(?:the\s+answer|answer|it|that|here|this|my)\s+(?:is|was)\s+/i, '')
+      .replace(/^(?:the|a|an|this|my)\s+(?=(?:healing|healer|treatment|session|entry|number|no|record|#)\b)/i, '')
+      .replace(/^(?:healing|healer|treatment|session|entry|number|no|record)\s+/i, '')
+      .replace(/^#\s*/, '')
+      .replace(/^(?:is|was|equals|equal\s+to|of)\s+/i, '')
+      .trim();
+  }
+
+  // Strip trailing filler words (e.g. "three please", "3rd healing")
+  cleaned = cleaned
+    .replace(/\s+(?:please|thanks|thank\s+you|only|healing|session|entry|number)$/i, '')
     .trim();
 
   if (!cleaned) {
-    return { ok: false, message: 'Please provide a valid healing number, such as 1, 2 or 3.' };
-  }
-  if (/^-/.test(cleaned) || /^(?:minus|negative)\b/i.test(cleaned)) {
-    return { ok: false, message: 'Healing number must be a positive number, such as 1, 2 or 3.' };
+    return { ok: false, message: `I heard "${original}". Please repeat a healing number, such as 1, 2 or 3.` };
   }
 
-  const ordDigit = /^(\d{1,3})(?:st|nd|rd|th)$/i.exec(cleaned);
+  // Reject negatives and decimals explicitly
+  if (/^-\s*\d/.test(cleaned) || /^(?:minus|negative)\b/i.test(cleaned)) {
+    return { ok: false, message: `I heard "${original}". Healing number must be a positive whole number, such as 1, 2 or 3.` };
+  }
+  if (/^\d+\.\d+$/.test(cleaned) || /\bpoint\b/i.test(cleaned)) {
+    return { ok: false, message: `I heard "${original}". Healing number must be a positive whole number, such as 1, 2 or 3.` };
+  }
+
+  // Reject explicitly ambiguous multi-number phrases like "2 or 3" / "2 and 3"
+  if (/\b(?:or|to|and)\b/i.test(cleaned) && !/\bhundred\b|\bthousand\b/i.test(cleaned)) {
+    const numHits = cleaned.match(/\b\d+\b/g) ?? [];
+    if (numHits.length >= 2) {
+      return { ok: false, message: `I heard "${original}", which contains multiple numbers. Please repeat a single healing number.` };
+    }
+  }
+
+  // Ordinal digits (e.g. 1st, 2nd, 3rd, 25th, 100th)
+  const ordDigit = /^(\d{1,4})(?:st|nd|rd|th)$/i.exec(cleaned);
   if (ordDigit) {
     const n = Number(ordDigit[1]);
     if (n <= 0) return { ok: false, message: 'Healing number must be at least 1.' };
     return { ok: true, value: String(n) };
   }
 
-  const parsed = parseSpokenSmallInt(cleaned);
+  // Dedicated spoken/numeric integer normalisation (supports 1..9999, e.g. "three", "twenty five", "one hundred")
+  const parsed = normalizeSpokenNumber(cleaned);
   if (parsed !== null) {
     if (parsed <= 0) return { ok: false, message: 'Healing number must be at least 1.' };
     return { ok: true, value: String(parsed) };
   }
 
-  if (/^[A-Za-z0-9-]{1,12}$/.test(cleaned) && /\d/.test(cleaned)) {
+  // Short alphanumeric code if explicitly typed/spoken (e.g. H3, 1A)
+  if (/^[A-Za-z0-9-]{1,12}$/.test(cleaned) && /\d/.test(cleaned) && !cleaned.includes('.')) {
     return { ok: true, value: cleaned };
   }
 
-  return { ok: false, message: 'Please say or type a healing number such as 1, 2 or 3.' };
+  // Safe extraction when a short phrase has exactly one standalone integer (e.g. "enter 3", "put 12")
+  const digitMatches = cleaned.match(/\b\d{1,4}\b/g);
+  if (digitMatches && digitMatches.length === 1 && cleaned.split(' ').length <= 4) {
+    const n = Number(digitMatches[0]);
+    if (n >= 1 && n <= 9999) return { ok: true, value: String(n) };
+  }
+
+  return {
+    ok: false,
+    message: `I heard "${original}". Please repeat the healing number (for example 1, 2 or 3), or type it below.`,
+  };
 }
 
 export function getFieldLabel(field: FeedbackFieldKey, symptoms: readonly [string, string, string, string]): string {

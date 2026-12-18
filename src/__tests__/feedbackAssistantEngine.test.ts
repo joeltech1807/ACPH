@@ -112,12 +112,48 @@ describe('feedbackAssistantEngine – ratings & healing number', () => {
     }
   });
 
-  it('parses valid healing numbers and rejects zero/negative', () => {
-    expect(parseHealingNumber('1')).toEqual({ ok: true, value: '1' });
-    expect(parseHealingNumber('healing number 3')).toEqual({ ok: true, value: '3' });
-    expect(parseHealingNumber('first')).toEqual({ ok: true, value: '1' });
-    expect(parseHealingNumber('0').ok).toBe(false);
-    expect(parseHealingNumber('-2').ok).toBe(false);
+  it('parses spoken and numeric healing numbers (including >10 and phrases) and rejects invalid/ambiguous inputs', () => {
+    const cases: Array<[string, string]> = [
+      ['One', '1'],
+      ['Two', '2'],
+      ['Three', '3'],
+      ['Five', '5'],
+      ['Ten', '10'],
+      ['Twelve', '12'],
+      ['Twenty five', '25'],
+      ['Twenty-five', '25'],
+      ['One hundred', '100'],
+      ['A hundred', '100'],
+      ['One hundred and five', '105'],
+      ['3', '3'],
+      ['12', '12'],
+      ['25', '25'],
+      ['100', '100'],
+      ['3.', '3'],
+      ['Number three', '3'],
+      ['Healing number three', '3'],
+      ['The healing number is 3', '3'],
+      ["It's 3", '3'],
+      ["It's number three", '3'],
+      ['Healing 3', '3'],
+      ['Session number twelve', '12'],
+      ['For row 2, three', '3'],
+      ['3rd healing', '3'],
+      ['#3', '3'],
+      ['first', '1'],
+      ['H3', 'H3'],
+    ];
+    for (const [input, expected] of cases) {
+      expect(parseHealingNumber(input), `input: "${input}"`).toEqual({ ok: true, value: expected });
+    }
+    // Rejects zero, negative, decimal, ambiguous, and non-numeric
+    for (const bad of ['0', 'zero', '-2', 'minus three', '3.5', 'three point five', '2 or 3', '2 and 3', 'maybe']) {
+      const res = parseHealingNumber(bad);
+      expect(res.ok, `should reject "${bad}"`).toBe(false);
+    }
+    // Unclear error includes the heard transcript
+    const unclear = parseHealingNumber('maybe');
+    if (!unclear.ok) expect(unclear.message).toContain('maybe');
   });
 });
 

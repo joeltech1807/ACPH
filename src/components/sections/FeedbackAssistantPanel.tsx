@@ -243,27 +243,26 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
     updater: (prev: FeedbackAssistantPersistedHistory) => FeedbackAssistantPersistedHistory,
     { flushNow = false }: { flushNow?: boolean } = {},
   ) => {
-    setHistory((prev) => {
-      const next = capHistory(updater(prev));
-      historyRef.current = next;
-      const rid = recordIdRef.current;
-      const sid = sheetRef.current.id;
-      saveLocalHistory(rid, sid, next);
-      dirtyHistoryRef.current = true;
-      if (saveTimerRef.current !== null) {
-        window.clearTimeout(saveTimerRef.current);
+    // Compute and store synchronously BEFORE setHistory so consecutive voice events never read a stale step
+    const next = capHistory(updater(historyRef.current));
+    historyRef.current = next;
+    setHistory(next);
+    const rid = recordIdRef.current;
+    const sid = sheetRef.current.id;
+    saveLocalHistory(rid, sid, next);
+    dirtyHistoryRef.current = true;
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (flushNow && persistedRef.current && rid) {
+      void flushHistoryToServer(rid, sid, next);
+    } else if (persistedRef.current && rid) {
+      saveTimerRef.current = window.setTimeout(() => {
         saveTimerRef.current = null;
-      }
-      if (flushNow && persistedRef.current && rid) {
-        void flushHistoryToServer(rid, sid, next);
-      } else if (persistedRef.current && rid) {
-        saveTimerRef.current = window.setTimeout(() => {
-          saveTimerRef.current = null;
-          void flushHistoryToServer(rid, sid, historyRef.current);
-        }, 350);
-      }
-      return next;
-    });
+        void flushHistoryToServer(rid, sid, historyRef.current);
+      }, 350);
+    }
   }, [flushHistoryToServer]);
 
   // Flush pending local history when a brand-new record finishes its first server save
@@ -706,8 +705,9 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
           const q = getFeedbackStepQuestion(virtual, next, syms, {
             recordedPrefix: `Healing number ${parsed.value} recorded.`,
           });
+          const userDisplay = sanitized === parsed.value ? parsed.value : `${sanitized} (${parsed.value})`;
           appendToActiveSession(
-            [{ role: 'user', text: parsed.value }, { role: 'assistant', text: q }],
+            [{ role: 'user', text: userDisplay }, { role: 'assistant', text: q }],
             {
               nextStep: next,
               nextStatus: 'active',
@@ -757,8 +757,9 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
           const q = getFeedbackStepQuestion(virtual, next, syms, {
             recordedPrefix: next.kind === 'continue_row' ? undefined : prefix,
           });
+          const userDisplay = sanitized === parsed.value ? parsed.value : `${sanitized} (${parsed.value})`;
           appendToActiveSession(
-            [{ role: 'user', text: parsed.value }, { role: 'assistant', text: q }],
+            [{ role: 'user', text: userDisplay }, { role: 'assistant', text: q }],
             {
               nextStep: next,
               nextStatus: next.kind === 'done' ? 'completed' : 'active',
