@@ -468,43 +468,61 @@ export function App() {
       ]
     : [];
 
+  const pwaControls = <PwaControls blockUpdate={Boolean(authUser && authUser.role !== 'patient' && view === 'editor' && isDirty)} />;
+
   if (!authChecked) {
-    return <div className="min-h-[100dvh] grid place-items-center bg-slate-50 text-sm text-slate-600">Checking session…</div>;
+    return (
+      <>
+        {pwaControls}
+        <div className="min-h-[100dvh] grid place-items-center bg-slate-50 text-sm text-slate-600">Checking session…</div>
+      </>
+    );
   }
 
   if (!authUser) {
     return (
-      <LoginPortal
-        initialInviteCode={initialInviteCode}
-        onAuthenticated={(user) => {
-          setActiveTabSession(user);
-          setAuthUser(user);
-          setView('dashboard');
-        }}
-      />
+      <>
+        {pwaControls}
+        <LoginPortal
+          initialInviteCode={initialInviteCode}
+          onAuthenticated={(user) => {
+            setActiveTabSession(user);
+            setAuthUser(user);
+            setView('dashboard');
+          }}
+        />
+      </>
     );
   }
 
   if (authUser.mustChangePassword && authUser.role !== 'patient') {
     return (
-      <ForcePasswordChangeModal
-        user={authUser}
-        onUpdated={(updated) => {
-          setActiveTabSession(updated);
-          setAuthUser(updated);
-        }}
-        onLogout={() => void handleLogout()}
-      />
+      <>
+        {pwaControls}
+        <ForcePasswordChangeModal
+          user={authUser}
+          onUpdated={(updated) => {
+            setActiveTabSession(updated);
+            setAuthUser(updated);
+          }}
+          onLogout={() => void handleLogout()}
+        />
+      </>
     );
   }
 
   if (authUser.role === 'patient') {
-    return <PatientPortal user={authUser} onLogout={() => void handleLogout()} />;
+    return (
+      <>
+        {pwaControls}
+        <PatientPortal user={authUser} onLogout={() => void handleLogout()} />
+      </>
+    );
   }
 
   return (
     <>
-      <PwaControls blockUpdate={view === 'editor' && isDirty} />
+      {pwaControls}
       {toast && (
         <div
           role="status"
