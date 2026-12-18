@@ -1,12 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, ClipboardList, Clock, Download, Eye, FileText, Home, LogOut, RefreshCw, Save, User } from 'lucide-react';
+import { CheckCircle2, ClipboardList, Clock, Download, FileText, Home, LogOut, RefreshCw, Save, User } from 'lucide-react';
 import { ApiError, recordsApi, type AuthUser, type RecordEnvelope } from '../../api/client';
 import type { HealingRecord } from '../../types/healingRecord';
 import { getRecordProgress } from '../../utils/recordFactory';
 import { Section1PatientDetails } from '../sections/Section1PatientDetails';
 import { FeedbackSheetEditor } from '../sections/FeedbackSheetEditor';
 import { Section4ContinuationSheets } from '../sections/Section4ContinuationSheets';
-import { PdfPreview } from '../PdfPreview';
 import { FloatingTextToolbar } from '../FloatingTextToolbar';
 import { exportToPdf } from '../../export/exportPdf';
 import { downloadBlob, sanitizeFilename } from '../../utils/download';
@@ -16,14 +15,13 @@ interface PatientPortalProps {
   onLogout: () => void;
 }
 
-type PatientTab = 'home' | 'details' | 'feedback1' | 'feedback2' | 'preview';
+type PatientTab = 'home' | 'details' | 'feedback1' | 'feedback2';
 
 export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) => {
   const [envelope, setEnvelope] = useState<RecordEnvelope | null>(null);
   const [record, setRecord] = useState<HealingRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<PatientTab>('home');
-  const [previewPage, setPreviewPage] = useState(1);
   const [saveState, setSaveState] = useState<'idle' | 'pending' | 'saving' | 'saved' | 'error'>('idle');
   const [saveError, setSaveError] = useState('');
   const [loadError, setLoadError] = useState('');
@@ -177,7 +175,6 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
     { id: 'details', label: 'My Details', icon: User },
     { id: 'feedback1', label: 'Feedback 1', icon: ClipboardList },
     { id: 'feedback2', label: 'Feedback 2', icon: FileText },
-    { id: 'preview', label: 'Preview PDF', icon: Eye },
   ];
 
   return (
@@ -295,16 +292,13 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
               <ul className="list-disc pl-4 space-y-1 text-indigo-900/90 leading-relaxed">
                 <li><strong>Voice Dictation &amp; Polish:</strong> Tap inside any text box to open the free, on-device <em>Dictate</em> and <em>Enhance with AI</em> toolbar. Nothing is changed without your approval.</li>
                 <li><strong>Feedback Scale (0–10):</strong> <code>0</code> means no discomfort; <code>10</code> means quite severe. Fill in up to 4 symptoms in the header and rate each healing session.</li>
-                <li><strong>Healer-Only Sections:</strong> Scanning Results (Page 2), Protocol Understanding (Page 5), and Additional Comments (Page 6) are completed by your healer and shown read-only in your PDF preview.</li>
+                <li><strong>Healer-Only Sections:</strong> Scanning Results (Page 2), Protocol Understanding (Page 5), and Additional Comments (Page 6) are completed by your healer and are not editable here.</li>
                 <li><strong>Medical Notice:</strong> Local AI helps only with grammar and typing—it does not diagnose conditions, invent symptoms, or advise stopping conventional medical care.</li>
               </ul>
             </div>
 
             <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={() => setTab('preview')} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800">
-                <Eye className="h-4 w-4" /> Preview My Document
-              </button>
-              <button type="button" disabled={exporting} onClick={() => void handleDownloadPdf()} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50">
+              <button type="button" disabled={exporting} onClick={() => void handleDownloadPdf()} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50">
                 <Download className="h-4 w-4" /> {exporting ? 'Generating…' : 'Download PDF'}
               </button>
             </div>
@@ -339,22 +333,6 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
               sheets={record.continuationSheets}
               onChange={(updated) => updateRecord((prev) => ({ ...prev, continuationSheets: updated }))}
             />
-          </div>
-        )}
-
-        {tab === 'preview' && (
-          <div className="space-y-3">
-            {envelope.meta.status === 'draft' && (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-medium text-amber-900">
-                <strong>DRAFT:</strong> This document is not yet marked completed by your healer. Healer-only sections (Pages 2, 5, and 6) are shown read-only as entered by your healer.
-              </div>
-            )}
-            <div className="flex justify-end">
-              <button type="button" disabled={exporting} onClick={() => void handleDownloadPdf()} className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50">
-                <Download className="h-3.5 w-3.5" /> {exporting ? 'Exporting…' : 'Download PDF'}
-              </button>
-            </div>
-            <PdfPreview record={record} activePage={previewPage} onPageChange={setPreviewPage} />
           </div>
         )}
       </main>
