@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, ClipboardList, Clock, Download, Eye, FileText, Home, LogOut, RefreshCw, User } from 'lucide-react';
-import { recordsApi, type AuthUser, type RecordEnvelope } from '../../api/client';
+import { CheckCircle2, ClipboardList, Clock, Download, Eye, FileText, Home, LogOut, RefreshCw, Save, User } from 'lucide-react';
+import { ApiError, recordsApi, type AuthUser, type RecordEnvelope } from '../../api/client';
 import type { HealingRecord } from '../../types/healingRecord';
 import { getRecordProgress } from '../../utils/recordFactory';
 import { Section1PatientDetails } from '../sections/Section1PatientDetails';
@@ -24,32 +24,44 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<PatientTab>('home');
   const [previewPage, setPreviewPage] = useState(1);
-  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [saveState, setSaveState] = useState<'idle' | 'pending' | 'saving' | 'saved' | 'error'>('idle');
   const [saveError, setSaveError] = useState('');
   const [loadError, setLoadError] = useState('');
   const [exporting, setExporting] = useState(false);
 
   const dirtyRef = useRef(false);
+  const savingRef = useRef(false);
+  const editSeqRef = useRef(0);
   const saveTimerRef = useRef<number | null>(null);
   const latestRecordRef = useRef<HealingRecord | null>(null);
+  const latestRecordIdRef = useRef<string | null>(null);
   const latestVersionRef = useRef<number>(1);
 
   const loadMyRecord = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
-    setLoadError('');
+    if (!silent) setLoadError('');
     try {
-      const items = await recordsApi.list();
-      const mine = items[0] ?? null;
-      if (mine && !dirtyRef.current) {
+      const mine = await recordsApi.getMyPatientRecord();
+      if (!dirtyRef.current && !savingRef.current) {
         setEnvelope(mine);
         setRecord(mine.record);
         latestRecordRef.current = mine.record;
+        latestRecordIdRef.current = mine.meta.id;
         latestVersionRef.current = mine.meta.version;
-      } else if (!mine) {
+      } else if (!latestRecordIdRef.current) {
+        latestRecordIdRef.current = mine.meta.id;
+      }
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.code === 'SESSION_MISMATCH')) {
+        setSaveState('error');
+        setSaveError(err.message);
+        if (!silent) setLoadError(err.message);
+        return;
+      }
+      if (err instanceof ApiError && err.status === 404) {
         setEnvelope(null);
         setRecord(null);
       }
-    } catch (err) {
       if (!silent) setLoadError(err instanceof Error ? err.message : 'Could not load your record.');
     } finally {
       if (!silent) setLoading(false);
@@ -59,27 +71,57 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
   useEffect(() => {
     void loadMyRecord(false);
     const interval = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && !dirtyRef.current) void loadMyRecord(true);
+      if (document.visibilityState === 'visible' && !dirtyRef.current && !savingRef.current) void loadMyRecord(true);
     }, 10000);
-    return () => window.clearInterval(interval);
+    return () => {
+      window.clearInterval(interval);
+      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+    };
   }, [loadMyRecord]);
+
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (dirtyRef.current || savingRef.current) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, []);
 
   const flushSave = useCallback(async () => {
     const rec = latestRecordRef.current;
-    if (!rec || !dirtyRef.current) return;
+    const recordId = latestRecordIdRef.current || rec?.id;
+    if (!rec || !recordId || !dirtyRef.current || savingRef.current) return;
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const sentSeq = editSeqRef.current;
+    savingRef.current = true;
     setSaveState('saving');
     setSaveError('');
     try {
-      const saved = await recordsApi.update(rec.id, rec, latestVersionRef.current);
-      dirtyRef.current = false;
-      setEnvelope(saved);
-      setRecord(saved.record);
-      latestRecordRef.current = saved.record;
+      const saved = await recordsApi.update(recordId, { ...rec, id: recordId }, latestVersionRef.current);
+      latestRecordIdRef.current = saved.meta.id;
       latestVersionRef.current = saved.meta.version;
-      setSaveState('saved');
+      setEnvelope(saved);
+      if (editSeqRef.current === sentSeq) {
+        dirtyRef.current = false;
+        setRecord(saved.record);
+        latestRecordRef.current = saved.record;
+        setSaveState('saved');
+      } else {
+        // Newer edits arrived while the previous PUT was in flight; schedule a follow-up save without clobbering user input.
+        dirtyRef.current = true;
+        saveTimerRef.current = window.setTimeout(() => void flushSave(), 600);
+      }
     } catch (err) {
       setSaveState('error');
       setSaveError(err instanceof Error ? err.message : 'Save failed.');
+    } finally {
+      savingRef.current = false;
     }
   }, []);
 
@@ -87,9 +129,11 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
     setRecord((prev) => {
       if (!prev) return prev;
       const next = updater(prev);
+      editSeqRef.current += 1;
       latestRecordRef.current = next;
       dirtyRef.current = true;
-      setSaveState('saving');
+      setSaveState('pending');
+      setSaveError('');
       if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = window.setTimeout(() => void flushSave(), 1200);
       return next;
@@ -148,6 +192,7 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
             </div>
             <p className="truncate text-[11px] text-slate-500">
               Healer: {envelope.meta.ownerDisplayName} ·{' '}
+              {saveState === 'pending' && <span className="font-semibold text-amber-700">Unsaved changes…</span>}
               {saveState === 'saving' && <span className="font-semibold text-blue-700">Saving…</span>}
               {saveState === 'saved' && <span className="font-semibold text-emerald-700">Saved successfully.</span>}
               {saveState === 'error' && (
@@ -159,6 +204,16 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void flushSave()}
+              disabled={saveState === 'saving' || (saveState !== 'pending' && saveState !== 'error')}
+              title="Save changes now"
+              className="inline-flex items-center gap-1 rounded-md bg-blue-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+            >
+              <Save className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{saveState === 'saving' ? 'Saving…' : 'Save'}</span>
+            </button>
             <button type="button" onClick={() => void loadMyRecord(true)} title="Refresh latest" className="rounded-md border border-slate-300 bg-white p-2 text-slate-700 hover:bg-slate-50">
               <RefreshCw className="h-4 w-4" />
             </button>
@@ -259,7 +314,7 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
         {tab === 'details' && (
           <div className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-6">
             <Section1PatientDetails
-              recordId={record.id}
+              recordId={envelope.meta.id}
               data={record.patientSection}
               patientMode
               onChange={(updated) => updateRecord((prev) => ({ ...prev, patientSection: updated }))}

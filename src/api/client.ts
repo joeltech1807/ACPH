@@ -70,11 +70,58 @@ export class ApiError extends Error {
   }
 }
 
+const TAB_PORTAL_KEY = 'acph_tab_portal';
+const TAB_USER_KEY = 'acph_tab_user_id';
+
+export function getActiveTabPortal(): UserRole | null {
+  try {
+    const v = window.sessionStorage.getItem(TAB_PORTAL_KEY);
+    return v === 'admin' || v === 'healer' || v === 'patient' ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getActiveTabUserId(): string | null {
+  try {
+    const v = window.sessionStorage.getItem(TAB_USER_KEY);
+    return v && v.trim() ? v.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Stores ONLY the tab's active portal role and user ID in per-tab sessionStorage (never the HttpOnly session token). */
+export function setActiveTabSession(user: AuthUser | null): void {
+  try {
+    if (!user) {
+      window.sessionStorage.removeItem(TAB_PORTAL_KEY);
+      window.sessionStorage.removeItem(TAB_USER_KEY);
+    } else {
+      window.sessionStorage.setItem(TAB_PORTAL_KEY, user.role);
+      window.sessionStorage.setItem(TAB_USER_KEY, user.id);
+    }
+  } catch {
+    // Ignore storage restriction (e.g. strict private browsing)
+  }
+}
+
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const tabHeaders: Record<string, string> = {};
+  const isAuthBootstrap = path === '/api/auth/login' || path.startsWith('/api/invitations/');
+  if (!isAuthBootstrap) {
+    const portal = getActiveTabPortal();
+    if (portal) tabHeaders['x-acph-portal'] = portal;
+    if (path !== '/api/auth/me' && path !== '/api/auth/logout') {
+      const uid = getActiveTabUserId();
+      if (uid) tabHeaders['x-acph-user-id'] = uid;
+    }
+  }
   const res = await fetch(path, {
     credentials: 'same-origin',
     headers: {
       ...(init?.body ? { 'content-type': 'application/json' } : {}),
+      ...tabHeaders,
       ...(init?.headers ?? {}),
     },
     ...init,
@@ -87,7 +134,8 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 function hydrateEnvelope(env: RecordEnvelope): RecordEnvelope {
-  return { ...env, record: normalizeHealingRecord(env.record) };
+  const canonicalId = env.meta?.id || env.record.id;
+  return { ...env, record: normalizeHealingRecord({ ...env.record, id: canonicalId }) };
 }
 
 export const authApi = {
@@ -128,6 +176,10 @@ export const recordsApi = {
   list: async (): Promise<RecordEnvelope[]> => {
     const res = await api<{ items: RecordEnvelope[] }>('/api/records');
     return res.items.map(hydrateEnvelope);
+  },
+  getMyPatientRecord: async (): Promise<RecordEnvelope> => {
+    const res = await api<RecordEnvelope>('/api/patient/record');
+    return hydrateEnvelope(res);
   },
   get: async (id: string): Promise<RecordEnvelope> => {
     const res = await api<RecordEnvelope>(`/api/records/${encodeURIComponent(id)}`);

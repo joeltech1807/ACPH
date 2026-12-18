@@ -5,6 +5,7 @@ import {
   MAX_INVITE_ATTEMPTS,
   SESSION_COOKIE,
   SESSION_TTL_MS,
+  VALID_PORTAL_ROLES,
   checkRateLimit,
   clientIp,
   generateInviteCode,
@@ -14,7 +15,9 @@ import {
   normalizeInviteCode,
   normalizeName,
   parseCookies,
+  portalCookieName,
   sessionCookieHeader,
+  sessionCookieHeaders,
   sha256,
   verifyPassword,
 } from './auth.mjs';
@@ -58,9 +61,7 @@ async function readJson(req, limit = MAX_JSON_BYTES) {
 }
 
 export function createApiHandler(db) {
-  const getSessionUser = async (req) => {
-    const cookies = parseCookies(req);
-    const token = cookies[SESSION_COOKIE];
+  const lookupSessionToken = async (token) => {
     if (!token) return null;
     const tokenHash = sha256(token);
     const now = new Date().toISOString();
@@ -72,12 +73,25 @@ export function createApiHandler(db) {
     return row ?? null;
   };
 
-  const createSession = async (userId, req) => {
+  const getSessionUser = async (req) => {
+    const cookies = parseCookies(req);
+    const portal = String(req.headers?.['x-acph-portal'] ?? '').trim().toLowerCase();
+    if (VALID_PORTAL_ROLES.has(portal)) {
+      const scoped = await lookupSessionToken(cookies[portalCookieName(portal)]);
+      if (scoped && scoped.role === portal) return scoped;
+      const legacy = await lookupSessionToken(cookies[SESSION_COOKIE]);
+      if (legacy && legacy.role === portal) return legacy;
+      return null;
+    }
+    return lookupSessionToken(cookies[SESSION_COOKIE]);
+  };
+
+  const createSession = async (userId, req, role) => {
     const token = generateSessionToken();
     const now = new Date().toISOString();
     const expires = new Date(Date.now() + SESSION_TTL_MS).toISOString();
     await db.run('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)', sha256(token), userId, expires, now);
-    return sessionCookieHeader(token, req, Math.floor(SESSION_TTL_MS / 1000));
+    return sessionCookieHeaders(token, req, Math.floor(SESSION_TTL_MS / 1000), role);
   };
 
   const logAudit = async (recordId, actor, action, details = '') => {
@@ -89,6 +103,8 @@ export function createApiHandler(db) {
 
   const serializeRecord = async (row, viewer) => {
     const data = JSON.parse(row.data_json);
+    // Keep JSON payload id strictly synced to the authoritative DB primary key
+    data.id = row.id;
     const owner = await db.get('SELECT id, display_name, role, email, phone FROM users WHERE id = ?', row.owner_id);
     if (owner && data.patientSection) {
       data.patientSection.nameOfHealer = owner.display_name;
@@ -137,7 +153,15 @@ export function createApiHandler(db) {
   const requireAuth = async (req, res, { allowMustChangePassword = false } = {}) => {
     const user = await getSessionUser(req);
     if (!user) {
-      sendJson(res, 401, { error: 'Authentication required.' });
+      sendJson(res, 401, { error: 'Authentication required. Please sign in again.' });
+      return null;
+    }
+    const expectedUserId = String(req.headers?.['x-acph-user-id'] ?? '').trim();
+    if (expectedUserId && user.id !== expectedUserId) {
+      sendJson(res, 409, {
+        code: 'SESSION_MISMATCH',
+        error: 'Another account signed in on this browser tab. Please refresh or use an incognito/separate window.',
+      });
       return null;
     }
     if (!allowMustChangePassword && user.must_change_password) {
@@ -192,16 +216,38 @@ export function createApiHandler(db) {
         if (portalRole && ['admin', 'healer', 'patient'].includes(portalRole) && user.role !== portalRole) {
           return sendJson(res, 403, { error: `Please sign in through the ${user.role.charAt(0).toUpperCase() + user.role.slice(1)} Login portal.` });
         }
-        const cookie = await createSession(user.id, req);
+        const cookies = await createSession(user.id, req, user.role);
         await logAudit(null, user, 'auth.login', `portal=${portalRole || user.role}`);
-        return sendJson(res, 200, { user: publicUser(user) }, { 'set-cookie': cookie });
+        return sendJson(res, 200, { user: publicUser(user) }, { 'set-cookie': cookies });
       }
 
       if (path === '/api/auth/logout' && method === 'POST') {
         const cookies = parseCookies(req);
-        const token = cookies[SESSION_COOKIE];
-        if (token) await db.run('DELETE FROM sessions WHERE token_hash = ?', sha256(token));
-        return sendJson(res, 200, { ok: true }, { 'set-cookie': sessionCookieHeader('', req, 0) });
+        const portal = String(req.headers?.['x-acph-portal'] ?? '').trim().toLowerCase();
+        const clearHeaders = [];
+        if (VALID_PORTAL_ROLES.has(portal)) {
+          const scopedName = portalCookieName(portal);
+          const scopedToken = cookies[scopedName];
+          if (scopedToken) await db.run('DELETE FROM sessions WHERE token_hash = ?', sha256(scopedToken));
+          clearHeaders.push(sessionCookieHeader('', req, 0, scopedName));
+          if (!cookies[SESSION_COOKIE] || cookies[SESSION_COOKIE] === scopedToken) {
+            if (cookies[SESSION_COOKIE] && cookies[SESSION_COOKIE] !== scopedToken) {
+              await db.run('DELETE FROM sessions WHERE token_hash = ?', sha256(cookies[SESSION_COOKIE]));
+            }
+            clearHeaders.push(sessionCookieHeader('', req, 0, SESSION_COOKIE));
+          }
+        } else {
+          const token = cookies[SESSION_COOKIE];
+          if (token) await db.run('DELETE FROM sessions WHERE token_hash = ?', sha256(token));
+          clearHeaders.push(sessionCookieHeader('', req, 0, SESSION_COOKIE));
+          for (const r of VALID_PORTAL_ROLES) {
+            const name = portalCookieName(r);
+            if (cookies[name] && cookies[name] === token) {
+              clearHeaders.push(sessionCookieHeader('', req, 0, name));
+            }
+          }
+        }
+        return sendJson(res, 200, { ok: true }, { 'set-cookie': clearHeaders });
       }
 
       if (path === '/api/auth/change-password' && method === 'POST') {
@@ -387,8 +433,20 @@ export function createApiHandler(db) {
         });
         const created = await db.get('SELECT * FROM users WHERE id = ?', userId);
         await logAudit(rec.id, created, 'invitation.activated', `username=${username}`);
-        const cookie = await createSession(userId, req);
-        return sendJson(res, 201, { user: publicUser(created), recordId: rec.id }, { 'set-cookie': cookie });
+        const cookies = await createSession(userId, req, 'patient');
+        return sendJson(res, 201, { user: publicUser(created), recordId: rec.id }, { 'set-cookie': cookies });
+      }
+
+      // ── Patient Self Record (Dedicated Patient-Only Endpoint) ────────────
+      if (path === '/api/patient/record' && method === 'GET') {
+        const user = await requireAuth(req, res);
+        if (!user) return;
+        if (user.role !== 'patient') {
+          return sendJson(res, 403, { error: 'Only patient accounts can access this endpoint.' });
+        }
+        const row = await db.get('SELECT * FROM patient_records WHERE patient_user_id = ? ORDER BY updated_at DESC LIMIT 1', user.id);
+        if (!row) return sendJson(res, 404, { error: 'No patient record is linked to this account yet.' });
+        return sendJson(res, 200, await serializeRecord(row, user));
       }
 
       // ── Patient Records (Strict Ownership & Role Isolation) ───────────────
@@ -443,6 +501,9 @@ export function createApiHandler(db) {
         if (!user) return;
         const row = await db.get('SELECT * FROM patient_records WHERE id = ?', recordId);
         if (!row || !canReadRecord(row, user)) {
+          console.warn(
+            `[ACPH authz] ${method} ${path} denied: user=${user.id} (${user.role}) rowExists=${Boolean(row)} owner=${row ? `${row.owner_type}:${row.owner_id}` : 'none'} patientUser=${row?.patient_user_id ?? 'none'}`,
+          );
           return sendJson(res, 404, { error: 'Record not found or access denied.' });
         }
 
@@ -502,11 +563,19 @@ export function createApiHandler(db) {
           }
 
           const nextVersion = row.version + 1;
-          await db.run(`
-            UPDATE patient_records
-            SET status = ?, data_json = ?, version = ?, updated_by = ?, updated_at = ?
-            WHERE id = ?
-          `, nextStatus, JSON.stringify(nextData), nextVersion, user.id, now, row.id);
+          if (user.role === 'patient') {
+            await db.run(`
+              UPDATE patient_records
+              SET status = ?, data_json = ?, version = ?, updated_by = ?, updated_at = ?
+              WHERE id = ? AND patient_user_id = ?
+            `, nextStatus, JSON.stringify(nextData), nextVersion, user.id, now, row.id, user.id);
+          } else {
+            await db.run(`
+              UPDATE patient_records
+              SET status = ?, data_json = ?, version = ?, updated_by = ?, updated_at = ?
+              WHERE id = ? AND owner_id = ? AND owner_type = ?
+            `, nextStatus, JSON.stringify(nextData), nextVersion, user.id, now, row.id, user.id, user.role);
+          }
           await logAudit(row.id, user, user.role === 'patient' ? 'record.patient_updated' : 'record.updated', `v${nextVersion}`);
           const updated = await db.get('SELECT * FROM patient_records WHERE id = ?', row.id);
           return sendJson(res, 200, await serializeRecord(updated, user));

@@ -24,22 +24,35 @@ async function waitForServer() {
   throw new Error('Server did not start');
 }
 
-function makeClient() {
-  let cookie = '';
-  return async (method, path, body) => {
+function makeClient(sharedJar = new Map()) {
+  const fn = async (method, path, body, extraHeaders = {}) => {
+    const cookieHeader = Array.from(sharedJar.entries()).map(([k, v]) => `${k}=${v}`).join('; ');
     const res = await fetch(`${BASE}${path}`, {
       method,
       headers: {
         ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
-        ...(cookie ? { cookie } : {}),
+        ...(cookieHeader ? { cookie: cookieHeader } : {}),
+        ...extraHeaders,
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
-    const setCookie = res.headers.get('set-cookie');
-    if (setCookie) cookie = setCookie.split(';')[0];
+    const setCookies = typeof res.headers.getSetCookie === 'function'
+      ? res.headers.getSetCookie()
+      : (res.headers.get('set-cookie') ? [res.headers.get('set-cookie')] : []);
+    for (const sc of setCookies) {
+      const pair = sc.split(';')[0];
+      const eq = pair.indexOf('=');
+      if (eq === -1) continue;
+      const k = pair.slice(0, eq).trim();
+      const v = pair.slice(eq + 1).trim();
+      if (!v || /Max-Age=0/i.test(sc)) sharedJar.delete(k);
+      else sharedJar.set(k, v);
+    }
     const data = await res.json().catch(() => ({}));
     return { status: res.status, data };
   };
+  fn.jar = sharedJar;
+  return fn;
 }
 
 function blankRecord(id, name) {
@@ -147,6 +160,12 @@ try {
   console.log('4. Invitation code verification, activation, and single-use rejection: PASS');
 
   // 5. Patient isolation & field-level security + sync back to Healer A
+  const ptSelf = await anon('GET', '/api/patient/record');
+  assert.equal(ptSelf.status, 200);
+  assert.equal(ptSelf.data.meta.id, 'rec_a_1');
+  assert.equal(ptSelf.data.record.id, 'rec_a_1');
+  assert.equal((await admin('GET', '/api/patient/record')).status, 403);
+  assert.equal((await healerA('GET', '/api/patient/record')).status, 403);
   const ptList = await anon('GET', '/api/records');
   assert.deepEqual(ptList.data.items.map((i) => i.meta.id), ['rec_a_1']);
   assert.equal((await anon('GET', '/api/records/rec_b_1')).status, 404);
@@ -197,6 +216,62 @@ try {
   assert.equal((await makeClient()('POST', '/api/invitations/verify', { patientName: 'Patient Beta', code: invB2.data.invitation.code })).status, 200);
   console.log('5b. Attachments sync + RBAC, healer patient-password reset, audit logs, expired invite rejection: PASS');
 
+  // 5c. Scenario A: Admin-owned patient invite -> activate -> save -> isolation (Healers blocked)
+  const adminInv = await admin('POST', '/api/records/rec_admin_1/invitations');
+  assert.equal(adminInv.status, 201);
+  const adminPt = makeClient();
+  const adminPtAct = await adminPt('POST', '/api/invitations/activate', {
+    patientName: 'Admin Patient 1', code: adminInv.data.invitation.code, username: 'patient_admin1', password: 'AdminPtPass#1',
+  });
+  assert.equal(adminPtAct.status, 201);
+  const adminPtSelf = await adminPt('GET', '/api/patient/record');
+  assert.equal(adminPtSelf.status, 200);
+  assert.equal(adminPtSelf.data.meta.id, 'rec_admin_1');
+  const adminPtUpdated = structuredClone(adminPtSelf.data.record);
+  adminPtUpdated.patientSection.city = 'Bengaluru';
+  adminPtUpdated.patientSection.healingDetails = 'TAMPER_ATTEMPT';
+  assert.equal((await adminPt('PUT', '/api/records/rec_admin_1', { record: adminPtUpdated, expectedVersion: 1 })).status, 200);
+  const adminCheck = await admin('GET', '/api/records/rec_admin_1');
+  assert.equal(adminCheck.data.record.patientSection.city, 'Bengaluru');
+  assert.equal(adminCheck.data.record.patientSection.healingDetails, '');
+  assert.equal((await healerA('GET', '/api/records/rec_admin_1')).status, 404);
+  assert.equal((await adminPt('GET', '/api/records/rec_a_1')).status, 404);
+  console.log('5c. Scenario A (Admin-owned patient invite, save, field guard, healer isolation): PASS');
+
+  // 5d. Same-browser multi-tab portal isolation (shared cookie jar for Admin + Healer A + Patient of Healer A)
+  const sharedJar = new Map();
+  const tabAdmin = makeClient(sharedJar);
+  const tabHealer = makeClient(sharedJar);
+  const tabPatient = makeClient(sharedJar);
+  const rAdm = await tabAdmin('POST', '/api/auth/login', { username: 'PH1', password: 'AdminStrong#1', portalRole: 'admin' });
+  assert.equal(rAdm.status, 200);
+  const rHlr = await tabHealer('POST', '/api/auth/login', { username: 'healerA', password: 'HealerPassA#1', portalRole: 'healer' });
+  assert.equal(rHlr.status, 200);
+  const rPt = await tabPatient('POST', '/api/auth/login', { username: 'patient_alpha', password: 'ResetPass#2', portalRole: 'patient' });
+  assert.equal(rPt.status, 200);
+  assert.equal((await tabPatient('POST', '/api/auth/change-password', { currentPassword: 'ResetPass#2', newPassword: 'PatientFinal#3' }, { 'x-acph-portal': 'patient', 'x-acph-user-id': rPt.data.user.id })).status, 200);
+  // Admin logs in AGAIN on the same cookie jar (previously overwrote acph_session and broke Patient tab save with 404!)
+  assert.equal((await tabAdmin('POST', '/api/auth/login', { username: 'PH1', password: 'AdminStrong#1', portalRole: 'admin' })).status, 200);
+  // Patient tab MUST still load and save its Healer-owned record!
+  const ptTabRec = await tabPatient('GET', '/api/patient/record', undefined, { 'x-acph-portal': 'patient', 'x-acph-user-id': rPt.data.user.id });
+  assert.equal(ptTabRec.status, 200);
+  ptTabRec.data.record.patientSection.city = 'Chennai';
+  const ptTabSave = await tabPatient('PUT', `/api/records/${ptTabRec.data.meta.id}`, { record: ptTabRec.data.record }, { 'x-acph-portal': 'patient', 'x-acph-user-id': rPt.data.user.id });
+  assert.equal(ptTabSave.status, 200);
+  assert.equal(ptTabSave.data.record.patientSection.city, 'Chennai');
+  // Portal-scoped logout: Admin logs out -> Patient tab stays logged in and can still save!
+  assert.equal((await tabAdmin('POST', '/api/auth/logout', undefined, { 'x-acph-portal': 'admin' })).status, 200);
+  assert.equal((await tabAdmin('GET', '/api/records', undefined, { 'x-acph-portal': 'admin' })).status, 401);
+  ptTabRec.data.record.patientSection.state = 'Tamil Nadu';
+  assert.equal((await tabPatient('PUT', `/api/records/${ptTabRec.data.meta.id}`, { record: ptTabRec.data.record }, { 'x-acph-portal': 'patient', 'x-acph-user-id': rPt.data.user.id })).status, 200);
+  // Same-portal cross-tab mismatch: another patient logs into the same cookie jar -> old Patient tab gets 409 SESSION_MISMATCH
+  const tabPatient2 = makeClient(sharedJar);
+  assert.equal((await tabPatient2('POST', '/api/auth/login', { username: 'patient_admin1', password: 'AdminPtPass#1', portalRole: 'patient' })).status, 200);
+  const mismatch = await tabPatient('PUT', `/api/records/${ptTabRec.data.meta.id}`, { record: ptTabRec.data.record }, { 'x-acph-portal': 'patient', 'x-acph-user-id': rPt.data.user.id });
+  assert.equal(mismatch.status, 409);
+  assert.equal(mismatch.data.code, 'SESSION_MISMATCH');
+  console.log('5d. Same-browser multi-tab portal cookies, scoped logout, and 409 SESSION_MISMATCH guard: PASS');
+
   // 6. Admin disables Healer B -> login rejected
   assert.equal((await admin('PATCH', `/api/admin/healers/${healerBId}`, { active: false })).status, 200);
   assert.equal((await makeClient()('POST', '/api/auth/login', { username: 'healerB', password: 'HealerPassB#1', portalRole: 'healer' })).status, 403);
@@ -245,6 +320,37 @@ try {
   await page.getByRole('button', { name: /Preview Before Export/i }).first().click();
   await page.getByText('Page 1 of 9').waitFor({ timeout: 15000 });
   console.log('7b. Deleting extra sheet updated PDF Preview to 9 pages & base sheet protected: PASS');
+
+  // 7c. Real 2-tab test in the SAME browser context: Patient tab edits & saves while Admin logs in on a 3rd tab!
+  const ptPage = await ctx.newPage();
+  await ptPage.goto(BASE, { waitUntil: 'networkidle' });
+  // Note: because Healer is logged in on ctx, sign in as Patient via a fresh invite or logout? Use ?invite= on a fresh tab!
+  await ptPage.evaluate(() => sessionStorage.setItem('acph_tab_portal', 'patient'));
+  await ptPage.reload({ waitUntil: 'networkidle' });
+  await ptPage.getByRole('tab', { name: /Patient/i }).click();
+  await ptPage.locator('#login-username').fill('patient_alpha');
+  await ptPage.locator('#login-password').fill('PatientFinal#3');
+  await ptPage.getByRole('button', { name: /Sign in as Patient/i }).click();
+  await ptPage.getByText('Welcome, Patient Alpha').waitFor({ timeout: 10000 });
+
+  // Open 3rd tab as Admin (different role) in the SAME browser context
+  const adminPage = await ctx.newPage();
+  await adminPage.goto(BASE, { waitUntil: 'networkidle' });
+  await adminPage.evaluate(() => sessionStorage.setItem('acph_tab_portal', 'admin'));
+  await adminPage.reload({ waitUntil: 'networkidle' });
+  await adminPage.getByRole('tab', { name: /Admin/i }).click();
+  await adminPage.locator('#login-username').fill('PH1');
+  await adminPage.locator('#login-password').fill('AdminStrong#1');
+  await adminPage.getByRole('button', { name: /Sign in as Admin/i }).click();
+  await adminPage.getByText('Healer Accounts').waitFor({ timeout: 10000 });
+
+  // Back to Patient tab: edit My Details -> click Save -> expect "Saved successfully."
+  await ptPage.getByRole('button', { name: /My Details/i }).click();
+  await ptPage.locator('#patient-age').waitFor();
+  await ptPage.locator('#patient-age').fill('35');
+  await ptPage.getByRole('button', { name: /^Save$/i }).click();
+  await ptPage.getByText('Saved successfully.').waitFor({ timeout: 10000 });
+  console.log('7c. Real 3-tab browser test (Healer + Patient + Admin in same context): Patient saved successfully: PASS');
 
   await browser.close();
   console.log('\nALL PORTAL SECURITY, SYNC, AND DYNAMIC MULTI-SHEET PDF TESTS PASSED!');

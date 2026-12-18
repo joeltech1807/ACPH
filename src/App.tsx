@@ -31,7 +31,9 @@ import {
 import {
   ApiError,
   authApi,
+  getActiveTabPortal,
   recordsApi,
+  setActiveTabSession,
   type AuditLogEntry,
   type AuthUser,
   type RecordEnvelope,
@@ -159,13 +161,23 @@ export function App() {
     }
   }, [authUser, showToast]);
 
-  // Check active session on startup
+  // Check active session on startup (if an invite link is opened in a fresh tab, show patient activation instead of hijacking into Admin/Healer)
   useEffect(() => {
+    if (initialInviteCode && !getActiveTabPortal()) {
+      setAuthChecked(true);
+      return;
+    }
     void authApi.me()
-      .then((res) => setAuthUser(res.user))
-      .catch(() => setAuthUser(null))
+      .then((res) => {
+        setActiveTabSession(res.user);
+        setAuthUser(res.user);
+      })
+      .catch(() => {
+        setActiveTabSession(null);
+        setAuthUser(null);
+      })
       .finally(() => setAuthChecked(true));
-  }, []);
+  }, [initialInviteCode]);
 
   useEffect(() => {
     if (authUser && !authUser.mustChangePassword && authUser.role !== 'patient') {
@@ -204,6 +216,7 @@ export function App() {
 
   const handleLogout = async () => {
     try { await authApi.logout(); } catch { /* ignore */ }
+    setActiveTabSession(null);
     setAuthUser(null);
     setActiveRecord(null);
     setActiveMeta(null);
@@ -438,6 +451,7 @@ export function App() {
       <LoginPortal
         initialInviteCode={initialInviteCode}
         onAuthenticated={(user) => {
+          setActiveTabSession(user);
           setAuthUser(user);
           setView('dashboard');
         }}
@@ -449,7 +463,10 @@ export function App() {
     return (
       <ForcePasswordChangeModal
         user={authUser}
-        onUpdated={(updated) => setAuthUser(updated)}
+        onUpdated={(updated) => {
+          setActiveTabSession(updated);
+          setAuthUser(updated);
+        }}
         onLogout={() => void handleLogout()}
       />
     );

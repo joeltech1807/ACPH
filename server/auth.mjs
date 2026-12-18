@@ -2,6 +2,12 @@ import { createHash, randomBytes } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 
 export const SESSION_COOKIE = 'acph_session';
+export const VALID_PORTAL_ROLES = new Set(['admin', 'healer', 'patient']);
+
+export function portalCookieName(role) {
+  const r = String(role ?? '').trim().toLowerCase();
+  return VALID_PORTAL_ROLES.has(r) ? `${SESSION_COOKIE}_${r}` : SESSION_COOKIE;
+}
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 export const MAX_INVITE_ATTEMPTS = 5;
@@ -56,10 +62,10 @@ export function parseCookies(req) {
   return map;
 }
 
-export function sessionCookieHeader(token, req, maxAgeSec) {
+export function sessionCookieHeader(token, req, maxAgeSec, cookieName = SESSION_COOKIE) {
   const isHttps = req.headers?.['x-forwarded-proto'] === 'https' || req.socket?.encrypted === true;
   const parts = [
-    `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
+    `${cookieName}=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
     'SameSite=Lax',
@@ -67,6 +73,16 @@ export function sessionCookieHeader(token, req, maxAgeSec) {
   ];
   if (isHttps) parts.push('Secure');
   return parts.join('; ');
+}
+
+/** Sets both the portal-scoped HttpOnly cookie (so Admin/Healer/Patient tabs coexist safely) and the legacy fallback cookie. */
+export function sessionCookieHeaders(token, req, maxAgeSec, role) {
+  const scoped = portalCookieName(role);
+  if (scoped === SESSION_COOKIE) return [sessionCookieHeader(token, req, maxAgeSec, SESSION_COOKIE)];
+  return [
+    sessionCookieHeader(token, req, maxAgeSec, scoped),
+    sessionCookieHeader(token, req, maxAgeSec, SESSION_COOKIE),
+  ];
 }
 
 // Simple in-memory sliding-window rate limiter (per key)
@@ -157,7 +173,10 @@ function normalizeFeedbackSheet(sheet, fallbackSheetNo) {
  * scanningSheets, protocolRows, additionalComments, status) are preserved untouched from `existing`.
  */
 export function mergePatientEditableFields(existing, incoming) {
-  const next = structuredClone(existing);
+  const next = structuredClone(existing && typeof existing === 'object' ? existing : {});
+  if (!next.patientSection || typeof next.patientSection !== 'object') {
+    next.patientSection = {};
+  }
   const inc = incoming && typeof incoming === 'object' ? incoming : {};
   const incP = inc.patientSection && typeof inc.patientSection === 'object' ? inc.patientSection : {};
 
