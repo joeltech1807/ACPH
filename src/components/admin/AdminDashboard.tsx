@@ -1,0 +1,362 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { CheckCircle2, KeyRound, LogOut, ShieldCheck, Stethoscope, UserPlus, Users, XCircle } from 'lucide-react';
+import { adminApi, authApi, type AuthUser, type HealerSummary, type RecordEnvelope } from '../../api/client';
+import type { HealingRecord } from '../../types/healingRecord';
+import { Dashboard } from '../Dashboard';
+
+interface AdminDashboardProps {
+  user: AuthUser;
+  envelopes: RecordEnvelope[];
+  isLoading: boolean;
+  onUserUpdated: (user: AuthUser) => void;
+  onLogout: () => void;
+  onNewRecord: () => void;
+  onEditRecord: (record: HealingRecord) => void;
+  onPreviewRecord: (record: HealingRecord) => void;
+  onExportPdf: (record: HealingRecord) => void;
+  onExportDocx: (record: HealingRecord) => void;
+  onShareWhatsApp: (record: HealingRecord) => void;
+  onDeleteRecord: (id: string) => void;
+}
+
+export const AdminDashboard: React.FC<AdminDashboardProps> = ({
+  user,
+  envelopes,
+  isLoading,
+  onUserUpdated,
+  onLogout,
+  onNewRecord,
+  onEditRecord,
+  onPreviewRecord,
+  onExportPdf,
+  onExportDocx,
+  onShareWhatsApp,
+  onDeleteRecord,
+}) => {
+  const [tab, setTab] = useState<'healers' | 'patients' | 'profile'>('healers');
+  const [healers, setHealers] = useState<HealerSummary[]>([]);
+  const [healersLoading, setHealersLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  // Create healer form
+  const [newUser, setNewUser] = useState('');
+  const [newPass, setNewPass] = useState('');
+  const [newName, setNewName] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newPhone, setNewPhone] = useState('');
+  const [creating, setCreating] = useState(false);
+
+  // Reset password modal inline
+  const [editingHealer, setEditingHealer] = useState<HealerSummary | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editPassword, setEditPassword] = useState('');
+
+  // Admin profile & password
+  const [profileName, setProfileName] = useState(user.displayName);
+  const [profileEmail, setProfileEmail] = useState(user.email);
+  const [profilePhone, setProfilePhone] = useState(user.phone);
+  const [curPw, setCurPw] = useState('');
+  const [nxtPw, setNxtPw] = useState('');
+
+  const loadHealers = useCallback(async () => {
+    setHealersLoading(true);
+    try {
+      const res = await adminApi.listHealers();
+      setHealers(res.healers);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load healers.');
+    } finally {
+      setHealersLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadHealers();
+  }, [loadHealers]);
+
+  const handleCreateHealer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(''); setNotice(''); setCreating(true);
+    try {
+      const { healer } = await adminApi.createHealer({
+        username: newUser.trim(),
+        password: newPass,
+        displayName: newName.trim(),
+        email: newEmail.trim(),
+        phone: newPhone.trim(),
+      });
+      setHealers((prev) => [healer, ...prev]);
+      setNewUser(''); setNewPass(''); setNewName(''); setNewEmail(''); setNewPhone('');
+      setNotice(`Healer "${healer.displayName}" created (password change required on first login).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not create healer.');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const toggleHealerActive = async (h: HealerSummary) => {
+    setError(''); setNotice('');
+    try {
+      const { healer } = await adminApi.updateHealer(h.id, { active: !h.active });
+      setHealers((prev) => prev.map((x) => (x.id === h.id ? healer : x)));
+      setNotice(`Healer "${healer.displayName}" ${healer.active ? 'activated' : 'deactivated'}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update healer.');
+    }
+  };
+
+  const handleSaveHealerEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingHealer) return;
+    setError(''); setNotice('');
+    try {
+      const { healer } = await adminApi.updateHealer(editingHealer.id, {
+        displayName: editName.trim(),
+        email: editEmail.trim(),
+        phone: editPhone.trim(),
+        ...(editPassword ? { password: editPassword } : {}),
+      });
+      setHealers((prev) => prev.map((x) => (x.id === healer.id ? healer : x)));
+      setEditingHealer(null);
+      setEditPassword('');
+      setNotice(`Updated healer "${healer.displayName}".`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update healer.');
+    }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(''); setNotice('');
+    try {
+      const { user: updated } = await authApi.updateProfile({ displayName: profileName, email: profileEmail, phone: profilePhone });
+      onUserUpdated(updated);
+      setNotice('Admin profile updated.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update profile.');
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(''); setNotice('');
+    try {
+      const { user: updated } = await authApi.changePassword(curPw, nxtPw);
+      onUserUpdated(updated);
+      setCurPw(''); setNxtPw('');
+      setNotice('Password changed successfully.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to change password.');
+    }
+  };
+
+  return (
+    <div className="min-h-[100dvh] bg-slate-50 pb-16">
+      <header className="border-b border-slate-200 bg-white sticky top-0 z-30">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-11 items-center justify-center rounded bg-slate-900 text-xs font-black text-white">PH</div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-bold text-slate-900">ACPH Admin Portal</span>
+                <span className="rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[10px] font-bold uppercase text-indigo-800">Admin</span>
+              </div>
+              <p className="text-xs text-slate-500">{user.displayName} (@{user.username})</p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button type="button" onClick={() => setTab('healers')} className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold ${tab === 'healers' ? 'bg-slate-900 text-white' : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>
+              <Stethoscope className="h-3.5 w-3.5" /> Healers ({healers.length})
+            </button>
+            <button type="button" onClick={() => setTab('patients')} className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold ${tab === 'patients' ? 'bg-slate-900 text-white' : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>
+              <Users className="h-3.5 w-3.5" /> My Patients ({envelopes.length})
+            </button>
+            <button type="button" onClick={() => setTab('profile')} className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold ${tab === 'profile' ? 'bg-slate-900 text-white' : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>
+              <KeyRound className="h-3.5 w-3.5" /> Profile
+            </button>
+            <button type="button" onClick={onLogout} className="inline-flex items-center gap-1.5 rounded-md border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100">
+              <LogOut className="h-3.5 w-3.5" /> Sign Out
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {tab === 'patients' ? (
+        <Dashboard
+          records={envelopes.map((e) => e.record)}
+          isLoading={isLoading}
+          onNewRecord={onNewRecord}
+          onEditRecord={onEditRecord}
+          onPreviewRecord={onPreviewRecord}
+          onExportPdf={onExportPdf}
+          onExportDocx={onExportDocx}
+          onShareWhatsApp={onShareWhatsApp}
+          onDeleteRecord={onDeleteRecord}
+        />
+      ) : (
+        <main className="mx-auto max-w-7xl px-4 sm:px-6 py-6 space-y-6">
+          <div className="flex items-start gap-2.5 rounded-lg border border-indigo-200 bg-indigo-50/70 px-4 py-3 text-xs text-indigo-950">
+            <ShieldCheck className="h-4 w-4 shrink-0 text-indigo-700 mt-0.5" />
+            <span>
+              <strong>Patient Privacy Boundary:</strong> As Admin, you manage healer accounts and your own Admin-owned patients. Patient records and patient credentials belonging to individual healers are strictly isolated on the backend and cannot be viewed or edited here.
+            </span>
+          </div>
+
+          {notice && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900">{notice}</p>}
+          {error && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-800">{error}</p>}
+
+          {tab === 'healers' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <div className="lg:col-span-4 rounded-xl border border-slate-200 bg-white p-5 space-y-4 self-start">
+                <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                  <UserPlus className="h-4 w-4 text-blue-700" /> Create Healer Account
+                </h2>
+                <form onSubmit={handleCreateHealer} className="space-y-3">
+                  <div>
+                    <label htmlFor="h-name" className="block text-xs font-semibold text-slate-700 mb-1">Full Name</label>
+                    <input id="h-name" required value={newName} onChange={(e) => setNewName(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                  </div>
+                  <div>
+                    <label htmlFor="h-user" className="block text-xs font-semibold text-slate-700 mb-1">Username</label>
+                    <input id="h-user" required minLength={3} value={newUser} onChange={(e) => setNewUser(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                  </div>
+                  <div>
+                    <label htmlFor="h-pass" className="block text-xs font-semibold text-slate-700 mb-1">Temporary Password (min 6)</label>
+                    <input id="h-pass" type="password" required minLength={6} value={newPass} onChange={(e) => setNewPass(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                  </div>
+                  <div>
+                    <label htmlFor="h-email" className="block text-xs font-semibold text-slate-700 mb-1">Email (optional)</label>
+                    <input id="h-email" type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                  </div>
+                  <div>
+                    <label htmlFor="h-phone" className="block text-xs font-semibold text-slate-700 mb-1">Phone (optional)</label>
+                    <input id="h-phone" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                  </div>
+                  <button type="submit" disabled={creating} className="w-full rounded-md bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50">
+                    {creating ? 'Creating…' : 'Create Healer'}
+                  </button>
+                </form>
+              </div>
+
+              <div className="lg:col-span-8 rounded-xl border border-slate-200 bg-white overflow-hidden">
+                <div className="border-b border-slate-200 bg-slate-50 px-5 py-3 flex items-center justify-between">
+                  <h2 className="text-sm font-bold text-slate-900">Registered Healers</h2>
+                  <span className="text-xs text-slate-500">{healers.filter((h) => h.active).length} active</span>
+                </div>
+                {healersLoading ? (
+                  <p className="p-8 text-center text-xs text-slate-500">Loading healers…</p>
+                ) : healers.length === 0 ? (
+                  <p className="p-8 text-center text-xs text-slate-500">No healers registered yet.</p>
+                ) : (
+                  <div className="divide-y divide-slate-200">
+                    {healers.map((h) => (
+                      <div key={h.id} className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-semibold text-sm text-slate-900">{h.displayName}</span>
+                            <span className="text-xs text-slate-500">@{h.username}</span>
+                            {h.active ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-800"><CheckCircle2 className="h-3 w-3" />Active</span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 border border-rose-200 px-2 py-0.5 text-[10px] font-semibold text-rose-800"><XCircle className="h-3 w-3" />Disabled</span>
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            {h.email || 'No email'} · {h.phone || 'No phone'} · {h.patientCount} private patient record(s)
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => { setEditingHealer(h); setEditName(h.displayName); setEditEmail(h.email); setEditPhone(h.phone); setEditPassword(''); }}
+                            className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            Edit / Reset PW
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void toggleHealerActive(h)}
+                            className={`rounded-md border px-2.5 py-1.5 text-xs font-semibold ${h.active ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100' : 'border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'}`}
+                          >
+                            {h.active ? 'Deactivate' : 'Activate'}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {tab === 'profile' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl">
+              <form onSubmit={handleSaveProfile} className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+                <h2 className="text-sm font-bold text-slate-900">Admin Profile</h2>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Display Name</label>
+                  <input required value={profileName} onChange={(e) => setProfileName(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Email</label>
+                  <input type="email" value={profileEmail} onChange={(e) => setProfileEmail(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Phone</label>
+                  <input value={profilePhone} onChange={(e) => setProfilePhone(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                </div>
+                <button type="submit" className="rounded-md bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800">Save Profile</button>
+              </form>
+
+              <form onSubmit={handleChangePassword} className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+                <h2 className="text-sm font-bold text-slate-900">Change Password</h2>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Current Password</label>
+                  <input type="password" required value={curPw} onChange={(e) => setCurPw(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">New Password (min 6)</label>
+                  <input type="password" required minLength={6} value={nxtPw} onChange={(e) => setNxtPw(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                </div>
+                <button type="submit" className="rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800">Update Password</button>
+              </form>
+            </div>
+          )}
+        </main>
+      )}
+
+      {editingHealer && (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/50 p-4" role="dialog" aria-modal="true">
+          <form onSubmit={handleSaveHealerEdit} className="w-full max-w-md rounded-xl bg-white p-5 shadow-2xl space-y-3">
+            <h3 className="text-sm font-bold text-slate-900">Edit Healer: @{editingHealer.username}</h3>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Full Name</label>
+              <input required value={editName} onChange={(e) => setEditName(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Email</label>
+              <input type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Phone</label>
+              <input value={editPhone} onChange={(e) => setEditPhone(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Reset Password (leave blank to keep)</label>
+              <input type="password" minLength={6} value={editPassword} onChange={(e) => setEditPassword(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setEditingHealer(null)} className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700">Cancel</button>
+              <button type="submit" className="rounded-md bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white">Save Changes</button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};

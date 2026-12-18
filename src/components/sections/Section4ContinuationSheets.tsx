@@ -24,8 +24,23 @@ export const Section4ContinuationSheets: React.FC<Section4ContinuationSheetsProp
   };
 
   const handleRemoveSheet = (idx: number) => {
-    if (sheets.length <= 1) return;
-    const next = sheets.filter((_, i) => i !== idx);
+    // Preserve the original mandatory base Feedback Sheet 2 (idx === 0)
+    if (idx === 0 || sheets.length <= 1) return;
+    const target = sheets[idx];
+    const hasData = Boolean(
+      target.symptomNames.some((s) => s.trim()) ||
+      target.entries.some((e) => e.healingNo.trim() || e.healingDate.trim() || e.scales.some((s) => s.trim())) ||
+      target.qualitativeBoxes.some((b) => b.feedback.trim() || b.healingNo.trim() || b.date.trim()),
+    );
+    const ok = window.confirm(
+      hasData
+        ? `Delete Feedback Sheet ${idx + 2}? It contains entered data that will be permanently removed. Other sheets will be renumbered without losing their data.`
+        : `Delete blank Feedback Sheet ${idx + 2}?`,
+    );
+    if (!ok) return;
+    const next = sheets
+      .filter((_, i) => i !== idx)
+      .map((sh, newIdx) => ({ ...sh, sheetNo: String(newIdx + 2) }));
     onChange(next);
     setActiveIdx(Math.max(0, idx - 1));
   };
@@ -54,7 +69,7 @@ export const Section4ContinuationSheets: React.FC<Section4ContinuationSheetsProp
                 Feedback Sheet {idx + 2}
                 {s.sheetNo && s.sheetNo !== String(idx + 2) ? ` (#${s.sheetNo})` : ''}
               </button>
-              {sheets.length > 1 && idx === safeIdx && (
+              {idx > 0 && idx === safeIdx && (
                 <button
                   type="button"
                   onClick={() => handleRemoveSheet(idx)}
@@ -74,7 +89,7 @@ export const Section4ContinuationSheets: React.FC<Section4ContinuationSheetsProp
           className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
         >
           <Plus className="h-3.5 w-3.5" />
-          Add Continuation Sheet
+          Add Another Feedback Sheet
         </button>
       </div>
 

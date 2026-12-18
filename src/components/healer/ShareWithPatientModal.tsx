@@ -1,0 +1,221 @@
+import React, { useState } from 'react';
+import { Check, Copy, KeyRound, Link2, MessageCircle, ShieldCheck, X } from 'lucide-react';
+import { recordsApi, type RecordMeta } from '../../api/client';
+
+interface ShareWithPatientModalProps {
+  recordId: string;
+  patientName: string;
+  patientPhone?: string;
+  meta: RecordMeta | null;
+  onClose: () => void;
+  onMetaUpdated: () => void;
+}
+
+export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
+  recordId,
+  patientName,
+  patientPhone = '',
+  meta,
+  onClose,
+  onMetaUpdated,
+}) => {
+  const [tab, setTab] = useState<'invite' | 'credentials'>(meta?.hasPatientAccount ? 'credentials' : 'invite');
+  const [invite, setInvite] = useState<{ code: string; expiresAt: string } | null>(null);
+  const [copied, setCopied] = useState<'code' | 'link' | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  // Credentials form (only for responsible owner)
+  const existingAccount = meta?.patientAccount ?? null;
+  const [username, setUsername] = useState(existingAccount?.username ?? '');
+  const [password, setPassword] = useState('');
+  const [active, setActive] = useState(existingAccount?.active ?? true);
+
+  const inviteUrl = invite ? `${window.location.origin}/?invite=${encodeURIComponent(invite.code)}` : '';
+
+  const handleGenerateInvite = async () => {
+    setError('');
+    setNotice('');
+    setBusy(true);
+    try {
+      const res = await recordsApi.createInvitation(recordId);
+      setInvite({ code: res.invitation.code, expiresAt: res.invitation.expiresAt });
+      setNotice('Single-use invitation generated (valid for 7 days). Copy it now — the code is only stored as a hash.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to generate invitation.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copyText = async (text: string, kind: 'code' | 'link') => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(kind);
+      window.setTimeout(() => setCopied(null), 2000);
+    } catch { /* ignore */ }
+  };
+
+  const openWhatsAppInvite = () => {
+    if (!invite) return;
+    const msg = `Hello ${patientName}, please activate your ACPH Patient Portal to complete your details and feedback.\n\nLink: ${inviteUrl}\nInvitation Code: ${invite.code}\n(Enter your full name exactly as: ${patientName})`;
+    const digits = patientPhone.replace(/\D/g, '');
+    const url = digits ? `https://wa.me/${digits}?text=${encodeURIComponent(msg)}` : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleSaveCredentials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    setBusy(true);
+    try {
+      await recordsApi.upsertPatientAccount(recordId, {
+        username: username.trim(),
+        ...(password ? { password } : {}),
+        active,
+      });
+      setPassword('');
+      setNotice(existingAccount ? 'Patient login updated.' : 'Patient login created (password change required on first sign-in).');
+      onMetaUpdated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update patient credentials.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/50 p-3 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="share-patient-title">
+      <div className="w-full max-w-lg rounded-xl bg-white p-5 shadow-2xl space-y-4 max-h-[92dvh] overflow-y-auto">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 id="share-patient-title" className="text-base font-bold text-slate-900">Share with Patient</h2>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Record: <strong>{patientName || 'Unnamed Patient'}</strong>
+            </p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" className="rounded p-1.5 text-slate-500 hover:bg-slate-100">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="flex gap-2 border-b border-slate-200 pb-2">
+          <button
+            type="button"
+            onClick={() => { setTab('invite'); setError(''); setNotice(''); }}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold ${tab === 'invite' ? 'bg-blue-50 text-blue-800 border border-blue-200' : 'text-slate-600 hover:bg-slate-50'}`}
+          >
+            <Link2 className="h-3.5 w-3.5" />
+            Invitation Code
+          </button>
+          <button
+            type="button"
+            onClick={() => { setTab('credentials'); setError(''); setNotice(''); }}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold ${tab === 'credentials' ? 'bg-blue-50 text-blue-800 border border-blue-200' : 'text-slate-600 hover:bg-slate-50'}`}
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            Patient Login Credentials
+          </button>
+        </div>
+
+        {tab === 'invite' ? (
+          <div className="space-y-3.5">
+            {meta?.hasPatientAccount ? (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+                This patient already has an active portal login (<strong>{meta.patientAccount?.username}</strong>). Use the <strong>Patient Login Credentials</strong> tab to reset their password or disable access.
+              </div>
+            ) : (
+              <>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Generate a secure, single-use invitation code linked <strong>only</strong> to this patient record. The patient must enter their exact full name (<strong>{patientName || 'save name first'}</strong>) and this code to activate their own portal account.
+                </p>
+                {!patientName.trim() && (
+                  <p className="rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
+                    Please enter and save the patient&apos;s full name first.
+                  </p>
+                )}
+                <button
+                  type="button"
+                  disabled={busy || !patientName.trim()}
+                  onClick={handleGenerateInvite}
+                  className="w-full rounded-md bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                >
+                  {busy ? 'Generating…' : invite ? 'Generate New Invitation Code' : 'Generate Invitation Code'}
+                </button>
+
+                {invite && (
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 space-y-3">
+                    <div>
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">Invitation Code</span>
+                      <div className="mt-1 flex items-center gap-2">
+                        <code className="flex-1 rounded border border-slate-300 bg-white px-3 py-2 font-mono text-base font-bold tracking-widest text-slate-900 text-center">
+                          {invite.code}
+                        </code>
+                        <button type="button" onClick={() => void copyText(invite.code, 'code')} className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100">
+                          {copied === 'code' ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                          {copied === 'code' ? 'Copied' : 'Copy'}
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">Direct Activation Link</span>
+                      <div className="mt-1 flex items-center gap-2">
+                        <input readOnly value={inviteUrl} className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700" />
+                        <button type="button" onClick={() => void copyText(inviteUrl, 'link')} className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">
+                          {copied === 'link' ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                          {copied === 'link' ? 'Copied' : 'Copy'}
+                        </button>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={openWhatsAppInvite}
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-md bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                    >
+                      <MessageCircle className="h-4 w-4" />
+                      Share Invitation via WhatsApp
+                    </button>
+                    <p className="text-[11px] text-slate-500">
+                      Expires: {new Date(invite.expiresAt).toLocaleString()}
+                    </p>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        ) : (
+          <form onSubmit={handleSaveCredentials} className="space-y-3">
+            <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px] text-slate-600">
+              <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-700 mt-0.5" />
+              <span>Only you (the responsible owner of this record) can create, reset, or disable this patient&apos;s login. Other healers and the Admin cannot edit it.</span>
+            </div>
+            <div>
+              <label htmlFor="pt-cred-user" className="block text-xs font-semibold text-slate-700 mb-1">Patient Username</label>
+              <input id="pt-cred-user" type="text" required minLength={3} value={username} onChange={(e) => setUsername(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label htmlFor="pt-cred-pass" className="block text-xs font-semibold text-slate-700 mb-1">
+                {existingAccount ? 'New Password (leave blank to keep current)' : 'Temporary Password (min 6 chars)'}
+              </label>
+              <input id="pt-cred-pass" type="password" required={!existingAccount} minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            {existingAccount && (
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700">
+                <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
+                Account active (uncheck to disable patient login)
+              </label>
+            )}
+            <button type="submit" disabled={busy} className="w-full rounded-md bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50">
+              {busy ? 'Saving…' : existingAccount ? 'Update Patient Credentials' : 'Create Patient Login'}
+            </button>
+          </form>
+        )}
+
+        {notice && <p role="status" className="rounded-md bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-900">{notice}</p>}
+        {error && <p role="alert" className="rounded-md bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-800">{error}</p>}
+      </div>
+    </div>
+  );
+};

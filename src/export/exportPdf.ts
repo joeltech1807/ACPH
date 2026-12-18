@@ -197,8 +197,21 @@ export async function exportToPdf(record: HealingRecord, onOverflow?: (warning: 
   if (!res.ok) throw new Error(`Failed to load PDF template: HTTP ${res.status}`);
   const templateBytes = await res.arrayBuffer();
 
-  // 2. Load into pdf-lib (preserves ALL original content)
-  const pdfDoc = await PDFDocument.load(templateBytes, { ignoreEncryption: true });
+  // 2. Load original template and assemble pages dynamically (copying Page 2 for extra scanning sheets & Page 4 for extra feedback sheets)
+  const templateDoc = await PDFDocument.load(templateBytes, { ignoreEncryption: true });
+  const scanSheets = record.scanningSheets?.length ? record.scanningSheets : [null];
+  const contSheets = record.continuationSheets?.length ? record.continuationSheets : [null];
+  const templateIndices = [
+    0,
+    ...scanSheets.map(() => 1),
+    2,
+    ...contSheets.map(() => 3),
+    4,
+    5,
+  ];
+  const pdfDoc = await PDFDocument.create();
+  const copiedPages = await pdfDoc.copyPages(templateDoc, templateIndices);
+  for (const copied of copiedPages) pdfDoc.addPage(copied);
 
   // 3. Embed fonts
   const font     = await pdfDoc.embedFont(StandardFonts.Helvetica);
@@ -279,46 +292,45 @@ export async function exportToPdf(record: HealingRecord, onOverflow?: (warning: 
   drawField(p1, font, PAGE1.advancedBookPageNo,   s1.advancedBookPgNo, onOverflow);
   drawField(p1, font, PAGE1.psychotherapyPageNo,  s1.psychotherapyPgNo, onOverflow);
 
-  // ═══ PAGE 2 — Scanning Results ══════════════════════════════════════════
-  const p2 = pg(1);
-  const scanSheets = record.scanningSheets ?? [];
-  const scan = scanSheets[0];
+  // ═══ PAGE 2+ — Scanning Results (1 page per scanning sheet) ═════════════
+  const keyToName: Record<string, string> = {
+    basic:            'Basic',
+    sex:              'Sex',
+    navel:            'Navel',
+    mengMein:         'Meng Mein',
+    frontSpleen:      'Front Spleen',
+    backSpleen:       'Back Spleen',
+    frontSolarPlexus: 'Front Solar Plexus',
+    backSolarPlexus:  'Back Solar Plexus',
+    frontHeart:       'Front Heart',
+    backHeart:        'Back Heart',
+    throat:           'Throat',
+    ajna:             'Ajna',
+    forehead:         'Forehead',
+    crown:            'Crown',
+    backHead:         'Back Head',
+    leftTemple:       'Left Temple',
+    rightTemple:      'Right Temple',
+    leftJaw:          'Left Jaw',
+    rightJaw:         'Right Jaw',
+    secondaryThroat:  'Secondary Throat',
+    leftHand:         'Left Hand',
+    rightHand:        'Right Hand',
+    leftSole:         'Left Sole',
+    rightSole:        'Right Sole',
+    perineum:         'Perineum',
+  };
 
-  if (scan) {
-    drawField(p2, font, PAGE2.healingNumber, scan.healingNumber, onOverflow);
+  scanSheets.forEach((scan, scanIdx) => {
+    if (!scan) return;
+    const scanPageIdx = 1 + scanIdx;
+    const p2 = pg(scanPageIdx);
+    drawField(p2, font, PAGE2.healingNumber, scan.healingNumber || String(scanIdx + 1), onOverflow);
 
     const rowByName: Record<string, ScanningRow> = {};
     for (const row of scan.rows) {
       rowByName[row.name] = row;
     }
-
-    const keyToName: Record<string, string> = {
-      basic:            'Basic',
-      sex:              'Sex',
-      navel:            'Navel',
-      mengMein:         'Meng Mein',
-      frontSpleen:      'Front Spleen',
-      backSpleen:       'Back Spleen',
-      frontSolarPlexus: 'Front Solar Plexus',
-      backSolarPlexus:  'Back Solar Plexus',
-      frontHeart:       'Front Heart',
-      backHeart:        'Back Heart',
-      throat:           'Throat',
-      ajna:             'Ajna',
-      forehead:         'Forehead',
-      crown:            'Crown',
-      backHead:         'Back Head',
-      leftTemple:       'Left Temple',
-      rightTemple:      'Right Temple',
-      leftJaw:          'Left Jaw',
-      rightJaw:         'Right Jaw',
-      secondaryThroat:  'Secondary Throat',
-      leftHand:         'Left Hand',
-      rightHand:        'Right Hand',
-      leftSole:         'Left Sole',
-      rightSole:        'Right Sole',
-      perineum:         'Perineum',
-    };
 
     for (const [key, rowY] of Object.entries(SCANNING_ROWS)) {
       const chakraName = keyToName[key];
@@ -345,7 +357,7 @@ export async function exportToPdf(record: HealingRecord, onOverflow?: (warning: 
           SCANNING_ORGAN_NAME_SPEC.maxWidth,
           SCANNING_ORGAN_NAME_SPEC.fontSize,
           organRow.name,
-          1,
+          scanPageIdx,
           onOverflow,
           'left',
         );
@@ -355,22 +367,23 @@ export async function exportToPdf(record: HealingRecord, onOverflow?: (warning: 
       drawScanCode(p2, font, SCANNING_COL_X.activationBefore, rowY, organRow.activationBefore);
       drawScanCode(p2, font, SCANNING_COL_X.activationAfter,  rowY, organRow.activationAfter);
     });
-  }
+  });
 
-  // ═══ PAGES 3 & 4 — Feedback From Patients ══════════════════════════════
+  // ═══ FEEDBACK PAGES (Page 3 primary + Page 4 per continuation sheet) ════
+  const firstFeedbackPageIdx = 1 + scanSheets.length;
   const feedbackData = [
-    { pageIdx: 2, sheet: record.primaryFeedback },
-    ...record.continuationSheets.map((sh, i) => ({ pageIdx: 3 + i, sheet: sh })),
+    { pageIdx: firstFeedbackPageIdx, sheet: record.primaryFeedback, seqNo: 1 },
+    ...contSheets.map((sh, i) => ({ pageIdx: firstFeedbackPageIdx + 1 + i, sheet: sh, seqNo: i + 2 })),
   ];
 
-  for (const { pageIdx, sheet } of feedbackData.slice(0, 2)) {
+  for (const { pageIdx, sheet, seqNo } of feedbackData) {
     if (!sheet) continue;
     const fbPg = pg(pageIdx);
     const ft = FEEDBACK_TABLE;
     const qfb = QUAL_FEEDBACK_BOXES(pageIdx);
 
     // Sheet number inside padded SHEET NO. box
-    drawField(fbPg, font, qfb.sheetNo, sheet.sheetNo || String(pageIdx - 1), onOverflow);
+    drawField(fbPg, font, qfb.sheetNo, sheet.sheetNo || String(seqNo), onOverflow);
 
     // Symptom name headers in the 4 header boxes
     const symCols = [ft.col_sym1, ft.col_sym2, ft.col_sym3, ft.col_sym4];
@@ -412,7 +425,8 @@ export async function exportToPdf(record: HealingRecord, onOverflow?: (warning: 
   }
 
   // ═══ PAGE 5 — Healer's Protocol Understanding ═══════════════════════════
-  const p5 = pg(4);
+  const p5Idx = firstFeedbackPageIdx + 1 + contSheets.length;
+  const p5 = pg(p5Idx);
   const pt = PROTOCOL_TABLE;
 
   record.protocolRows.slice(0, pt.maxRows).forEach((row, i) => {
@@ -445,7 +459,7 @@ export async function exportToPdf(record: HealingRecord, onOverflow?: (warning: 
   });
 
   // ═══ PAGE 6 — Healer's Additional Comments ══════════════════════════════
-  const p6 = pg(5);
+  const p6 = pg(p5Idx + 1);
   const ac = record.additionalComments;
 
   drawField(p6, font, PAGE6.additionalComments,  ac.healersAdditionalComments, onOverflow);

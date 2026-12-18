@@ -1,0 +1,192 @@
+import type { HealingRecord } from '../types/healingRecord';
+import { normalizeHealingRecord } from '../utils/recordFactory';
+
+export type UserRole = 'admin' | 'healer' | 'patient';
+
+export interface AuthUser {
+  id: string;
+  username: string;
+  role: UserRole;
+  displayName: string;
+  email: string;
+  phone: string;
+  active: boolean;
+  mustChangePassword: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface HealerSummary extends AuthUser {
+  patientCount: number;
+}
+
+export interface PatientAccountSummary {
+  id: string;
+  username: string;
+  displayName: string;
+  active: boolean;
+  updatedAt: string;
+}
+
+export interface RecordMeta {
+  id: string;
+  ownerType: 'admin' | 'healer';
+  ownerId: string;
+  ownerDisplayName: string;
+  patientUserId: string | null;
+  hasPatientAccount: boolean;
+  status: 'draft' | 'completed';
+  version: number;
+  updatedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+  patientAccount: PatientAccountSummary | null;
+}
+
+export interface AuditLogEntry {
+  id: number;
+  actor_role: string;
+  actor_name: string | null;
+  action: string;
+  details: string;
+  created_at: string;
+}
+
+export interface RecordEnvelope {
+  record: HealingRecord;
+  meta: RecordMeta;
+  auditLogs?: AuditLogEntry[];
+}
+
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  data?: any;
+  constructor(message: string, status: number, code?: string, data?: any) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.data = data;
+  }
+}
+
+async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    credentials: 'same-origin',
+    headers: {
+      ...(init?.body ? { 'content-type': 'application/json' } : {}),
+      ...(init?.headers ?? {}),
+    },
+    ...init,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new ApiError(data?.error || `Request failed (HTTP ${res.status})`, res.status, data?.code, data);
+  }
+  return data as T;
+}
+
+function hydrateEnvelope(env: RecordEnvelope): RecordEnvelope {
+  return { ...env, record: normalizeHealingRecord(env.record) };
+}
+
+export const authApi = {
+  me: () => api<{ user: AuthUser | null }>('/api/auth/me'),
+  login: (username: string, password: string, portalRole: UserRole) =>
+    api<{ user: AuthUser }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password, portalRole }),
+    }),
+  logout: () => api<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    api<{ user: AuthUser }>('/api/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+  updateProfile: (payload: { displayName: string; email: string; phone: string }) =>
+    api<{ user: AuthUser }>('/api/auth/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+};
+
+export const adminApi = {
+  listHealers: () => api<{ healers: HealerSummary[] }>('/api/admin/healers'),
+  createHealer: (payload: { username: string; password: string; displayName: string; email?: string; phone?: string }) =>
+    api<{ healer: HealerSummary }>('/api/admin/healers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateHealer: (id: string, payload: { displayName?: string; email?: string; phone?: string; active?: boolean; password?: string }) =>
+    api<{ healer: HealerSummary }>(`/api/admin/healers/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+};
+
+export const recordsApi = {
+  list: async (): Promise<RecordEnvelope[]> => {
+    const res = await api<{ items: RecordEnvelope[] }>('/api/records');
+    return res.items.map(hydrateEnvelope);
+  },
+  get: async (id: string): Promise<RecordEnvelope> => {
+    const res = await api<RecordEnvelope>(`/api/records/${encodeURIComponent(id)}`);
+    return hydrateEnvelope(res);
+  },
+  create: async (record: HealingRecord): Promise<RecordEnvelope> => {
+    const res = await api<RecordEnvelope>('/api/records', {
+      method: 'POST',
+      body: JSON.stringify({ record }),
+    });
+    return hydrateEnvelope(res);
+  },
+  update: async (id: string, record: HealingRecord, expectedVersion?: number): Promise<RecordEnvelope> => {
+    const res = await api<RecordEnvelope>(`/api/records/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ record, expectedVersion }),
+    });
+    return hydrateEnvelope(res);
+  },
+  remove: (id: string) => api<{ ok: boolean }>(`/api/records/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  createInvitation: (id: string) =>
+    api<{ invitation: { id: string; code: string; patientName: string; expiresAt: string } }>(
+      `/api/records/${encodeURIComponent(id)}/invitations`,
+      { method: 'POST' },
+    ),
+  listInvitations: (id: string) =>
+    api<{ invitations: Array<{ id: string; expires_at: string; used_at: string | null; failed_attempts: number; created_at: string }> }>(
+      `/api/records/${encodeURIComponent(id)}/invitations`,
+    ),
+  upsertPatientAccount: (id: string, payload: { username?: string; password?: string; active?: boolean }) =>
+    api<{ patientAccount: AuthUser }>(`/api/records/${encodeURIComponent(id)}/patient-account`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  uploadAttachment: async (recordId: string, meta: { id: string; name: string; mimeType: string; size: number; category: 'medical_report' | 'protocol' }, file: File) => {
+    const dataBase64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+      reader.onerror = () => reject(new Error('Failed to read file.'));
+      reader.readAsDataURL(file);
+    });
+    return api(`/api/records/${encodeURIComponent(recordId)}/attachments`, {
+      method: 'POST',
+      body: JSON.stringify({ ...meta, dataBase64 }),
+    });
+  },
+  deleteAttachment: (recordId: string, attId: string) =>
+    api(`/api/records/${encodeURIComponent(recordId)}/attachments/${encodeURIComponent(attId)}`, { method: 'DELETE' }),
+};
+
+export const invitationsApi = {
+  verify: (patientName: string, code: string) =>
+    api<{ valid: boolean; healerName: string }>('/api/invitations/verify', {
+      method: 'POST',
+      body: JSON.stringify({ patientName, code }),
+    }),
+  activate: (payload: { patientName: string; code: string; username: string; password: string }) =>
+    api<{ user: AuthUser; recordId: string }>('/api/invitations/activate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+};

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -8,9 +8,11 @@ import {
   Eraser,
   Eye,
   FileText,
+  LogOut,
   MessageCircle,
   Printer,
   Save,
+  Share2,
   Menu,
   MoreVertical,
   X,
@@ -27,10 +29,13 @@ import {
   getRecordProgress,
 } from './utils/recordFactory';
 import {
-  deleteRecord as dbDeleteRecord,
-  listRecords,
-  saveRecord as dbSaveRecord,
-} from './db/storage';
+  ApiError,
+  authApi,
+  recordsApi,
+  type AuthUser,
+  type RecordEnvelope,
+  type RecordMeta,
+} from './api/client';
 import { downloadBlob, sanitizeFilename } from './utils/download';
 import { exportToPdf } from './export/exportPdf';
 import { exportToDocx } from './export/exportDocx';
@@ -47,6 +52,11 @@ import { WhatsAppShareDialog } from './components/WhatsAppShareDialog';
 import { FloatingTextToolbar } from './components/FloatingTextToolbar';
 import { AcpHVoiceAssistant } from './components/AcpHVoiceAssistant';
 import { PwaControls } from './components/PwaControls';
+import { LoginPortal } from './components/auth/LoginPortal';
+import { ForcePasswordChangeModal } from './components/auth/ForcePasswordChangeModal';
+import { AdminDashboard } from './components/admin/AdminDashboard';
+import { PatientPortal } from './components/patient/PatientPortal';
+import { ShareWithPatientModal } from './components/healer/ShareWithPatientModal';
 
 type ViewMode = 'dashboard' | 'editor' | 'preview';
 type ActionTone = 'neutral' | 'emerald' | 'dark' | 'blue';
@@ -66,16 +76,29 @@ const ACTION_ICON_TONES: Record<ActionTone, string> = {
 };
 
 export function App() {
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const initialInviteCode = useMemo(() => {
+    try { return new URLSearchParams(window.location.search).get('invite')?.trim().toUpperCase() ?? ''; }
+    catch { return ''; }
+  }, []);
+
   const [view, setView] = useState<ViewMode>('dashboard');
-  const [records, setRecords] = useState<HealingRecord[]>([]);
+  const [envelopes, setEnvelopes] = useState<RecordEnvelope[]>([]);
+  const records = useMemo(() => envelopes.map((e) => e.record), [envelopes]);
   const [isLoading, setIsLoading] = useState(true);
   const [activeRecord, setActiveRecord] = useState<HealingRecord | null>(null);
+  const [activeMeta, setActiveMeta] = useState<RecordMeta | null>(null);
+  const [isPersistedOnServer, setIsPersistedOnServer] = useState(false);
+  const [sharePatientOpen, setSharePatientOpen] = useState(false);
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [shareRecord, setShareRecord] = useState<HealingRecord | null>(null);
   const [activeSection, setActiveSection] = useState<SectionId>(1);
   const [previewPage, setPreviewPage] = useState(1);
   const [isDirty, setIsDirty] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [toast, setToast] = useState<{ text: string; tone: 'success' | 'error' } | null>(null);
+  const autoSaveTimerRef = useRef<number | null>(null);
 
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
@@ -114,21 +137,78 @@ export function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  const refreshRecords = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const list = await listRecords();
-      setRecords(list);
-    } catch {
-      showToast('Failed to read local database.', 'error');
-    } finally {
+  const refreshRecords = useCallback(async (silent = false) => {
+    if (!authUser || authUser.mustChangePassword || authUser.role === 'patient') {
       setIsLoading(false);
+      return;
     }
-  }, [showToast]);
+    if (!silent) setIsLoading(true);
+    try {
+      const list = await recordsApi.list();
+      setEnvelopes(list);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setAuthUser(null);
+      } else if (!silent) {
+        showToast('Failed to load records from the server.', 'error');
+      }
+    } finally {
+      if (!silent) setIsLoading(false);
+    }
+  }, [authUser, showToast]);
+
+  // Check active session on startup
+  useEffect(() => {
+    void authApi.me()
+      .then((res) => setAuthUser(res.user))
+      .catch(() => setAuthUser(null))
+      .finally(() => setAuthChecked(true));
+  }, []);
 
   useEffect(() => {
-    void refreshRecords();
-  }, [refreshRecords]);
+    if (authUser && !authUser.mustChangePassword && authUser.role !== 'patient') {
+      void refreshRecords(false);
+    } else {
+      setEnvelopes([]);
+      setIsLoading(false);
+    }
+  }, [authUser, refreshRecords]);
+
+  // Poll for automatic sync with patient updates
+  useEffect(() => {
+    if (!authUser || authUser.mustChangePassword || authUser.role === 'patient') return;
+    const poll = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (view === 'dashboard') {
+        void refreshRecords(true);
+      } else if ((view === 'editor' || view === 'preview') && activeRecord && isPersistedOnServer && !isDirty) {
+        void recordsApi.get(activeRecord.id)
+          .then((env) => {
+            if (!activeMeta || env.meta.version > activeMeta.version) {
+              setActiveRecord(env.record);
+              setActiveMeta(env.meta);
+            }
+          })
+          .catch(() => { /* ignore transient poll error */ });
+      }
+    };
+    const interval = window.setInterval(poll, 8000);
+    window.addEventListener('focus', poll);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', poll);
+    };
+  }, [authUser, view, activeRecord, activeMeta, isPersistedOnServer, isDirty, refreshRecords]);
+
+  const handleLogout = async () => {
+    try { await authApi.logout(); } catch { /* ignore */ }
+    setAuthUser(null);
+    setActiveRecord(null);
+    setActiveMeta(null);
+    setEnvelopes([]);
+    setIsDirty(false);
+    setView('dashboard');
+  };
 
   // Warn before closing browser tab with unsaved edits
   useEffect(() => {
@@ -143,21 +223,40 @@ export function App() {
   }, [isDirty]);
 
   const handleNewRecord = () => {
-    setActiveRecord(createBlankHealingRecord());
+    const fresh = createBlankHealingRecord();
+    if (authUser) fresh.patientSection.nameOfHealer = authUser.displayName;
+    setActiveRecord(fresh);
+    setActiveMeta(null);
+    setIsPersistedOnServer(false);
     setActiveSection(1);
     setIsDirty(false);
+    setSaveState('idle');
     setView('editor');
   };
 
   const handleEditRecord = (record: HealingRecord) => {
+    const env = envelopes.find((e) => e.record.id === record.id) ?? null;
     setActiveRecord(structuredClone(record));
+    setActiveMeta(env?.meta ?? null);
+    setIsPersistedOnServer(Boolean(env));
     setActiveSection(1);
     setIsDirty(false);
+    setSaveState('idle');
     setView('editor');
+    // Fetch freshest version from server
+    if (env) {
+      void recordsApi.get(record.id).then((fresh) => {
+        setActiveRecord(fresh.record);
+        setActiveMeta(fresh.meta);
+      }).catch(() => { /* keep list copy */ });
+    }
   };
 
   const handlePreviewFromDashboard = (record: HealingRecord) => {
+    const env = envelopes.find((e) => e.record.id === record.id) ?? null;
     setActiveRecord(structuredClone(record));
+    setActiveMeta(env?.meta ?? null);
+    setIsPersistedOnServer(Boolean(env));
     setIsDirty(false);
     setView('preview');
   };
@@ -168,38 +267,70 @@ export function App() {
       return updater(prev);
     });
     setIsDirty(true);
+    setSaveState('idle');
   };
 
-  const persistRecord = async (statusOverride?: RecordStatus): Promise<HealingRecord | null> => {
+  const persistRecord = useCallback(async (statusOverride?: RecordStatus, silent = false): Promise<HealingRecord | null> => {
     if (!activeRecord) return null;
+    setSaveState('saving');
     try {
       const toSave: HealingRecord = {
         ...activeRecord,
         status: statusOverride ?? activeRecord.status,
       };
-      const saved = await dbSaveRecord(toSave);
-      setActiveRecord(saved);
+      const savedEnv = isPersistedOnServer
+        ? await recordsApi.update(toSave.id, toSave, activeMeta?.version)
+        : await recordsApi.create(toSave);
+      setActiveRecord(savedEnv.record);
+      setActiveMeta(savedEnv.meta);
+      setIsPersistedOnServer(true);
       setIsDirty(false);
-      await refreshRecords();
-      showToast(
-        saved.status === 'completed'
-          ? 'Record saved and marked as Completed.'
-          : 'Draft saved locally.'
-      );
-      return saved;
-    } catch {
-      showToast('Failed to save record to IndexedDB.', 'error');
+      setSaveState('saved');
+      await refreshRecords(true);
+      if (!silent) {
+        showToast(
+          savedEnv.record.status === 'completed'
+            ? 'Record saved and marked as Completed.'
+            : 'Saved successfully.'
+        );
+      }
+      return savedEnv.record;
+    } catch (err) {
+      setSaveState('error');
+      if (err instanceof ApiError && err.status === 409 && err.data?.latest) {
+        const latest = err.data.latest as RecordEnvelope;
+        setActiveRecord(latest.record);
+        setActiveMeta(latest.meta);
+        setIsDirty(false);
+        showToast('Record was updated concurrently by the patient. Reloaded latest version.', 'error');
+        return null;
+      }
+      if (!silent) {
+        showToast(err instanceof Error ? `Save failed: ${err.message}` : 'Failed to save record.', 'error');
+      }
       return null;
     }
-  };
+  }, [activeRecord, isPersistedOnServer, activeMeta?.version, refreshRecords, showToast]);
+
+  // Debounced auto-save for already-persisted records
+  useEffect(() => {
+    if (!isDirty || !isPersistedOnServer || view !== 'editor') return;
+    if (autoSaveTimerRef.current !== null) window.clearTimeout(autoSaveTimerRef.current);
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      void persistRecord(undefined, true);
+    }, 1500);
+    return () => {
+      if (autoSaveTimerRef.current !== null) window.clearTimeout(autoSaveTimerRef.current);
+    };
+  }, [isDirty, isPersistedOnServer, view, persistRecord]);
 
   const handleDeleteRecord = async (recordId: string) => {
     try {
-      await dbDeleteRecord(recordId);
-      await refreshRecords();
+      await recordsApi.remove(recordId);
+      await refreshRecords(true);
       showToast('Record permanently deleted.');
-    } catch {
-      showToast('Failed to delete record.', 'error');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to delete record.', 'error');
     }
   };
 
@@ -285,9 +416,45 @@ export function App() {
         { key: 'preview', label: 'Preview Before Export', icon: Eye, tone: 'neutral', onClick: () => setView('preview') },
         { key: 'pdf', label: 'EXPORT AS PDF', icon: Download, tone: 'dark', disabled: isExporting, onClick: () => void handleExportPdf(activeRecord) },
         { key: 'docx', label: 'EXPORT AS WORD (DOCX)', icon: FileText, tone: 'blue', disabled: isExporting, onClick: () => void handleExportDocx(activeRecord) },
+        { key: 'share-patient', label: 'Share with Patient', icon: Share2, tone: 'blue', onClick: () => {
+          void (async () => {
+            const saved = isPersistedOnServer && !isDirty ? activeRecord : await persistRecord('draft', true);
+            if (saved) setSharePatientOpen(true);
+          })();
+        } },
         { key: 'whatsapp', label: 'WhatsApp', icon: MessageCircle, tone: 'emerald', onClick: () => handleShareWhatsApp(activeRecord) },
       ]
     : [];
+
+  if (!authChecked) {
+    return <div className="min-h-[100dvh] grid place-items-center bg-slate-50 text-sm text-slate-600">Checking session…</div>;
+  }
+
+  if (!authUser) {
+    return (
+      <LoginPortal
+        initialInviteCode={initialInviteCode}
+        onAuthenticated={(user) => {
+          setAuthUser(user);
+          setView('dashboard');
+        }}
+      />
+    );
+  }
+
+  if (authUser.mustChangePassword) {
+    return (
+      <ForcePasswordChangeModal
+        user={authUser}
+        onUpdated={(updated) => setAuthUser(updated)}
+        onLogout={() => void handleLogout()}
+      />
+    );
+  }
+
+  if (authUser.role === 'patient') {
+    return <PatientPortal user={authUser} onLogout={() => void handleLogout()} />;
+  }
 
   return (
     <>
@@ -306,17 +473,50 @@ export function App() {
       )}
 
       {view === 'dashboard' && (
-        <Dashboard
-          records={records}
-          isLoading={isLoading}
-          onNewRecord={handleNewRecord}
-          onEditRecord={handleEditRecord}
-          onPreviewRecord={handlePreviewFromDashboard}
-          onExportPdf={(rec) => void handleExportPdf(rec)}
-          onExportDocx={(rec) => void handleExportDocx(rec)}
-          onShareWhatsApp={handleShareWhatsApp}
-          onDeleteRecord={(id) => void handleDeleteRecord(id)}
-        />
+        authUser.role === 'admin' ? (
+          <AdminDashboard
+            user={authUser}
+            envelopes={envelopes}
+            isLoading={isLoading}
+            onUserUpdated={setAuthUser}
+            onLogout={() => void handleLogout()}
+            onNewRecord={handleNewRecord}
+            onEditRecord={handleEditRecord}
+            onPreviewRecord={handlePreviewFromDashboard}
+            onExportPdf={(rec) => void handleExportPdf(rec)}
+            onExportDocx={(rec) => void handleExportDocx(rec)}
+            onShareWhatsApp={handleShareWhatsApp}
+            onDeleteRecord={(id) => void handleDeleteRecord(id)}
+          />
+        ) : (
+          <div>
+            <div className="no-print border-b border-slate-200 bg-slate-900 text-white px-4 sm:px-6 py-2">
+              <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 text-xs">
+                <span className="truncate">
+                  <strong>Healer Portal</strong> · {authUser.displayName} (@{authUser.username}) · {records.length} assigned patient(s)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleLogout()}
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-600 px-2.5 py-1 text-[11px] font-semibold hover:bg-slate-800"
+                >
+                  <LogOut className="h-3 w-3" /> Sign Out
+                </button>
+              </div>
+            </div>
+            <Dashboard
+              records={records}
+              isLoading={isLoading}
+              onNewRecord={handleNewRecord}
+              onEditRecord={handleEditRecord}
+              onPreviewRecord={handlePreviewFromDashboard}
+              onExportPdf={(rec) => void handleExportPdf(rec)}
+              onExportDocx={(rec) => void handleExportDocx(rec)}
+              onShareWhatsApp={handleShareWhatsApp}
+              onDeleteRecord={(id) => void handleDeleteRecord(id)}
+            />
+          </div>
+        )
       )}
 
       {view === 'preview' && activeRecord && (
@@ -407,7 +607,18 @@ export function App() {
                     >
                       {activeRecord.status}
                     </span>
-                    {isDirty && (
+                    {saveState === 'saving' && (
+                      <span className="hidden shrink-0 text-[11px] font-medium text-blue-700 sm:inline">• Saving…</span>
+                    )}
+                    {saveState === 'saved' && !isDirty && (
+                      <span className="hidden shrink-0 text-[11px] font-medium text-emerald-700 sm:inline">• Saved successfully</span>
+                    )}
+                    {saveState === 'error' && (
+                      <button type="button" onClick={() => void persistRecord()} className="hidden shrink-0 text-[11px] font-medium text-rose-700 underline sm:inline">
+                        • Save failed – Retry
+                      </button>
+                    )}
+                    {isDirty && saveState !== 'saving' && saveState !== 'error' && (
                       <span className="hidden shrink-0 text-[11px] font-medium text-amber-700 sm:inline">
                         • Unsaved changes
                       </span>
@@ -727,6 +938,21 @@ export function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {sharePatientOpen && activeRecord && (
+        <ShareWithPatientModal
+          recordId={activeRecord.id}
+          patientName={activeRecord.patientSection.patientName}
+          patientPhone={activeRecord.patientSection.contactWhatsapp}
+          meta={activeMeta}
+          onClose={() => setSharePatientOpen(false)}
+          onMetaUpdated={() => {
+            void recordsApi.get(activeRecord.id).then((fresh) => {
+              setActiveMeta(fresh.meta);
+            }).catch(() => {});
+          }}
+        />
       )}
 
       {shareRecord && (

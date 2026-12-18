@@ -1,0 +1,192 @@
+import { createHash, randomBytes } from 'node:crypto';
+import bcrypt from 'bcryptjs';
+
+export const SESSION_COOKIE = 'acph_session';
+export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+export const MAX_INVITE_ATTEMPTS = 5;
+
+const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // unambiguous (no 0/O, 1/I/L)
+
+export function hashPassword(plain) {
+  return bcrypt.hashSync(String(plain), 10);
+}
+
+export function verifyPassword(plain, hash) {
+  if (!plain || !hash) return false;
+  return bcrypt.compareSync(String(plain), String(hash));
+}
+
+export function sha256(value) {
+  return createHash('sha256').update(String(value)).digest('hex');
+}
+
+export function generateSessionToken() {
+  return randomBytes(32).toString('base64url');
+}
+
+export function generateInviteCode() {
+  const bytes = randomBytes(8);
+  let out = '';
+  for (let i = 0; i < 8; i++) {
+    out += INVITE_ALPHABET[bytes[i] % INVITE_ALPHABET.length];
+    if (i === 3) out += '-';
+  }
+  return out;
+}
+
+export function normalizeInviteCode(raw) {
+  return String(raw ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+export function normalizeName(raw) {
+  return String(raw ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+export function parseCookies(req) {
+  const header = req.headers?.cookie ?? '';
+  const map = {};
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    const k = part.slice(0, eq).trim();
+    const v = part.slice(eq + 1).trim();
+    if (k) map[k] = decodeURIComponent(v);
+  }
+  return map;
+}
+
+export function sessionCookieHeader(token, req, maxAgeSec) {
+  const isHttps = req.headers?.['x-forwarded-proto'] === 'https' || req.socket?.encrypted === true;
+  const parts = [
+    `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${maxAgeSec}`,
+  ];
+  if (isHttps) parts.push('Secure');
+  return parts.join('; ');
+}
+
+// Simple in-memory sliding-window rate limiter (per key)
+const buckets = new Map();
+export function checkRateLimit(key, maxRequests = 15, windowMs = 10 * 60 * 1000) {
+  const now = Date.now();
+  const list = (buckets.get(key) ?? []).filter((t) => now - t < windowMs);
+  if (list.length >= maxRequests) {
+    buckets.set(key, list);
+    return false;
+  }
+  list.push(now);
+  buckets.set(key, list);
+  return true;
+}
+
+export function clientIp(req) {
+  const fwd = req.headers?.['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) return fwd.split(',')[0].trim();
+  return req.socket?.remoteAddress || 'unknown';
+}
+
+const PATIENT_EDITABLE_SECTION1_KEYS = [
+  'patientName',
+  'age',
+  'gender',
+  'maritalStatus',
+  'email',
+  'contactWhatsapp',
+  'occupation',
+  'addressLine1And2',
+  'city',
+  'state',
+  'zipPincode',
+  'medicalConditionDiagnosis',
+  'symptom1',
+  'symptom2',
+  'symptom3',
+  'symptom4',
+  'declarationComplementMedicine',
+  'declarationReleaseLiability',
+  'declarationTestimonialConsent',
+  'signatureOfPatient',
+  'signatureOfPatientImage',
+  'declarationDate',
+];
+
+function normalizeFeedbackSheet(sheet, fallbackSheetNo) {
+  const src = sheet && typeof sheet === 'object' ? sheet : {};
+  const id = typeof src.id === 'string' && src.id ? src.id : `fb_${fallbackSheetNo}`;
+  const rawEntries = Array.isArray(src.entries) ? src.entries.slice(0, 12) : [];
+  const entries = Array.from({ length: 12 }, (_, i) => {
+    const e = rawEntries[i] && typeof rawEntries[i] === 'object' ? rawEntries[i] : {};
+    const scales = Array.isArray(e.scales) ? e.scales : [];
+    return {
+      id: typeof e.id === 'string' && e.id ? e.id : `${id}_row_${i + 1}`,
+      healingNo: String(e.healingNo ?? ''),
+      healingDate: String(e.healingDate ?? ''),
+      scales: [0, 1, 2, 3].map((k) => {
+        const v = String(scales[k] ?? '').trim();
+        return v === '' || (/^(?:[0-9]|10)$/.test(v)) ? v : '';
+      }),
+    };
+  });
+  const rawBoxes = Array.isArray(src.qualitativeBoxes) ? src.qualitativeBoxes : [];
+  const qualitativeBoxes = [0, 1, 2].map((i) => {
+    const b = rawBoxes[i] && typeof rawBoxes[i] === 'object' ? rawBoxes[i] : {};
+    return {
+      feedback: String(b.feedback ?? ''),
+      healingNo: String(b.healingNo ?? ''),
+      date: String(b.date ?? ''),
+    };
+  });
+  const rawNames = Array.isArray(src.symptomNames) ? src.symptomNames : [];
+  const symptomNames = [0, 1, 2, 3].map((i) => String(rawNames[i] ?? ''));
+  return {
+    id,
+    sheetNo: String(src.sheetNo ?? fallbackSheetNo) || fallbackSheetNo,
+    symptomNames,
+    entries,
+    qualitativeBoxes,
+  };
+}
+
+/**
+ * Strictly merges ONLY patient-editable fields onto the authoritative DB record.
+ * All healer-only fields (healingDetails, book page numbers, nameOfHealer, protocol attachments,
+ * scanningSheets, protocolRows, additionalComments, status) are preserved untouched from `existing`.
+ */
+export function mergePatientEditableFields(existing, incoming) {
+  const next = structuredClone(existing);
+  const inc = incoming && typeof incoming === 'object' ? incoming : {};
+  const incP = inc.patientSection && typeof inc.patientSection === 'object' ? inc.patientSection : {};
+
+  for (const key of PATIENT_EDITABLE_SECTION1_KEYS) {
+    if (key in incP) {
+      if (key.startsWith('declaration') && key !== 'declarationDate') {
+        next.patientSection[key] = Boolean(incP[key]);
+      } else {
+        next.patientSection[key] = String(incP[key] ?? '');
+      }
+    }
+  }
+
+  // Patients can only update medical_report attachments; healer protocol attachments are always preserved
+  if (Array.isArray(incP.attachments)) {
+    const existingProtocols = (existing.patientSection?.attachments ?? []).filter((a) => a.category === 'protocol');
+    const incomingReports = incP.attachments.filter((a) => a && a.category === 'medical_report');
+    next.patientSection.attachments = [...incomingReports, ...existingProtocols];
+  }
+
+  if (inc.primaryFeedback) {
+    next.primaryFeedback = normalizeFeedbackSheet(inc.primaryFeedback, '1');
+  }
+  if (Array.isArray(inc.continuationSheets) && inc.continuationSheets.length > 0) {
+    // Allow updating existing sheets and keep exact 12-row, 3-box structure; cap at 20 sheets
+    next.continuationSheets = inc.continuationSheets.slice(0, 20).map((sh, idx) =>
+      normalizeFeedbackSheet(sh, String(idx + 2)),
+    );
+  }
+
+  return next;
+}

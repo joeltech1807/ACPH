@@ -98,13 +98,26 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
   };
 
   const addScanningSheet = () => {
-    const next = [...sheets, createBlankScanningSheet()];
+    const fresh = createBlankScanningSheet();
+    fresh.healingNumber = String(sheets.length + 1);
+    const next = [...sheets, fresh];
     onChange(next);
     setActiveSheetIdx(next.length - 1);
   };
 
   const removeScanningSheet = (idx: number) => {
-    if (sheets.length <= 1) return;
+    // Preserve the original mandatory base Scanning Sheet 1 (idx === 0)
+    if (idx === 0 || sheets.length <= 1) return;
+    const target = sheets[idx];
+    const hasData = target.rows.some(
+      (r) => r.energyBefore || r.energyAfter || r.activationBefore || r.activationAfter || (r.category === 'organ_mini' && r.name.trim()),
+    );
+    const ok = window.confirm(
+      hasData
+        ? `Delete Scanning Sheet ${idx + 1}? It contains entered scanning data that will be permanently removed. Other sheets will be preserved.`
+        : `Delete blank Scanning Sheet ${idx + 1}?`,
+    );
+    if (!ok) return;
     const next = sheets.filter((_, i) => i !== idx);
     onChange(next);
     setActiveSheetIdx(Math.max(0, idx - 1));
@@ -206,7 +219,7 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
                 Scanning Sheet {idx + 1}
                 {s.healingNumber ? ` (#${s.healingNumber})` : ''}
               </button>
-              {sheets.length > 1 && idx === safeIdx && (
+              {idx > 0 && idx === safeIdx && (
                 <button
                   type="button"
                   onClick={() => removeScanningSheet(idx)}

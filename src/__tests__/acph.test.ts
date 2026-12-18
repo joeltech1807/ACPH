@@ -11,7 +11,9 @@ import {
   FIXED_FEEDBACK_ROWS,
   FIXED_PROTOCOL_ROWS,
   createBlankFeedbackEntry,
+  createBlankFeedbackSheet,
   createBlankHealingRecord,
+  createBlankScanningSheet,
   extractAllHealingNumbers,
   matchesSearchQuery,
   normalizeHealingRecord,
@@ -298,4 +300,27 @@ describe('ACPH PDF & DOCX Document Generation', () => {
     }
   });
 
+  it('inserts additional scanning and feedback sheets into the PDF at exact section positions (8 pages)', async () => {
+    const templateBytes = await readFile(new URL('../../public/acph-template.pdf', import.meta.url));
+    const fetchStub = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(templateBytes, { status: 200, headers: { 'content-type': 'application/pdf' } }),
+    );
+    try {
+      const rec = createBlankHealingRecord();
+      rec.patientSection.patientName = 'Dynamic Sheets Patient';
+      const scan2 = createBlankScanningSheet();
+      scan2.healingNumber = '2';
+      scan2.rows[0].energyBefore = 'D';
+      rec.scanningSheets.push(scan2);
+      const fb3 = createBlankFeedbackSheet(12, '3');
+      fb3.entries[0].healingNo = 'H25';
+      rec.continuationSheets.push(fb3);
+
+      const bytes = await exportToPdf(rec);
+      const doc = await PDFDocument.load(bytes);
+      expect(doc.getPageCount()).toBe(8);
+    } finally {
+      fetchStub.mockRestore();
+    }
+  });
 });
