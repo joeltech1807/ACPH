@@ -164,7 +164,7 @@ export function createApiHandler(db) {
       });
       return null;
     }
-    if (!allowMustChangePassword && user.must_change_password) {
+    if (!allowMustChangePassword && user.role !== 'patient' && user.must_change_password) {
       sendJson(res, 403, { code: 'PASSWORD_CHANGE_REQUIRED', error: 'You must change your temporary password before continuing.' });
       return null;
     }
@@ -253,6 +253,9 @@ export function createApiHandler(db) {
       if (path === '/api/auth/change-password' && method === 'POST') {
         const user = await requireAuth(req, res, { allowMustChangePassword: true });
         if (!user) return;
+        if (user.role === 'patient') {
+          return sendJson(res, 403, { error: 'Patients cannot change their own username or password. Please contact your assigned healer.' });
+        }
         const body = await readJson(req, 16 * 1024);
         const currentPassword = String(body.currentPassword ?? '');
         const newPassword = String(body.newPassword ?? '');
@@ -662,7 +665,7 @@ export function createApiHandler(db) {
           if (dup) return sendJson(res, 409, { error: 'That username is already taken.' });
           if (newPassword && newPassword.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters.' });
           if (newPassword) {
-            await db.run('UPDATE users SET username = ?, password_hash = ?, active = ?, must_change_password = 1, updated_at = ? WHERE id = ?', newUsername, hashPassword(newPassword), active, now, pu.id);
+            await db.run('UPDATE users SET username = ?, password_hash = ?, active = ?, must_change_password = 0, updated_at = ? WHERE id = ?', newUsername, hashPassword(newPassword), active, now, pu.id);
             await db.run('DELETE FROM sessions WHERE user_id = ?', pu.id);
           } else {
             await db.run('UPDATE users SET username = ?, active = ?, updated_at = ? WHERE id = ?', newUsername, active, now, pu.id);
@@ -687,7 +690,7 @@ export function createApiHandler(db) {
           const puId = `usr_${randomUUID()}`;
           await db.run(`
             INSERT INTO users (id, username, password_hash, role, display_name, email, phone, active, must_change_password, created_by, created_at, updated_at)
-            VALUES (?, ?, ?, 'patient', ?, '', '', 1, 1, ?, ?, ?)
+            VALUES (?, ?, ?, 'patient', ?, '', '', 1, 0, ?, ?, ?)
           `, puId, username, hashPassword(password), displayName, user.id, now, now);
           await db.run('UPDATE patient_records SET patient_user_id = ?, updated_at = ? WHERE id = ?', puId, now, recordId);
           const created = await db.get('SELECT * FROM users WHERE id = ?', puId);

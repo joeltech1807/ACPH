@@ -200,12 +200,16 @@ try {
   assert.equal(attHealer.data.dataBase64, sampleB64);
   assert.equal((await admin('GET', '/api/records/rec_a_1/attachments/att_med_1')).status, 404);
   assert.equal((await healerB('GET', '/api/records/rec_a_1/attachments/att_med_1')).status, 404);
-  // Healer A resets own patient's password -> patient logs in with new password
+  // Healer A resets own patient's password -> patient logs in directly (NO forced password change, and patient cannot change own password)
   assert.equal((await healerA('POST', '/api/records/rec_a_1/patient-account', { username: 'patient_alpha', password: 'ResetPass#2', active: true })).status, 200);
   const ptRelogin = makeClient();
   const relog = await ptRelogin('POST', '/api/auth/login', { username: 'patient_alpha', password: 'ResetPass#2', portalRole: 'patient' });
   assert.equal(relog.status, 200);
-  assert.equal(relog.data.user.mustChangePassword, true);
+  assert.equal(relog.data.user.mustChangePassword, false);
+  // Patient cannot change their own password (403)
+  assert.equal((await ptRelogin('POST', '/api/auth/change-password', { currentPassword: 'ResetPass#2', newPassword: 'SelfChanged#9' })).status, 403);
+  // Patient still logs straight into their record with the healer-set password
+  assert.equal((await ptRelogin('GET', '/api/patient/record')).status, 200);
   // Audit log visible to owner
   const withAudit = await healerA('GET', '/api/records/rec_a_1');
   assert.ok(Array.isArray(withAudit.data.auditLogs) && withAudit.data.auditLogs.length >= 4);
@@ -249,7 +253,6 @@ try {
   assert.equal(rHlr.status, 200);
   const rPt = await tabPatient('POST', '/api/auth/login', { username: 'patient_alpha', password: 'ResetPass#2', portalRole: 'patient' });
   assert.equal(rPt.status, 200);
-  assert.equal((await tabPatient('POST', '/api/auth/change-password', { currentPassword: 'ResetPass#2', newPassword: 'PatientFinal#3' }, { 'x-acph-portal': 'patient', 'x-acph-user-id': rPt.data.user.id })).status, 200);
   // Admin logs in AGAIN on the same cookie jar (previously overwrote acph_session and broke Patient tab save with 404!)
   assert.equal((await tabAdmin('POST', '/api/auth/login', { username: 'PH1', password: 'AdminStrong#1', portalRole: 'admin' })).status, 200);
   // Patient tab MUST still load and save its Healer-owned record!
@@ -329,7 +332,7 @@ try {
   await ptPage.reload({ waitUntil: 'networkidle' });
   await ptPage.getByRole('tab', { name: /Patient/i }).click();
   await ptPage.locator('#login-username').fill('patient_alpha');
-  await ptPage.locator('#login-password').fill('PatientFinal#3');
+  await ptPage.locator('#login-password').fill('ResetPass#2');
   await ptPage.getByRole('button', { name: /Sign in as Patient/i }).click();
   await ptPage.getByText('Welcome, Patient Alpha').waitFor({ timeout: 10000 });
 

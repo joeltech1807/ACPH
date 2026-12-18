@@ -165,7 +165,7 @@ export function publicUser(row) {
     email: row.email ?? '',
     phone: row.phone ?? '',
     active: Boolean(Number(row.active)),
-    mustChangePassword: Boolean(Number(row.must_change_password)),
+    mustChangePassword: row.role === 'patient' ? false : Boolean(Number(row.must_change_password)),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

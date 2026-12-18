@@ -79,7 +79,9 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
         active,
       });
       setPassword('');
-      setNotice(existingAccount ? 'Patient login updated.' : 'Patient login created (password change required on first sign-in).');
+      setNotice(existingAccount
+        ? 'Patient login updated. Only you can change their username or password.'
+        : 'Patient login created. Only you can change their username or password.');
       onMetaUpdated();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update patient credentials.');
@@ -199,7 +201,7 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
           <form onSubmit={handleSaveCredentials} className="space-y-3">
             <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px] text-slate-600">
               <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-700 mt-0.5" />
-              <span>Only you (the responsible owner of this record) can create, reset, or disable this patient&apos;s login. Other healers and the Admin cannot edit it.</span>
+              <span>Only you (the responsible owner of this record) can create, change, reset, or disable this patient&apos;s username and password. The patient, other healers, and the Admin cannot edit it.</span>
             </div>
             <div>
               <label htmlFor="pt-cred-user" className="block text-xs font-semibold text-slate-700 mb-1">Patient Username</label>
@@ -207,7 +209,7 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
             </div>
             <div>
               <label htmlFor="pt-cred-pass" className="block text-xs font-semibold text-slate-700 mb-1">
-                {existingAccount ? 'New Password (leave blank to keep current)' : 'Temporary Password (min 6 chars)'}
+                {existingAccount ? 'New Password (leave blank to keep current)' : 'Password (min 6 chars)'}
               </label>
               <input id="pt-cred-pass" type="password" required={!existingAccount} minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
             </div>

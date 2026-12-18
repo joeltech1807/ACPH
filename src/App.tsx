@@ -459,7 +459,7 @@ export function App() {
     );
   }
 
-  if (authUser.mustChangePassword) {
+  if (authUser.mustChangePassword && authUser.role !== 'patient') {
     return (
       <ForcePasswordChangeModal
         user={authUser}
