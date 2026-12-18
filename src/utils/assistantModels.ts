@@ -6,6 +6,10 @@ import {
   getSavedModelProfile,
   type ModelProfileId,
 } from './assistantModelConfig';
+import {
+  validateMedicalFactPreservation,
+  type FactPreservationResult,
+} from './quickCorrection';
 
 export type AssistantModelName = 'asr' | 'chat';
 export interface AssistantModelDiagnostic {
@@ -24,6 +28,16 @@ export interface AssistantModelDiagnostic {
   errorStack?: string;
   attemptFailures?: string[];
 }
+export interface EnhanceMetrics {
+  tokenizationMs?: number;
+  ttftMs?: number;
+  generationMs?: number;
+  modelCallMs?: number;
+  backend?: 'webgpu' | 'wasm' | string;
+  modelId?: string;
+  dtype?: string;
+}
+
 export interface AssistantModelProgress {
   model: AssistantModelName;
   status?: string;
@@ -35,14 +49,36 @@ export interface AssistantModelProgress {
   etaSeconds?: number;
   message?: string;
   diagnostic?: AssistantModelDiagnostic;
-  metrics?: { tokenizationMs?: number; generationMs?: number; modelCallMs?: number };
+  metrics?: EnhanceMetrics;
 }
 
-type Pending = { resolve: (text: string) => void; reject: (error: Error) => void; onProgress?: (progress: AssistantModelProgress) => void };
+export type EnhanceMode = 'rewrite' | 'concise';
+
+export interface EnhanceResult {
+  text: string;
+  factCheck: FactPreservationResult;
+  metrics: EnhanceMetrics;
+  exceedsPdfCapacity: boolean;
+}
+
+export interface LoadedChatModelInfo {
+  loaded: boolean;
+  modelId?: string;
+  backend?: 'webgpu' | 'wasm';
+  dtype?: string;
+}
+
+type Pending = {
+  resolve: (value: { text: string; metrics?: EnhanceMetrics }) => void;
+  reject: (error: Error & { cancelled?: boolean }) => void;
+  onProgress?: (progress: AssistantModelProgress) => void;
+  onToken?: (text: string, ttftMs?: number) => void;
+};
 let worker: Worker | null = null;
 const pending = new Map<string, Pending>();
 let sequence = 0;
 let chatLoadedInMemory = false;
+let loadedChatInfo: LoadedChatModelInfo = { loaded: false };
 
 function getWorker() {
   if (!worker) {
@@ -65,29 +101,41 @@ function getWorker() {
           diagnostic: data.diagnostic,
           metrics: data.metrics,
         });
+      } else if (data.type === 'token') {
+        operation.onToken?.(data.text ?? '', data.ttftMs);
       } else if (data.type === 'ready') {
-        if (data.model === 'chat') chatLoadedInMemory = true;
+        if (data.model === 'chat') {
+          chatLoadedInMemory = true;
+          loadedChatInfo = {
+            loaded: true,
+            modelId: data.diagnostic?.modelId,
+            backend: data.diagnostic?.backend ?? data.device,
+            dtype: data.diagnostic?.dtype,
+          };
+        }
         if (data.diagnostic) {
           operation.onProgress?.({
             model: data.model,
-            message: `${data.model === 'asr' ? 'Speech' : 'Conversational'} model ready after verified inference check.`,
+            message: `${data.model === 'asr' ? 'Speech' : 'Local writing'} model ready.`,
             diagnostic: data.diagnostic,
           });
         }
-        operation.resolve(data.device ?? 'ready');
+        operation.resolve({ text: data.device ?? 'ready' });
         pending.delete(data.requestId);
       } else if (data.type === 'result') {
-        operation.resolve(data.text ?? '');
+        operation.resolve({ text: data.text ?? '', metrics: data.metrics });
         pending.delete(data.requestId);
       } else if (data.type === 'error') {
         if (data.diagnostic) {
           operation.onProgress?.({
             model: data.model,
-            message: 'Model initialization failed.',
+            message: data.cancelled ? 'Enhancement cancelled.' : 'Model initialization failed.',
             diagnostic: data.diagnostic,
           });
         }
-        operation.reject(new Error(data.error || 'Local assistant model failed.'));
+        const err = new Error(data.error || 'Local assistant model failed.') as Error & { cancelled?: boolean };
+        if (data.cancelled) err.cancelled = true;
+        operation.reject(err);
         pending.delete(data.requestId);
       }
     });
@@ -96,17 +144,39 @@ function getWorker() {
       for (const item of pending.values()) item.reject(new Error(detail));
       pending.clear();
       worker = null;
+      chatLoadedInMemory = false;
+      loadedChatInfo = { loaded: false };
     });
   }
   return worker;
 }
 
-function request(type: string, payload: Record<string, unknown>, onProgress?: (progress: AssistantModelProgress) => void, transfer: Transferable[] = []) {
+function requestRaw(
+  type: string,
+  payload: Record<string, unknown>,
+  options?: {
+    onProgress?: (progress: AssistantModelProgress) => void;
+    onToken?: (text: string, ttftMs?: number) => void;
+    onRequestId?: (requestId: string) => void;
+  },
+  transfer: Transferable[] = [],
+) {
   const requestId = `assistant_${Date.now()}_${sequence++}`;
-  return new Promise<string>((resolve, reject) => {
-    pending.set(requestId, { resolve, reject, onProgress });
+  options?.onRequestId?.(requestId);
+  return new Promise<{ text: string; metrics?: EnhanceMetrics }>((resolve, reject) => {
+    pending.set(requestId, { resolve, reject, onProgress: options?.onProgress, onToken: options?.onToken });
     getWorker().postMessage({ type, requestId, ...payload }, transfer);
   });
+}
+
+async function request(type: string, payload: Record<string, unknown>, onProgress?: (progress: AssistantModelProgress) => void, transfer: Transferable[] = []) {
+  const res = await requestRaw(type, payload, { onProgress }, transfer);
+  return res.text;
+}
+
+export function cancelAssistantRequest(requestId: string | null | undefined): void {
+  if (!requestId || !worker) return;
+  worker.postMessage({ type: 'cancel', requestId });
 }
 
 export async function loadAssistantModel(
@@ -141,6 +211,10 @@ export function isLocalChatModelLoaded(): boolean {
   return chatLoadedInMemory;
 }
 
+export function getLoadedChatModelInfo(): LoadedChatModelInfo {
+  return { ...loadedChatInfo };
+}
+
 export async function understandAssistantAnswer(prompt: string, onProgress?: (progress: AssistantModelProgress) => void) {
   return request('understand', { prompt }, onProgress);
 }
@@ -152,32 +226,73 @@ export interface LocalEnhanceInput {
   boxHeightPt: number;
   maxLines: number;
   maxCharacters: number;
+  mode?: EnhanceMode;
+}
+
+export interface LocalEnhanceOptions {
+  onProgress?: (progress: AssistantModelProgress) => void;
+  onToken?: (partialText: string, ttftMs?: number) => void;
+  onRequestId?: (requestId: string) => void;
+  mode?: EnhanceMode;
+}
+
+function cleanGeneratedOutput(raw: string): string {
+  return raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/^(?:(?:rewritten|shortened|improved|revised|corrected)\s*)?(?:text|note|output|answer)\s*:\s*/i, '')
+    .replace(/^["“']+|["”']+$/g, '')
+    .trim();
 }
 
 export async function enhanceFieldTextLocally(
   input: LocalEnhanceInput,
-  onProgress?: (progress: AssistantModelProgress) => void,
-): Promise<string> {
-  const prompt = [
-    'You are a copy editor for an ACPH healing data sheet, not a clinician.',
-    'Fix grammar, spelling, clarity, and remove unnecessary repetition while preserving the writer’s exact meaning, voice, medical facts, durations, numbers, and negations (no, not, never).',
-    'Never invent, diagnose, or add disclaimers or commentary.',
-    `Field: "${input.fieldLabel}" (PDF box ${input.boxWidthPt}x${input.boxHeightPt} pt, ~${input.maxLines} lines, max ${input.maxCharacters} chars).`,
-    'Return ONLY the improved text, with no quotes, no markdown, and no explanation.',
-    `Text:\n${input.text.trim().slice(0, 6000)}`,
-  ].join('\n');
+  options?: LocalEnhanceOptions | ((progress: AssistantModelProgress) => void),
+): Promise<EnhanceResult> {
+  const opts: LocalEnhanceOptions = typeof options === 'function' ? { onProgress: options } : (options ?? {});
+  const mode: EnhanceMode = opts.mode ?? input.mode ?? 'rewrite';
+  const sourceText = input.text.trim().slice(0, 4000);
 
-  const maxNewTokens = Math.min(180, Math.max(48, Math.ceil(input.text.length / 3) + 24));
-  const raw = await request('enhance', { prompt, maxNewTokens }, onProgress);
-  const cleaned = raw
-    .replace(/<think>[\s\S]*?<\/think>/gi, '')
-    .replace(/^["“]|["”]$/g, '')
-    .trim();
-  if (!cleaned) throw new Error('The local AI model returned an empty suggestion. Please try again.');
-  if (cleaned.length > input.maxCharacters) {
-    throw new Error(`The suggestion (${cleaned.length} chars) exceeded this PDF field’s estimated capacity (${input.maxCharacters} chars). Try shorter text.`);
+  const systemPrompt = mode === 'concise'
+    ? 'You are a concise clinical copy editor. Shorten the text by removing repetition and filler while keeping every fact, number, date, chakra name, color code, and negation unchanged. Never diagnose or overstate improvement. Output ONLY the shortened text.'
+    : 'You are a clinical copy editor. Fix grammar, spelling, and phrasing into clear, professional English while keeping every fact, number, date, chakra name, color code, and negation unchanged. Never diagnose or overstate improvement. Output ONLY the rewritten text.';
+
+  const prompt = mode === 'concise'
+    ? `Shorten this "${input.fieldLabel}" note (max ${input.maxCharacters} chars):\n${sourceText}`
+    : `Rewrite this "${input.fieldLabel}" note (max ${input.maxCharacters} chars):\n${sourceText}`;
+
+  const estTokens = Math.ceil(sourceText.length / 3.6);
+  const maxNewTokens = mode === 'concise'
+    ? Math.min(160, Math.max(24, Math.ceil(estTokens * 0.9) + 10))
+    : Math.min(200, Math.max(28, Math.ceil(estTokens * 1.25) + 12));
+
+  const res = await requestRaw(
+    'enhance',
+    { prompt, systemPrompt, maxNewTokens, stream: true },
+    {
+      onProgress: opts.onProgress,
+      onToken: (partial, ttftMs) => opts.onToken?.(cleanGeneratedOutput(partial), ttftMs),
+      onRequestId: opts.onRequestId,
+    },
+  );
+
+  const cleaned = cleanGeneratedOutput(res.text);
+  if (!cleaned) {
+    throw new Error('The local AI model returned an empty suggestion. Please try again.');
   }
-  return cleaned;
+
+  const factCheck = validateMedicalFactPreservation(sourceText, cleaned);
+  const exceedsPdfCapacity = cleaned.length > input.maxCharacters;
+  if (exceedsPdfCapacity) {
+    factCheck.warnings.push(`Suggestion is ${cleaned.length} chars, exceeding this PDF field’s estimated ${input.maxCharacters}-char capacity.`);
+    factCheck.ok = false;
+  }
+
+  return {
+    text: cleaned,
+    factCheck,
+    metrics: res.metrics ?? {},
+    exceedsPdfCapacity,
+  };
 }
 
 export async function getAssistantModelCache(options?: { profileId?: ModelProfileId }) {

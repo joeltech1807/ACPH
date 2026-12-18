@@ -25,6 +25,7 @@
     "bcryptjs": "^3.0.3",
     "docx": "^9.16.2",
     "file-saver": "^2.0.5",
+    "harper.js": "3.2.0",
     "idb": "^8.0.4",
     "lucide-react": "^1.84.0",
     "pdf-lib": "^1.17.1",

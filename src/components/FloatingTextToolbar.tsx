@@ -7,6 +7,7 @@ import {
   Mic,
   Pause,
   Play,
+  RotateCcw,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -31,19 +32,8 @@ import {
   type WhisperEngineStatus,
   type WhisperModelKey,
 } from '../utils/audioTranscription';
-import {
-  enhanceFieldTextLocally,
-  getAssistantModelCache,
-  isLocalChatModelLoaded,
-  loadAssistantModel,
-  type AssistantModelProgress,
-} from '../utils/assistantModels';
 import { dedupeConsecutiveWords } from '../utils/scanningAssistantEngine';
-import {
-  CHAT_MODEL_PROFILES,
-  COMBINED_PROFILES,
-  getSavedModelProfile,
-} from '../utils/assistantModelConfig';
+import { EnhanceTextModal, type EnhanceFieldContext } from './EnhanceTextModal';
 import {
   PAGE1,
   PAGE6,
@@ -52,14 +42,7 @@ import {
 } from '../export/pdfFieldMap';
 
 type Target = HTMLInputElement | HTMLTextAreaElement;
-type FieldContext = {
-  key: string;
-  label: string;
-  boxWidthPt: number;
-  boxHeightPt: number;
-  maxLines: number;
-  maxCharacters: number;
-} | null;
+type FieldContext = EnhanceFieldContext | null;
 
 function computePdfBoxFit(width: number, height: number, minFont: number) {
   const lineHeight = minFont * 1.12;
@@ -166,20 +149,16 @@ export function FloatingTextToolbar() {
   const [pendingSession, setPendingSession] = useState<DictationSession | null>(null);
   const [statusBanner, setStatusBanner] = useState('');
 
-  // Local Hugging Face Enhance with AI state (zero external APIs)
+  // Local Enhance with AI state (zero external APIs — Harper.js + local SmolLM2)
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [enhanceLoadOpen, setEnhanceLoadOpen] = useState(false);
-  const [enhanceLoading, setEnhanceLoading] = useState(false);
-  const [enhanceProgress, setEnhanceProgress] = useState<AssistantModelProgress | null>(null);
-  const [enhanceCached, setEnhanceCached] = useState(false);
-  const [review, setReview] = useState<{ original: string; enhanced: string } | null>(null);
+  const [enhanceOpen, setEnhanceOpen] = useState(false);
+  const [enhanceOriginalText, setEnhanceOriginalText] = useState('');
+  const restoreHistoryRef = useRef<WeakMap<Target, string>>(new WeakMap());
 
   const targetRef = useRef<Target | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const spacingTarget = useRef<Target | null>(null);
   const previousMargin = useRef('');
-  const busyRef = useRef(false);
   const recPhaseRef = useRef<RecordingPhase>('idle');
   const [revision, setRevision] = useState(0);
 
@@ -287,14 +266,14 @@ export function FloatingTextToolbar() {
       if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) {
         if (el instanceof Element && targetRef.current && !targetRef.current.contains(el)) {
           restoreTargetSpacing();
-          targetRef.current = null; setTarget(null); setReview(null); setEnhanceLoadOpen(false);
+          targetRef.current = null; setTarget(null); setEnhanceOpen(false);
         }
         return;
       }
       const type = el instanceof HTMLInputElement ? el.type : 'textarea';
       if (el.disabled || el.readOnly || !['text', 'search', 'email', 'url', 'tel', 'textarea'].includes(type)) {
         restoreTargetSpacing();
-        targetRef.current = null; setTarget(null); setReview(null); setEnhanceLoadOpen(false);
+        targetRef.current = null; setTarget(null); setEnhanceOpen(false);
         return;
       }
       targetRef.current = el;
@@ -336,7 +315,7 @@ export function FloatingTextToolbar() {
       if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) { activate(node); return; }
       if (node !== targetRef.current) {
         restoreTargetSpacing();
-        targetRef.current = null; setTarget(null); setReview(null); setEnhanceLoadOpen(false);
+        targetRef.current = null; setTarget(null); setEnhanceOpen(false);
       }
     };
     document.addEventListener('focusin', onFocus);
@@ -565,66 +544,54 @@ export function FloatingTextToolbar() {
     setRecPhase('idle');
   };
 
-  const runLocalEnhancement = async () => {
+  const handleEnhanceClick = () => {
     const active = targetRef.current;
-    const context = active ? fieldContext(active) : null;
-    const text = active?.value ?? '';
-    if (!active || !context || !text.trim()) {
-      setEnhanceLoadOpen(false);
+    const ctx = active ? fieldContext(active) : null;
+    const currentText = active?.value ?? '';
+    if (!active || !ctx || !currentText.trim()) {
       setError('AI enhancement is unavailable for this field or empty text.');
       return;
     }
-    setBusy(true);
-    busyRef.current = true;
     setError('');
-    setReview(null);
-    try {
-      if (!isLocalChatModelLoaded()) {
-        setEnhanceLoading(true);
-        const profileId = getSavedModelProfile();
-        await loadAssistantModel('chat', setEnhanceProgress, { profileId });
-        setEnhanceLoading(false);
-        setEnhanceCached(true);
-      }
-      setEnhanceLoadOpen(false);
-      const enhanced = await enhanceFieldTextLocally(
-        {
-          fieldLabel: context.label,
-          text,
-          boxWidthPt: context.boxWidthPt,
-          boxHeightPt: context.boxHeightPt,
-          maxLines: context.maxLines,
-          maxCharacters: context.maxCharacters,
-        },
-        setEnhanceProgress,
-      );
-      setReview({ original: text, enhanced });
-    } catch (cause) {
-      setEnhanceLoading(false);
-      setError(cause instanceof Error ? cause.message : 'Local AI model could not enhance this text.');
-    } finally {
-      setBusy(false);
-      busyRef.current = false;
-      requestAnimationFrame(reposition);
-    }
+    setEnhanceOriginalText(currentText);
+    setEnhanceOpen(true);
   };
 
-  const handleEnhanceClick = async () => {
-    setError('');
-    if (isLocalChatModelLoaded()) {
-      await runLocalEnhancement();
-      return;
+  const handleApplyEnhancement = (enhancedText: string) => {
+    const active = targetRef.current;
+    if (active) {
+      if (!restoreHistoryRef.current.has(active)) {
+        restoreHistoryRef.current.set(active, enhanceOriginalText);
+      }
+      applyValueToTarget(active, enhancedText);
+      setRevision((n) => n + 1);
+      setStatusBanner('Enhancement applied');
+      window.setTimeout(() => setStatusBanner(''), 2500);
     }
-    const cacheInfo = await getAssistantModelCache();
-    setEnhanceCached(cacheInfo.chat);
-    setEnhanceProgress(null);
-    setEnhanceLoadOpen(true);
+    setEnhanceOpen(false);
+    requestAnimationFrame(reposition);
+  };
+
+  const handleRestoreOriginal = () => {
+    const active = targetRef.current;
+    if (!active) return;
+    const saved = restoreHistoryRef.current.get(active);
+    if (saved !== undefined) {
+      applyValueToTarget(active, saved);
+      restoreHistoryRef.current.delete(active);
+      setRevision((n) => n + 1);
+      setStatusBanner('Original text restored');
+      window.setTimeout(() => setStatusBanner(''), 2500);
+    }
+    setEnhanceOpen(false);
+    requestAnimationFrame(reposition);
   };
 
   const text = target?.value ?? '';
   const context = target ? fieldContext(target) : null;
+  const canRestoreTarget = Boolean(target && restoreHistoryRef.current.has(target));
   const identity = !!target && /patient-name|address/i.test(`${target.id} ${target.getAttribute('aria-label') ?? ''} ${target.labels?.[0]?.textContent ?? ''}`);
-  if (!target && recPhase === 'idle' && !settingsOpen) return null;
+  if (!target && recPhase === 'idle' && !settingsOpen && !enhanceOpen) return null;
 
   const isActiveRecording = recPhase === 'recording' || recPhase === 'paused';
 
@@ -636,12 +603,12 @@ export function FloatingTextToolbar() {
 
         {recPhase === 'idle' || recPhase === 'setup' ? (
           <>
-            <button type="button" disabled={busy || recPhase === 'setup'} onClick={() => void handleDictateClick()}
+            <button type="button" disabled={enhanceOpen || recPhase === 'setup'} onClick={() => void handleDictateClick()}
               className="inline-flex items-center gap-1 rounded px-2 py-1.5 text-xs font-semibold text-slate-800 hover:bg-sky-100 focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-40"
               aria-label="Dictate">
               <Mic className="h-3.5 w-3.5 text-blue-700" />Dictate
             </button>
-            <button type="button" disabled={busy} onClick={() => { void refreshModelAvailability(); setSettingsOpen(true); }}
+            <button type="button" disabled={enhanceOpen} onClick={() => { void refreshModelAvailability(); setSettingsOpen(true); }}
               className="rounded p-1.5 text-slate-600 hover:bg-sky-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
               aria-label="Local Whisper model settings"
               title={`Local Whisper (${WHISPER_MODELS[modelKey].label})`}>
@@ -700,14 +667,20 @@ export function FloatingTextToolbar() {
 
         {recPhase === 'idle' && (
           <>
-            <button type="button" disabled={!text.trim() || !context || identity || busy} onClick={() => void handleEnhanceClick()}
+            <button type="button" disabled={!text.trim() || !context || identity || enhanceOpen} onClick={handleEnhanceClick}
               className="inline-flex items-center gap-1 rounded px-2 py-1.5 text-xs font-semibold text-blue-800 hover:bg-sky-100 focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
-              aria-label="Enhance with AI" title={identity ? 'AI rewriting is disabled for personal identity fields.' : 'Enhance grammar & clarity locally in your browser'}>
+              aria-label="Enhance with AI" title={identity ? 'AI rewriting is disabled for personal identity fields.' : 'Quick grammar fix or local AI rewrite in your browser'}>
               <Sparkles className="h-3.5 w-3.5 text-blue-700" />Enhance with AI
             </button>
-            {busy && <span className="inline-flex items-center gap-1 px-2 text-xs text-blue-800" role="status"><LoaderCircle className="h-3.5 w-3.5 animate-spin" />Enhancing</span>}
+            {canRestoreTarget && (
+              <button type="button" onClick={handleRestoreOriginal}
+                className="inline-flex items-center gap-1 rounded px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-sky-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                aria-label="Restore original text" title="Revert last enhancement">
+                <RotateCcw className="h-3 w-3" />Restore
+              </button>
+            )}
             {statusBanner && <span className="px-1.5 text-[11px] font-medium text-emerald-700" role="status">{statusBanner}</span>}
-            <button type="button" onClick={() => { if (busyRef.current) return; restoreTargetSpacing(); targetRef.current = null; setTarget(null); }} className="rounded p-1 text-slate-500 hover:bg-sky-100" aria-label="Close toolbar"><X className="h-3.5 w-3.5" /></button>
+            <button type="button" onClick={() => { if (enhanceOpen) return; restoreTargetSpacing(); targetRef.current = null; setTarget(null); }} className="rounded p-1 text-slate-500 hover:bg-sky-100" aria-label="Close toolbar"><X className="h-3.5 w-3.5" /></button>
           </>
         )}
       </div>
@@ -847,63 +820,16 @@ export function FloatingTextToolbar() {
       document.body,
     )}
 
-    {/* Local Hugging Face AI Model Load Modal (reuses existing assistant chat model) */}
-    {enhanceLoadOpen && createPortal((() => {
-      const profile = COMBINED_PROFILES[getSavedModelProfile()];
-      const chatModel = CHAT_MODEL_PROFILES[profile.chatTier];
-      const pct = enhanceProgress?.percent ?? (enhanceProgress?.diagnostic?.inferenceTestStatus === 'passed' ? 100 : 0);
-      return (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/50 p-4" role="dialog" aria-modal="true" aria-labelledby="local-enhance-title">
-          <div className="w-full max-w-lg rounded-xl bg-white p-5 shadow-2xl">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 id="local-enhance-title" className="text-lg font-bold text-slate-900">Load Local AI Model</h2>
-                <p className="mt-1 text-sm text-slate-600">
-                  Enhance “{context?.label}” directly in your browser using <strong>{chatModel.label}</strong> ({chatModel.approxSize}).
-                </p>
-              </div>
-              <button type="button" disabled={enhanceLoading} onClick={() => setEnhanceLoadOpen(false)} aria-label="Cancel" className="rounded p-2 hover:bg-slate-100 disabled:opacity-40">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs leading-relaxed text-emerald-950">
-              <strong>100% Free &amp; On-Device:</strong> No API keys, no OVH/external inference, and no billing. Reuses the same cached Hugging Face ONNX model ({chatModel.id}) as the AI Assistant. {enhanceCached ? 'Model files are already cached on this device.' : 'One-time download from Hugging Face, then works offline.'}
-            </div>
-
-            {enhanceLoading && (
-              <div className="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-3 space-y-2" role="status">
-                <div className="flex items-center justify-between text-xs font-semibold text-blue-900">
-                  <span>{enhanceProgress?.message || 'Loading local AI model…'}</span>
-                  <span>{pct}%</span>
-                </div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-blue-200">
-                  <div className="h-full bg-blue-700 transition-all" style={{ width: `${Math.min(100, pct)}%` }} />
-                </div>
-                {enhanceProgress?.file && <p className="truncate text-[11px] text-blue-800">{enhanceProgress.file}</p>}
-              </div>
-            )}
-
-            {error && <p role="alert" className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</p>}
-
-            <div className="mt-5 flex flex-wrap justify-end gap-2">
-              <button type="button" disabled={enhanceLoading} onClick={() => setEnhanceLoadOpen(false)} className="rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-40">
-                Cancel
-              </button>
-              <button type="button" disabled={enhanceLoading} onClick={() => void runLocalEnhancement()} className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50">
-                {enhanceLoading ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                {enhanceLoading ? 'Loading Model…' : (error ? 'Retry Load AI Model' : 'Load AI Model')}
-              </button>
-            </div>
-          </div>
-        </div>
-      );
-    })(), document.body)}
-
-    {review && createPortal(<div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/50 p-4" role="dialog" aria-modal="true" aria-labelledby="enhance-title">
-      <div className="w-full max-w-3xl rounded-xl bg-white p-5 shadow-2xl"><div className="flex items-center justify-between"><h2 id="enhance-title" className="text-lg font-bold text-slate-900">Review Local AI Suggestion</h2><button type="button" onClick={() => setReview(null)} aria-label="Cancel" className="rounded p-2 hover:bg-slate-100"><X className="h-4 w-4" /></button></div>
-        <p className="mt-1 text-sm text-slate-500">Compare the original with the on-device suggestion ({context?.maxCharacters} char PDF capacity). Your field changes only if you click Accept.</p><div className="mt-4 grid gap-4 md:grid-cols-2"><label className="text-xs font-semibold uppercase text-slate-600">Original<textarea readOnly rows={7} value={review.original} className="mt-1 w-full rounded border border-slate-300 p-3 text-sm font-normal normal-case text-slate-800" /></label><label className="text-xs font-semibold uppercase text-slate-600">Enhanced suggestion<textarea readOnly rows={7} value={review.enhanced} className="mt-1 w-full rounded border border-blue-300 bg-sky-50 p-3 text-sm font-normal normal-case text-slate-800" /></label></div>
-        <p className="mt-3 text-xs text-slate-500">Check that no medical facts, numbers, durations, or negations changed.</p><div className="mt-5 flex justify-end gap-2"><button type="button" onClick={() => setReview(null)} className="rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700">Cancel</button><button type="button" onClick={() => { setReview(null); void runLocalEnhancement(); }} className="rounded-md border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-700">Try Again</button><button type="button" onClick={() => { const el = targetRef.current; if (el) { const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')?.set; setter?.call(el, review.enhanced); el.dispatchEvent(new Event('input', { bubbles: true })); } setReview(null); }} className="rounded-md bg-blue-700 px-3 py-2 text-sm font-semibold text-white">Accept</button></div>
-      </div></div>, document.body)}
+    {/* 3-Mode Local Enhance with AI Modal (Harper.js + SmolLM2 360M Instruct) */}
+    {enhanceOpen && context && (
+      <EnhanceTextModal
+        context={context}
+        originalText={enhanceOriginalText}
+        canRestore={canRestoreTarget}
+        onApply={handleApplyEnhancement}
+        onRestoreOriginal={handleRestoreOriginal}
+        onClose={() => setEnhanceOpen(false)}
+      />
+    )}
   </>, document.body);
 }

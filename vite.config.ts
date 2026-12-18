@@ -72,6 +72,15 @@ export default defineConfig({
             urlPattern: /^https:\/\/huggingface\.co\//,
             handler: 'NetworkOnly',
           },
+          {
+            urlPattern: /\/assets\/harper_wasm.*\.wasm$/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'acph-harper-wasm-v1',
+              expiration: { maxEntries: 2, maxAgeSeconds: 90 * 24 * 60 * 60 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
         ],
       },
     }),

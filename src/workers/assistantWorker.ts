@@ -1,4 +1,10 @@
-import { env, ModelRegistry, pipeline } from '@huggingface/transformers';
+import {
+  env,
+  InterruptableStoppingCriteria,
+  ModelRegistry,
+  pipeline,
+  TextStreamer,
+} from '@huggingface/transformers';
 
 env.allowRemoteModels = true;
 env.allowLocalModels = false;
@@ -14,9 +20,9 @@ try {
 } catch { /* ignore if backend config differs */ }
 
 const DEFAULT_ASR_MODEL = 'onnx-community/whisper-base';
-const DEFAULT_CHAT_MODEL = 'onnx-community/Qwen3-0.6B-ONNX';
+const DEFAULT_CHAT_MODEL = 'onnx-community/SmolLM2-360M-Instruct-ONNX';
 type Device = 'webgpu' | 'wasm';
-type ChatDtype = 'q4f16' | 'q4' | 'q8';
+type ChatDtype = 'q4f16' | 'q4' | 'q8' | 'int8';
 type Pipe = ((input: any, options?: any) => Promise<any>) & { dispose?: () => Promise<void> };
 type ModelDiagnostic = {
   buildId: string;
@@ -44,6 +50,12 @@ let loading: Promise<void> | null = null;
 let asrDiagnostic: ModelDiagnostic | null = null;
 let chatDiagnostic: ModelDiagnostic | null = null;
 let chatInferenceQueue: Promise<void> = Promise.resolve();
+const activeStoppingCriteria = new Map<string, InterruptableStoppingCriteria>();
+const cancelledRequests = new Set<string>();
+
+function isQwen3Model(modelId: string | null | undefined): boolean {
+  return Boolean(modelId && /qwen3/i.test(modelId));
+}
 
 async function webGpuAvailable(requireFp16 = false): Promise<boolean> {
   try {
@@ -77,7 +89,7 @@ function errorDetails(error: unknown) {
 }
 
 function onnxFileFor(dtype: ChatDtype) {
-  return `onnx/model${({ q4f16: '_q4f16', q4: '_q4', q8: '_quantized' } as const)[dtype]}.onnx`;
+  return `onnx/model${({ q4f16: '_q4f16', q4: '_q4', q8: '_quantized', int8: '_int8' } as const)[dtype]}.onnx`;
 }
 
 function createDownloadTracker() {
@@ -95,8 +107,18 @@ function createDownloadTracker() {
   };
 }
 
-function runChatInference(requestId: string, prompt: string, maxNewTokens = 110) {
+function runChatInference(
+  requestId: string,
+  prompt: string,
+  maxNewTokens = 110,
+  options?: { systemPrompt?: string; stream?: boolean },
+) {
   const task = chatInferenceQueue.then(async () => {
+    if (cancelledRequests.has(requestId)) {
+      cancelledRequests.delete(requestId);
+      self.postMessage({ type: 'error', requestId, model: 'chat', error: 'Enhancement cancelled.', cancelled: true });
+      return;
+    }
     if (!chat) throw new Error('Local conversational model is not ready.');
     const tokenizer = (chat as any).tokenizer;
     const originalCall = tokenizer?._call;
@@ -108,14 +130,66 @@ function runChatInference(requestId: string, prompt: string, maxNewTokens = 110)
         finally { tokenizationMs += performance.now() - started; }
       };
     }
+
+    const stopping = new InterruptableStoppingCriteria();
+    activeStoppingCriteria.set(requestId, stopping);
+
+    const userContent = isQwen3Model(loadedChatModelId) ? `${prompt}\n/no_think` : prompt;
+    const messages = options?.systemPrompt
+      ? [{ role: 'system', content: options.systemPrompt }, { role: 'user', content: userContent }]
+      : [{ role: 'user', content: userContent }];
+
+    let streamedText = '';
+    let ttftMs: number | undefined;
     const started = performance.now();
+
+    const streamer = options?.stream && tokenizer
+      ? new TextStreamer(tokenizer, {
+          skip_prompt: true,
+          skip_special_tokens: true,
+          callback_function: (token: string) => {
+            if (cancelledRequests.has(requestId)) return;
+            streamedText += token;
+            if (ttftMs === undefined && token.trim().length > 0) {
+              ttftMs = Math.round(performance.now() - started);
+            }
+            const visible = streamedText
+              .replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, '')
+              .replace(/^["“]/, '');
+            if (visible) {
+              self.postMessage({ type: 'token', requestId, text: visible, ttftMs });
+            }
+          },
+        })
+      : undefined;
+
     try {
-      const result = await chat([{ role: 'user', content: `${prompt}\n/no_think` }], { max_new_tokens: maxNewTokens, do_sample: false });
-      const modelCallMs = performance.now() - started;
-      const metrics = { tokenizationMs, generationMs: Math.max(0, modelCallMs - tokenizationMs), modelCallMs };
+      const result = await chat(messages, {
+        max_new_tokens: maxNewTokens,
+        do_sample: false,
+        stopping_criteria: [stopping],
+        ...(streamer ? { streamer } : {}),
+      });
+      if (cancelledRequests.has(requestId)) {
+        cancelledRequests.delete(requestId);
+        self.postMessage({ type: 'error', requestId, model: 'chat', error: 'Enhancement cancelled.', cancelled: true });
+        return;
+      }
+      const modelCallMs = Math.round(performance.now() - started);
+      const metrics = {
+        tokenizationMs: Math.round(tokenizationMs),
+        ttftMs,
+        generationMs: Math.max(0, Math.round(modelCallMs - tokenizationMs)),
+        modelCallMs,
+        backend: chatDiagnostic?.backend,
+        modelId: loadedChatModelId ?? undefined,
+        dtype: chatDiagnostic?.dtype,
+      };
       self.postMessage({ type: 'status', requestId, model: 'chat', metrics, message: 'Processed locally.' });
       self.postMessage({ type: 'result', requestId, text: generatedText(result), metrics });
     } finally {
+      activeStoppingCriteria.delete(requestId);
+      cancelledRequests.delete(requestId);
       if (typeof originalCall === 'function') tokenizer._call = originalCall;
     }
   });
@@ -252,7 +326,8 @@ async function load(
       const candidates: Array<{ device: Device; dtype: ChatDtype }> = [];
       if (hasWebGpuFp16 && dtypes.includes('q4f16')) candidates.push({ device: 'webgpu', dtype: 'q4f16' });
       else if (hasWebGpu && dtypes.includes('q4')) candidates.push({ device: 'webgpu', dtype: 'q4' });
-      for (const dtype of ['q4', 'q8'] as const) if (dtypes.includes(dtype)) candidates.push({ device: 'wasm', dtype });
+      // On WASM, prefer q8 (smaller than q4 for SmolLM2-360M and well-optimised on CPU) then q4
+      for (const dtype of ['q8', 'q4'] as const) if (dtypes.includes(dtype)) candidates.push({ device: 'wasm', dtype });
 
       for (const candidate of candidates) {
         let pipe: Pipe | null = null;
@@ -287,9 +362,10 @@ async function load(
           diag.sessionStatus = 'initialized';
           diag.inferenceTestStatus = 'running';
           report(requestId, 'chat', diag, 'Running quick local inference check…');
+          const warmupPrompt = isQwen3Model(modelId) ? 'Reply OK /no_think' : 'Reply OK';
           const result = await pipe([
-            { role: 'user', content: 'Reply OK /no_think' },
-          ], { max_new_tokens: 10, do_sample: false });
+            { role: 'user', content: warmupPrompt },
+          ], { max_new_tokens: 4, do_sample: false });
           const rawOutput = generatedText(result).trim();
           const output = rawOutput.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
           if (!output && !rawOutput) throw new Error('Local LLM inference check returned empty output.');
@@ -323,6 +399,14 @@ async function load(
 self.addEventListener('message', async (event: MessageEvent) => {
   const message = event.data;
   try {
+    if (message.type === 'cancel') {
+      const targetId = String(message.requestId ?? '');
+      if (targetId) {
+        cancelledRequests.add(targetId);
+        activeStoppingCriteria.get(targetId)?.interrupt();
+      }
+      return;
+    }
     if (message.type === 'load') {
       await load(message.model, message.requestId, message.modelId, message.fallbackModelId, message.englishOnly, message.asrDtype);
       return;
@@ -355,8 +439,11 @@ self.addEventListener('message', async (event: MessageEvent) => {
     if (message.type === 'enhance') {
       if (!chat || !chatDiagnostic || chatDiagnostic.inferenceTestStatus !== 'passed') throw new Error('Local AI model is not loaded yet.');
       self.postMessage({ type: 'status', requestId: message.requestId, model: 'chat', status: 'processing', diagnostic: chatDiagnostic, message: 'Enhancing text locally…' });
-      const maxTokens = typeof message.maxNewTokens === 'number' ? Math.min(256, Math.max(64, message.maxNewTokens)) : 160;
-      await runChatInference(message.requestId, message.prompt, maxTokens);
+      const maxTokens = typeof message.maxNewTokens === 'number' ? Math.min(220, Math.max(24, message.maxNewTokens)) : 120;
+      await runChatInference(message.requestId, message.prompt, maxTokens, {
+        systemPrompt: typeof message.systemPrompt === 'string' ? message.systemPrompt : undefined,
+        stream: Boolean(message.stream),
+      });
     }
   } catch (error) {
     self.postMessage({ type: 'error', requestId: message.requestId, ...errorDetails(error), diagnostic: chatDiagnostic });
