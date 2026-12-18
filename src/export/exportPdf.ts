@@ -200,16 +200,55 @@ function drawCell(
   page.drawText(text, { x: drawX, y, size, font, color: TEXT_COLOR });
 }
 
+/** Converts an image data URL to clean black-and-white (grayscale) PNG when running in the browser. */
+async function toGrayscalePngDataUrl(dataUrl: string): Promise<string> {
+  if (typeof document === 'undefined' || typeof Image === 'undefined') return dataUrl;
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        if (!w || !h) return resolve(dataUrl);
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return resolve(dataUrl);
+        ctx.drawImage(img, 0, 0, w, h);
+        const imageData = ctx.getImageData(0, 0, w, h);
+        const d = imageData.data;
+        const contrast = 1.2;
+        for (let i = 0; i < d.length; i += 4) {
+          const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          const adj = Math.max(0, Math.min(255, (lum - 128) * contrast + 128));
+          d[i] = adj;
+          d[i + 1] = adj;
+          d[i + 2] = adj;
+        }
+        ctx.putImageData(imageData, 0, 0);
+        resolve(canvas.toDataURL('image/png'));
+      } catch {
+        resolve(dataUrl);
+      }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
 async function drawSignatureImageInBox(
   pdfDoc: PDFDocument,
   page: PdfPage,
   dataUrl: string,
   box: { x: number; y: number; width: number; height: number },
+  options: { horizontalStretch?: number; grayscale?: boolean } = {},
 ) {
-  const commaIdx = dataUrl.indexOf(',');
+  const sourceUrl = options.grayscale ? await toGrayscalePngDataUrl(dataUrl) : dataUrl;
+  const commaIdx = sourceUrl.indexOf(',');
   if (commaIdx === -1) return false;
-  const header = dataUrl.slice(0, commaIdx);
-  const encoded = dataUrl.slice(commaIdx + 1).trim();
+  const header = sourceUrl.slice(0, commaIdx);
+  const encoded = sourceUrl.slice(commaIdx + 1).trim();
   if (!encoded) return false;
   const signatureBytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
   const isJpeg = /image\/jpe?g/i.test(header);
@@ -217,7 +256,8 @@ async function drawSignatureImageInBox(
     ? await pdfDoc.embedJpg(signatureBytes)
     : await pdfDoc.embedPng(signatureBytes);
   const scale = Math.min(box.width / signatureImage.width, box.height / signatureImage.height);
-  const drawW = signatureImage.width * scale;
+  const stretchX = options.horizontalStretch ?? 1;
+  const drawW = Math.min(box.width, signatureImage.width * scale * stretchX);
   const drawH = signatureImage.height * scale;
   page.drawImage(signatureImage, {
     x: box.x + (box.width - drawW) / 2,
@@ -498,7 +538,10 @@ export async function exportToPdf(
   let drewHealerSig = false;
   if (healerSignatureImage) {
     try {
-      drewHealerSig = await drawSignatureImageInBox(pdfDoc, p6, healerSignatureImage, PAGE6_HEALER_SIGNATURE_BOX);
+      drewHealerSig = await drawSignatureImageInBox(pdfDoc, p6, healerSignatureImage, PAGE6_HEALER_SIGNATURE_BOX, {
+        horizontalStretch: 1.6,
+        grayscale: true,
+      });
     } catch {
       drewHealerSig = false;
     }

@@ -112,7 +112,7 @@ export const HealerSignatureModal: React.FC<HealerSignatureModalProps> = ({
                 <img
                   src={draft}
                   alt="Healer signature preview"
-                  className="max-h-16 max-w-full object-contain"
+                  className="max-h-16 max-w-full object-contain grayscale contrast-125"
                 />
               </div>
               <div className="w-full max-w-[260px] border-t border-slate-400 pt-1 text-center text-[10px] font-bold uppercase tracking-wider text-slate-600">

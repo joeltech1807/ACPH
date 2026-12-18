@@ -148,7 +148,7 @@ export const Section6AdditionalComments: React.FC<Section6AdditionalCommentsProp
                 <img
                   src={healerSignatureImage}
                   alt="Healer profile signature"
-                  className="max-h-12 max-w-full object-contain"
+                  className="max-h-12 max-w-full object-contain grayscale contrast-125"
                 />
               </div>
               <p className="text-[11px] text-emerald-800">
