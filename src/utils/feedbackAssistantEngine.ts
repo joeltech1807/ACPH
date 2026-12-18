@@ -647,6 +647,15 @@ export function parseHealingNumber(rawInput: string): { ok: true; value: string 
     return { ok: true, value: cleaned };
   }
 
+  // Common single-syllable speech-recognition homophones (e.g. en-IN Chrome hearing "three" as "tree"/"free")
+  const HOMOPHONES: Record<string, string> = {
+    won: '1', to: '2', too: '2', tu: '2', tree: '3', free: '3', sri: '3', tri: '3', for: '4', fore: '4', ate: '8',
+  };
+  const lower = cleaned.toLowerCase();
+  if (lower in HOMOPHONES) {
+    return { ok: true, value: HOMOPHONES[lower] };
+  }
+
   // Safe extraction when a short phrase has exactly one standalone integer (e.g. "enter 3", "put 12")
   const digitMatches = cleaned.match(/\b\d{1,4}\b/g);
   if (digitMatches && digitMatches.length === 1 && cleaned.split(' ').length <= 4) {

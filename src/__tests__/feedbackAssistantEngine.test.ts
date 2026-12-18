@@ -142,6 +142,10 @@ describe('feedbackAssistantEngine – ratings & healing number', () => {
       ['#3', '3'],
       ['first', '1'],
       ['H3', 'H3'],
+      ['tree', '3'],
+      ['free', '3'],
+      ['to', '2'],
+      ['for', '4'],
     ];
     for (const [input, expected] of cases) {
       expect(parseHealingNumber(input), `input: "${input}"`).toEqual({ ok: true, value: expected });

@@ -53,7 +53,7 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
 
 interface UseContinuousMicrophoneOptions {
   /** Called synchronously when one unique, stable spoken answer is finalised. */
-  onFinalTranscript: (transcript: string) => void;
+  onFinalTranscript: (transcript: string, alternatives?: string[]) => void;
   /** Whether spoken TTS questions are enabled. */
   voiceEnabled: boolean;
   /** Configurable silence duration (ms) after interim speech before auto-finalising (default 1800ms). */
@@ -70,6 +70,7 @@ export function useContinuousMicrophone({
 }: UseContinuousMicrophoneOptions) {
   const [status, setStatus] = useState<MicrophoneStatus>('off');
   const [interimTranscript, setInterimTranscript] = useState('');
+  const [lastTranscript, setLastTranscript] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [isSpeakingTts, setIsSpeakingTts] = useState(false);
 
@@ -88,11 +89,14 @@ export function useContinuousMicrophone({
   const processingLockRef = useRef(false);
   const ttsSpeakingRef = useRef(false);
   const ttsUtteranceIdRef = useRef(0);
+  const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const pendingInterimRef = useRef('');
+  const pendingInterimAltsRef = useRef<string[]>([]);
   const silenceTimerRef = useRef<number | null>(null);
   const restartTimerRef = useRef<number | null>(null);
   const ttsFallbackTimerRef = useRef<number | null>(null);
   const consecutiveErrorsRef = useRef(0);
+  const noSpeechStreakRef = useRef(0);
 
   const onFinalRef = useRef(onFinalTranscript);
   onFinalRef.current = onFinalTranscript;
@@ -125,6 +129,7 @@ export function useContinuousMicrophone({
   const abortRecognition = useCallback(() => {
     recGenRef.current += 1;
     pendingInterimRef.current = '';
+    pendingInterimAltsRef.current = [];
     if (silenceTimerRef.current !== null) {
       window.clearTimeout(silenceTimerRef.current);
       silenceTimerRef.current = null;
@@ -187,16 +192,20 @@ export function useContinuousMicrophone({
     }, delayMs);
   }, []);
 
-  const commitTranscriptOnce = useCallback((text: string) => {
+  const commitTranscriptOnce = useCallback((text: string, alternatives: string[] = []) => {
     const trimmed = text.trim();
     if (!trimmed) return;
     if (!sessionActiveRef.current || processingLockRef.current || ttsSpeakingRef.current) return;
     processingLockRef.current = true;
+    noSpeechStreakRef.current = 0;
     setStatus('processing');
+    setLastTranscript(trimmed);
+    setErrorMessage('');
     // Abort this recognition instance immediately so trailing duplicate onresult events for this utterance cannot fire
     abortRecognition();
+    const dedupAlts = Array.from(new Set([trimmed, ...alternatives.map((a) => a.trim()).filter(Boolean)]));
     try {
-      onFinalRef.current(trimmed);
+      onFinalRef.current(trimmed, dedupAlts);
     } finally {
       queueMicrotask(() => {
         processingLockRef.current = false;
@@ -232,28 +241,40 @@ export function useContinuousMicrophone({
     const rec = new Ctor();
     rec.lang = langRef.current;
     rec.interimResults = true;
-    rec.maxAlternatives = 1;
+    rec.maxAlternatives = 5;
     rec.continuous = true;
 
     rec.onresult = (ev) => {
       if (recGenRef.current !== myGen || instanceCommitted) return;
       if (!sessionActiveRef.current || ttsSpeakingRef.current || processingLockRef.current) return;
       consecutiveErrorsRef.current = 0;
+      noSpeechStreakRef.current = 0;
 
       const startIdx = typeof ev.resultIndex === 'number' && ev.resultIndex >= 0 ? ev.resultIndex : 0;
       let interim = '';
+      const interimAlts: string[] = [];
       let finalText = '';
+      const finalAlts: string[] = [];
       let finalIdx = -1;
 
       for (let i = startIdx; i < ev.results.length; i++) {
         const res = ev.results[i];
         const part = res?.[0]?.transcript?.trim() ?? '';
         if (!part) continue;
+        const altCount = Math.min(res.length ?? 1, 5);
         if (res.isFinal) {
           finalText = finalText ? `${finalText} ${part}` : part;
+          for (let a = 0; a < altCount; a++) {
+            const alt = res[a]?.transcript?.trim();
+            if (alt) finalAlts.push(alt);
+          }
           finalIdx = i;
         } else {
           interim = interim ? `${interim} ${part}` : part;
+          for (let a = 0; a < altCount; a++) {
+            const alt = res[a]?.transcript?.trim();
+            if (alt) interimAlts.push(alt);
+          }
         }
       }
 
@@ -263,16 +284,18 @@ export function useContinuousMicrophone({
         committedSegmentsRef.current.add(segKey);
         instanceCommitted = true;
         pendingInterimRef.current = '';
+        pendingInterimAltsRef.current = [];
         if (silenceTimerRef.current !== null) {
           window.clearTimeout(silenceTimerRef.current);
           silenceTimerRef.current = null;
         }
-        commitTranscriptOnce(finalText);
+        commitTranscriptOnce(finalText, finalAlts);
         return;
       }
 
       if (interim) {
         pendingInterimRef.current = interim;
+        pendingInterimAltsRef.current = interimAlts;
         setInterimTranscript(interim);
         // Reset configurable silence timer (~1.5–2s) so we don't wait indefinitely or split brief pauses
         if (silenceTimerRef.current !== null) {
@@ -283,13 +306,15 @@ export function useContinuousMicrophone({
           if (recGenRef.current !== myGen || instanceCommitted) return;
           if (!sessionActiveRef.current || ttsSpeakingRef.current || processingLockRef.current) return;
           const buffered = pendingInterimRef.current.trim();
+          const bufferedAlts = pendingInterimAltsRef.current;
           if (!buffered) return;
           const segKey = `${myGen}:interim:${startIdx}`;
           if (committedSegmentsRef.current.has(segKey)) return;
           committedSegmentsRef.current.add(segKey);
           instanceCommitted = true;
           pendingInterimRef.current = '';
-          commitTranscriptOnce(buffered);
+          pendingInterimAltsRef.current = [];
+          commitTranscriptOnce(buffered, bufferedAlts);
         }, silenceMsRef.current);
       }
     };
@@ -297,14 +322,29 @@ export function useContinuousMicrophone({
     rec.onerror = (ev) => {
       if (recGenRef.current !== myGen) return;
       const code = ev.error;
-      if (code === 'aborted' || code === 'no-speech') {
-        return; // Normal during continuous listening; onend handles recovery
+      if (code === 'aborted') {
+        return;
+      }
+      if (code === 'no-speech') {
+        noSpeechStreakRef.current += 1;
+        // On Android Chrome / some Windows headsets, holding getUserMedia open can starve SpeechRecognition of audio.
+        // Release the auxiliary stream after 2 consecutive no-speech timeouts while keeping continuous mode active.
+        if (noSpeechStreakRef.current >= 2 && streamRef.current) {
+          releaseStream();
+        }
+        return;
       }
       if (code === 'not-allowed' || code === 'service-not-allowed') {
         failSession('Microphone permission was denied. Please allow microphone access in your browser settings, or type your answer.');
         return;
       }
       if (code === 'audio-capture') {
+        // Retry once after releasing auxiliary getUserMedia stream in case of exclusive-mode mic lock
+        if (streamRef.current) {
+          releaseStream();
+          consecutiveErrorsRef.current += 1;
+          return;
+        }
         failSession('No working microphone was detected. Check your microphone connection or type your answer.');
         return;
       }
@@ -326,6 +366,23 @@ export function useContinuousMicrophone({
       if (recGenRef.current !== myGen) return;
       recognitionRef.current = null;
       setInterimTranscript('');
+      // CRITICAL: Chrome/Android frequently ends a short utterance (like "3") with only an interim result
+      // and never fires isFinal=true. Commit any buffered interim text before restarting!
+      if (!instanceCommitted && sessionActiveRef.current && !ttsSpeakingRef.current && !processingLockRef.current) {
+        const buffered = pendingInterimRef.current.trim();
+        const bufferedAlts = pendingInterimAltsRef.current;
+        if (buffered) {
+          const segKey = `${myGen}:onend:${buffered.toLowerCase()}`;
+          if (!committedSegmentsRef.current.has(segKey)) {
+            committedSegmentsRef.current.add(segKey);
+            instanceCommitted = true;
+            pendingInterimRef.current = '';
+            pendingInterimAltsRef.current = [];
+            commitTranscriptOnce(buffered, bufferedAlts);
+            return;
+          }
+        }
+      }
       if (!sessionActiveRef.current) return;
       if (ttsSpeakingRef.current || processingLockRef.current) return;
       // Browser-native SpeechRecognition naturally terminates after silence; recover automatically
@@ -345,7 +402,7 @@ export function useContinuousMicrophone({
         scheduleRestart(350);
       }
     }
-  }, [commitTranscriptOnce, failSession, scheduleRestart]);
+  }, [commitTranscriptOnce, failSession, releaseStream, scheduleRestart]);
 
   spawnRecognitionRef.current = spawnRecognition;
 
@@ -491,6 +548,7 @@ export function useContinuousMicrophone({
     try {
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(trimmed);
+      utteranceRef.current = utter; // Prevent Chrome GC from dropping onend
       utter.lang = langRef.current;
       utter.rate = 1.02;
       utter.onend = finishSpeaking;
@@ -549,6 +607,7 @@ export function useContinuousMicrophone({
     isSessionActive,
     isSpeakingTts,
     interimTranscript,
+    lastTranscript,
     errorMessage,
     speechSupported,
     startMicrophone,

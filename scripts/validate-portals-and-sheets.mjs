@@ -650,10 +650,16 @@ try {
     await waitForNextRec(fbRecCount);
   };
 
-  // Healing No 2 via voice (with interim ignored)
-  await speakFb('2', { interim: 'tw' });
+  // Healing No 3 via interim-only + onend (simulates Chrome ending a short word without firing isFinal=true!)
+  fbRecCount = await page.evaluate(() => window.__mockRecs.length);
+  await page.evaluate(() => {
+    const rec = window.__mockRecs.at(-1);
+    rec.onresult?.({ resultIndex: 0, results: [{ isFinal: false, length: 2, 0: { transcript: 'unrecognized' }, 1: { transcript: '3' } }] });
+    rec.onend?.();
+  });
+  await waitForNextRec(fbRecCount);
   assert.equal(await page.getByLabel('Row 1 Healing No').inputValue(), 'H1');
-  assert.equal(await page.getByLabel('Row 2 Healing No').inputValue(), '2');
+  assert.equal(await page.getByLabel('Row 2 Healing No').inputValue(), '3');
   // Invalid date rejected
   await speakFb('32-13-2026');
   await fbPanel.getByText(/not a valid calendar date/i).waitFor();
@@ -719,7 +725,7 @@ try {
   assert.equal(await page.getByLabel('Row 3 Symptom 2 Scale 0 to 10').inputValue(), '10');
   // Start New Session preserves table data & adds session 2
   await fbPanel.getByRole('button', { name: /Start New Session/i }).click();
-  assert.equal(await page.getByLabel('Row 2 Healing No').inputValue(), '2');
+  assert.equal(await page.getByLabel('Row 2 Healing No').inputValue(), '3');
   assert.equal(await page.getByLabel('Row 3 Healing No').inputValue(), '3');
   // Verify DD-MM-YYYY caption is displayed in the table
   await page.getByText('12-12-2026').first().waitFor();

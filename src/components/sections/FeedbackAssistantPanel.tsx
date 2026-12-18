@@ -179,7 +179,7 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
   const messagesBoxRef = useRef<HTMLDivElement | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const dirtyHistoryRef = useRef(false);
-  const handleSubmitRef = useRef<(text: string) => void>(() => {});
+  const handleSubmitRef = useRef<(text: string, alternatives?: string[]) => void>(() => {});
 
   const sheetRef = useRef(sheet);
   sheetRef.current = sheet;
@@ -207,7 +207,7 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
   const [hasLoadedContextKey, setHasLoadedContextKey] = useState('');
 
   const mic = useContinuousMicrophone({
-    onFinalTranscript: (transcript) => handleSubmitRef.current(transcript),
+    onFinalTranscript: (transcript, alternatives) => handleSubmitRef.current(transcript, alternatives),
     voiceEnabled,
   });
   const { speak, cancelSpeech, stopMicrophone } = mic;
@@ -577,17 +577,30 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
     speak(msg);
   }, [appendToActiveSession, sheetLabel, speak, stopMicrophone, cancelSpeech]);
 
-  const handleSubmit = useCallback((rawText: string) => {
+  const handleSubmit = useCallback((rawText: string, alternatives: string[] = []) => {
     if (processingLockRef.current) return;
     const curStep = historyRef.current.step;
-    const sanitized = sanitizeFeedbackTranscript(rawText, curStep);
+    let sanitized = sanitizeFeedbackTranscript(rawText, curStep);
     if (!sanitized) return;
     processingLockRef.current = true;
     try {
       setInput('');
       const s = sheetRef.current;
       const syms = symptomsRef.current;
-      const parsed = parseFeedbackResponse(sanitized, curStep, syms);
+      let parsed = parseFeedbackResponse(sanitized, curStep, syms);
+      // If primary transcript didn't parse (e.g. en-IN Chrome returned ["tree", "3"]), check Chrome's own alternatives
+      if (parsed.type === 'invalid' && alternatives.length > 0) {
+        for (const alt of alternatives) {
+          const altSan = sanitizeFeedbackTranscript(alt, curStep);
+          if (!altSan || altSan === sanitized) continue;
+          const altParsed = parseFeedbackResponse(altSan, curStep, syms);
+          if (altParsed.type !== 'invalid') {
+            sanitized = altSan;
+            parsed = altParsed;
+            break;
+          }
+        }
+      }
 
       if (parsed.type === 'stop') { handleStop(sanitized); return; }
       if (parsed.type === 'pause') { handlePause(sanitized); return; }
@@ -1212,7 +1225,9 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
         <p className="text-[11px] italic text-emerald-700" role="status" aria-live="polite">
           {mic.interimTranscript
             ? `Hearing: “${mic.interimTranscript}”…`
-            : 'Listening continuously… speak your answer when ready.'}
+            : mic.lastTranscript
+              ? `Listening continuously… (Last heard: “${mic.lastTranscript}”)`
+              : 'Listening continuously… speak your answer when ready.'}
         </p>
       )}
 
