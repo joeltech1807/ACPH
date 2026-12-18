@@ -217,6 +217,10 @@ export interface AcpHVoiceAssistantProps {
   onSectionChange: (section: SectionId) => void;
   onUpdateRecord: UpdateRecord;
   onExpandedChange?: (expanded: boolean) => void;
+  /** Hides the inline collapsed launcher on md+ screens when a navbar trigger is rendered instead. */
+  hideDesktopLauncher?: boolean;
+  /** Increment to toggle the assistant open/closed from an external navbar button. */
+  toggleSignal?: number;
 }
 
 export function AcpHVoiceAssistant({
@@ -225,6 +229,8 @@ export function AcpHVoiceAssistant({
   onSectionChange,
   onUpdateRecord,
   onExpandedChange,
+  hideDesktopLauncher = false,
+  toggleSignal = 0,
 }: AcpHVoiceAssistantProps) {
   const [open, setOpen] = useState(false);
   const [minimized, setMinimized] = useState(false);
@@ -320,6 +326,19 @@ export function AcpHVoiceAssistant({
     }
     onExpandedChange?.(open && !minimized);
   }, [open, minimized, profileId, onExpandedChange]);
+
+  const lastToggleSignalRef = useRef(toggleSignal);
+  useEffect(() => {
+    if (toggleSignal !== lastToggleSignalRef.current) {
+      lastToggleSignalRef.current = toggleSignal;
+      if (!open || minimized) {
+        setOpen(true);
+        setMinimized(false);
+      } else {
+        setOpen(false);
+      }
+    }
+  }, [toggleSignal, open, minimized]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -1189,7 +1208,7 @@ export function AcpHVoiceAssistant({
             setOpen(true);
             setMinimized(false);
           }}
-          className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-blue-200 bg-white px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-left text-blue-900 shadow-xs transition hover:border-blue-300 hover:bg-sky-50/60"
+          className={`${hideDesktopLauncher ? 'inline-flex md:hidden' : 'inline-flex'} shrink-0 items-center gap-2 rounded-lg border border-blue-200 bg-white px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-left text-blue-900 shadow-xs transition hover:border-blue-300 hover:bg-sky-50/60`}
           aria-label="Open AI Assistant"
         >
           <span className="grid h-7 w-7 sm:h-8 sm:w-8 shrink-0 place-items-center rounded-lg bg-sky-50 text-blue-700">

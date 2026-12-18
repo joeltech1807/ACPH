@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Bot,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -108,6 +109,7 @@ export function App() {
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
   const [assistantExpanded, setAssistantExpanded] = useState(false);
+  const [assistantToggleSignal, setAssistantToggleSignal] = useState(0);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
 
@@ -682,15 +684,40 @@ export function App() {
                 </div>
               </div>
 
-              {/* Wide screens: clean dedicated second row on 1280–1535px (xl), inline right on 1536px+ (2xl) */}
-              <div className="hidden xl:flex w-full flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2 2xl:w-auto 2xl:justify-end 2xl:gap-2 2xl:border-t-0 2xl:pt-0">
+              {/* Desktop (xl+): AI Assistant launcher on top-right of navbar, directly above the action toolbar */}
+              <button
+                type="button"
+                onClick={() => setAssistantToggleSignal((n) => n + 1)}
+                aria-pressed={assistantExpanded}
+                aria-label={assistantExpanded ? 'Close AI Assistant' : 'Open AI Assistant'}
+                className={`hidden md:inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
+                  assistantExpanded
+                    ? 'border-blue-600 bg-blue-50 text-blue-950 shadow-xs'
+                    : 'border-blue-200 bg-white text-blue-900 shadow-xs hover:border-blue-300 hover:bg-sky-50/60'
+                }`}
+              >
+                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-md bg-sky-50 text-blue-700">
+                  <Bot className="h-3.5 w-3.5" />
+                </span>
+                <span className="leading-tight">
+                  <span className="block text-xs font-bold text-slate-900">
+                    <span className="xl:hidden">AI Assistant</span>
+                    <span className="hidden xl:inline">AI Assistant – Fill My Form</span>
+                  </span>
+                  <span className="hidden xl:block text-[10px] text-slate-500">100% Free Local Voice AI</span>
+                </span>
+                <ChevronRight className={`hidden xl:block h-3.5 w-3.5 shrink-0 text-blue-600 transition-transform ${assistantExpanded ? 'rotate-90' : ''}`} />
+              </button>
+
+              {/* Wide screens: clean dedicated action row directly beneath title & AI Assistant */}
+              <div className="hidden xl:flex w-full flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2">
                 {editorActions.map((action) => (
                   <button
                     key={action.key}
                     type="button"
                     disabled={action.disabled}
                     onClick={action.onClick}
-                    className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold disabled:opacity-50 2xl:px-3 ${ACTION_TONES[action.tone]}`}
+                    className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold disabled:opacity-50 ${ACTION_TONES[action.tone]}`}
                   >
                     <action.icon className="h-3.5 w-3.5 shrink-0" />
                     {action.label}
@@ -783,7 +810,7 @@ export function App() {
               aria-label="Section navigation"
               className={`${
                 mobileNavOpen ? 'translate-x-0 visible' : '-translate-x-full invisible'
-              } fixed inset-y-0 left-0 z-50 w-[min(86vw,320px)] overflow-y-auto bg-slate-50 p-3 shadow-2xl transition-transform duration-200 safe-bottom md:visible md:sticky md:top-20 xl:top-28 2xl:top-20 md:bottom-auto md:z-auto md:w-full md:min-w-0 md:translate-x-0 md:max-h-[calc(100dvh-7.5rem)] xl:max-h-[calc(100dvh-9rem)] 2xl:max-h-[calc(100dvh-7.5rem)] md:overflow-y-auto md:bg-transparent md:p-0 md:shadow-none md:transition-none md:col-start-1 md:row-start-1 md:row-span-2`}
+              } fixed inset-y-0 left-0 z-50 w-[min(86vw,320px)] overflow-y-auto bg-slate-50 p-3 shadow-2xl transition-transform duration-200 safe-bottom md:visible md:sticky md:top-20 xl:top-[7.25rem] md:bottom-auto md:z-auto md:w-full md:min-w-0 md:translate-x-0 md:max-h-[calc(100dvh-7.5rem)] xl:max-h-[calc(100dvh-9rem)] md:overflow-y-auto md:bg-transparent md:p-0 md:shadow-none md:transition-none md:col-start-1 md:row-start-1 md:row-span-2`}
               style={mobileNavOpen ? { paddingTop: 'max(0.75rem, env(safe-area-inset-top))' } : undefined}
             >
               <div className="md:hidden mb-2 flex items-center justify-between">
@@ -863,7 +890,7 @@ export function App() {
             {/* Main ACPH Document Column */}
             <section
               className={`w-full min-w-0 max-w-5xl mx-auto space-y-3 md:space-y-5 col-span-2 row-start-2 md:col-span-1 md:col-start-2 ${
-                assistantExpanded ? 'md:row-start-2 lg:row-start-1' : 'md:row-start-2'
+                assistantExpanded ? 'md:row-start-2 lg:row-start-1' : 'md:row-start-1'
               }`}
             >
               <div className="rounded-lg border border-slate-200 bg-white p-3 sm:p-6 shadow-xs">
@@ -974,8 +1001,8 @@ export function App() {
             <div
               className={
                 assistantExpanded
-                  ? 'col-start-2 row-start-1 min-w-0 md:col-start-2 md:row-start-1 md:w-full lg:col-start-3 lg:row-start-1 lg:sticky lg:top-20'
-                  : 'col-start-2 row-start-1 flex justify-end md:w-full md:col-start-2 md:row-start-1'
+                  ? 'col-start-2 row-start-1 min-w-0 md:col-start-2 md:row-start-1 md:w-full lg:col-start-3 lg:row-start-1 lg:sticky lg:top-20 xl:top-[7.25rem]'
+                  : 'col-start-2 row-start-1 flex justify-end md:hidden'
               }
             >
               <AcpHVoiceAssistant
@@ -984,6 +1011,8 @@ export function App() {
                 onSectionChange={setActiveSection}
                 onUpdateRecord={updateActiveRecord}
                 onExpandedChange={setAssistantExpanded}
+                hideDesktopLauncher
+                toggleSignal={assistantToggleSignal}
               />
             </div>
           </div>
