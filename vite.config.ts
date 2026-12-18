@@ -25,7 +25,7 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icons/favicon.ico', 'icons/apple-touch-icon.png', 'acph-template.pdf'],
+      includeAssets: ['acph-logo.png', 'icons/favicon.ico', 'icons/favicon-48.png', 'icons/apple-touch-icon.png', 'acph-template.pdf'],
       manifest: {
         id: '/',
         name: 'ACPH Healing Data Management System',
@@ -54,8 +54,8 @@ export default defineConfig({
             urlPattern: ({ request }) => request.mode === 'navigate',
             handler: 'NetworkFirst',
             options: {
-              cacheName: 'acph-navigation-v2',
-              plugins: [{ handlerDidError: async () => (await (await caches.open('acph-navigation-v2')).match('/index.html', { ignoreSearch: true })) ?? Response.error() }],
+              cacheName: 'acph-navigation-v3',
+              plugins: [{ handlerDidError: async () => (await (await caches.open('acph-navigation-v3')).match('/index.html', { ignoreSearch: true })) ?? Response.error() }],
               expiration: { maxEntries: 10, maxAgeSeconds: 7 * 24 * 60 * 60 },
             },
           },

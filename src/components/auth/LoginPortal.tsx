@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { AcphLogo } from '../AcphLogo';
 import { ArrowRight, KeyRound, ShieldCheck, Stethoscope, User, UserPlus } from 'lucide-react';
 import { authApi, invitationsApi, type AuthUser, type UserRole } from '../../api/client';
 
@@ -90,11 +91,8 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({ initialInviteCode = ''
   return (
     <div className="min-h-[100dvh] bg-slate-50 flex flex-col justify-center px-4 py-8">
       <div className="mx-auto w-full max-w-md space-y-6">
-        <div className="text-center space-y-2">
-          <div className="mx-auto flex h-12 w-14 flex-col items-center justify-center rounded-lg border border-slate-300 bg-slate-900 text-white shadow-xs">
-            <span className="text-sm font-black leading-none">PH</span>
-            <span className="text-[7px] font-semibold tracking-wider uppercase mt-0.5 text-slate-200">ACPH</span>
-          </div>
+        <div className="text-center space-y-2.5">
+          <AcphLogo size="lg" className="mx-auto shadow-sm" />
           <h1 className="text-xl font-bold tracking-tight text-slate-900">ACPH Healing Data Management</h1>
           <p className="text-xs text-slate-600">Select your portal to sign in securely</p>
         </div>

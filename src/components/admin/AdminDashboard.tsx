@@ -3,6 +3,7 @@ import { Check, CheckCircle2, Copy, Eye, EyeOff, KeyRound, LogOut, ShieldCheck, 
 import { adminApi, authApi, type AuthUser, type HealerSummary, type RecordEnvelope } from '../../api/client';
 import type { HealingRecord } from '../../types/healingRecord';
 import { Dashboard } from '../Dashboard';
+import { AcphLogo } from '../AcphLogo';
 
 interface AdminDashboardProps {
   user: AuthUser;
@@ -175,7 +176,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       <header className="border-b border-slate-200 bg-white sticky top-0 z-30">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-11 items-center justify-center rounded bg-slate-900 text-xs font-black text-white">PH</div>
+            <AcphLogo size="sm" />
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-sm font-bold text-slate-900">ACPH Admin Portal</span>

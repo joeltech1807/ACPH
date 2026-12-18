@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { AcphLogo } from './AcphLogo';
 import {
   CheckCircle2,
   Clock,
@@ -71,12 +72,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       <header className="border-b border-slate-200 bg-white" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
         <div className="safe-x mx-auto flex max-w-7xl flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 sm:px-6 py-3 sm:py-4">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-10 w-12 shrink-0 flex-col items-center justify-center rounded border border-slate-300 bg-slate-900 text-white">
-              <span className="text-xs font-black leading-none">PH</span>
-              <span className="text-[6px] font-semibold tracking-wider uppercase mt-0.5 text-slate-200">
-                ACPH
-              </span>
-            </div>
+            <AcphLogo size="md" />
             <div>
               <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900">
                 ACPH Healing Data Management System

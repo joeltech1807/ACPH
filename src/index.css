@@ -1,5 +1,40 @@
 @import "tailwindcss";
 
+@keyframes acphFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes acphLogoPulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.035); opacity: 0.9; }
+}
+
+@keyframes acphProgressBar {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(300%); }
+}
+
+.acph-fade-in {
+  animation: acphFadeIn 220ms ease-out both;
+}
+
+.acph-logo-pulse {
+  animation: acphLogoPulse 2.2s ease-in-out infinite;
+}
+
+.acph-progress-bar {
+  animation: acphProgressBar 1.3s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .acph-fade-in,
+  .acph-logo-pulse,
+  .acph-progress-bar {
+    animation: none;
+  }
+}
+
 @layer base {
   html {
     -webkit-text-size-adjust: 100%;

@@ -7,6 +7,8 @@ import { Section1PatientDetails } from '../sections/Section1PatientDetails';
 import { FeedbackSheetEditor } from '../sections/FeedbackSheetEditor';
 import { Section4ContinuationSheets } from '../sections/Section4ContinuationSheets';
 import { FloatingTextToolbar } from '../FloatingTextToolbar';
+import { AcphLogo } from '../AcphLogo';
+import { LoadingScreen } from '../LoadingScreen';
 
 interface PatientPortalProps {
   user: AuthUser;
@@ -138,7 +140,7 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
   const progress = useMemo(() => (record ? getRecordProgress(record) : null), [record]);
 
   if (loading) {
-    return <div className="min-h-[100dvh] grid place-items-center bg-slate-50 text-sm text-slate-600">Loading your Patient Portal…</div>;
+    return <LoadingScreen message="Loading your Patient Portal…" />;
   }
 
   if (loadError || !record || !envelope) {
@@ -165,23 +167,26 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
       <FloatingTextToolbar />
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white safe-x py-2.5" style={{ paddingTop: 'max(0.625rem, env(safe-area-inset-top))' }}>
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="truncate text-sm font-bold text-slate-900">{record.patientSection.patientName || user.displayName}</span>
-              <span className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-800">Patient</span>
+          <div className="flex min-w-0 items-center gap-2.5">
+            <AcphLogo size="sm" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="truncate text-sm font-bold text-slate-900">{record.patientSection.patientName || user.displayName}</span>
+                <span className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-800">Patient</span>
+              </div>
+              <p className="truncate text-[11px] text-slate-500">
+                Healer: {envelope.meta.ownerDisplayName} ·{' '}
+                {saveState === 'pending' && <span className="font-semibold text-amber-700">Unsaved changes…</span>}
+                {saveState === 'saving' && <span className="font-semibold text-blue-700">Saving…</span>}
+                {saveState === 'saved' && <span className="font-semibold text-emerald-700">Saved successfully.</span>}
+                {saveState === 'error' && (
+                  <button type="button" onClick={() => void flushSave()} className="font-semibold text-rose-700 underline">
+                    Save failed – Retry ({saveError})
+                  </button>
+                )}
+                {saveState === 'idle' && <span>Synced with your healer</span>}
+              </p>
             </div>
-            <p className="truncate text-[11px] text-slate-500">
-              Healer: {envelope.meta.ownerDisplayName} ·{' '}
-              {saveState === 'pending' && <span className="font-semibold text-amber-700">Unsaved changes…</span>}
-              {saveState === 'saving' && <span className="font-semibold text-blue-700">Saving…</span>}
-              {saveState === 'saved' && <span className="font-semibold text-emerald-700">Saved successfully.</span>}
-              {saveState === 'error' && (
-                <button type="button" onClick={() => void flushSave()} className="font-semibold text-rose-700 underline">
-                  Save failed – Retry ({saveError})
-                </button>
-              )}
-              {saveState === 'idle' && <span>Synced with your healer</span>}
-            </p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             <button

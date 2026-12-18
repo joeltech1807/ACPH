@@ -63,6 +63,8 @@ import { AdminDashboard } from './components/admin/AdminDashboard';
 import { PatientPortal } from './components/patient/PatientPortal';
 import { ShareWithPatientModal } from './components/healer/ShareWithPatientModal';
 import { HealerSignatureModal } from './components/healer/HealerSignatureModal';
+import { AcphLogo } from './components/AcphLogo';
+import { LoadingScreen } from './components/LoadingScreen';
 
 type ViewMode = 'dashboard' | 'editor' | 'preview';
 type ActionTone = 'neutral' | 'emerald' | 'dark' | 'blue';
@@ -84,6 +86,8 @@ const ACTION_ICON_TONES: Record<ActionTone, string> = {
 export function App() {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [initialRecordsLoaded, setInitialRecordsLoaded] = useState(false);
   const initialInviteCode = useMemo(() => {
     try { return new URLSearchParams(window.location.search).get('invite')?.trim().toUpperCase() ?? ''; }
     catch { return ''; }
@@ -160,36 +164,51 @@ export function App() {
         showToast('Failed to load records from the server.', 'error');
       }
     } finally {
-      if (!silent) setIsLoading(false);
+      if (!silent) {
+        setIsLoading(false);
+        setInitialRecordsLoaded(true);
+      }
     }
   }, [authUser, showToast]);
 
   // Check active session on startup (if an invite link is opened in a fresh tab, show patient activation instead of hijacking into Admin/Healer)
-  useEffect(() => {
+  const checkSession = useCallback(() => {
+    setAuthError(null);
     if (initialInviteCode && !getActiveTabPortal()) {
       setAuthChecked(true);
       return;
     }
+    setAuthChecked(false);
     void authApi.me()
       .then((res) => {
         setActiveTabSession(res.user);
         setAuthUser(res.user);
       })
-      .catch(() => {
-        setActiveTabSession(null);
-        setAuthUser(null);
+      .catch((err) => {
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+          setActiveTabSession(null);
+          setAuthUser(null);
+        } else {
+          setAuthError('Unable to connect to the server. Please check your internet connection and try again.');
+        }
       })
       .finally(() => setAuthChecked(true));
   }, [initialInviteCode]);
 
   useEffect(() => {
+    checkSession();
+  }, [checkSession]);
+
+  useEffect(() => {
+    if (!authChecked) return;
     if (authUser && !authUser.mustChangePassword && authUser.role !== 'patient') {
       void refreshRecords(false);
     } else {
       setEnvelopes([]);
       setIsLoading(false);
+      setInitialRecordsLoaded(true);
     }
-  }, [authUser, refreshRecords]);
+  }, [authChecked, authUser, refreshRecords]);
 
   // Poll for automatic sync with patient updates
   useEffect(() => {
@@ -473,11 +492,24 @@ export function App() {
 
   const pwaControls = <PwaControls blockUpdate={Boolean(authUser && authUser.role !== 'patient' && view === 'editor' && isDirty)} />;
 
-  if (!authChecked) {
+  if (!authChecked || authError) {
     return (
       <>
         {pwaControls}
-        <div className="min-h-[100dvh] grid place-items-center bg-slate-50 text-sm text-slate-600">Checking session…</div>
+        <LoadingScreen
+          message="Checking session…"
+          error={authError}
+          onRetry={checkSession}
+        />
+      </>
+    );
+  }
+
+  if (authUser && !authUser.mustChangePassword && authUser.role !== 'patient' && !initialRecordsLoaded && isLoading) {
+    return (
+      <>
+        {pwaControls}
+        <LoadingScreen message="Loading your workspace…" />
       </>
     );
   }
@@ -562,7 +594,10 @@ export function App() {
             <div className="no-print border-b border-slate-200 bg-slate-900 text-white px-4 sm:px-6 py-2">
               <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span><strong>Healer Portal</strong> · {authUser.displayName} (@{authUser.username})</span>
+                  <span className="inline-flex items-center gap-2">
+                    <AcphLogo size="xs" className="border-slate-700" />
+                    <span><strong>Healer Portal</strong> · {authUser.displayName} (@{authUser.username})</span>
+                  </span>
                   <span className="text-slate-300">Total: <strong>{envelopes.length}</strong></span>
                   <span className="text-emerald-300">Active Portals: <strong>{envelopes.filter((e) => e.meta.hasPatientAccount).length}</strong></span>
                   <span className="text-amber-300">Pending Info: <strong>{envelopes.filter((e) => !getRecordProgress(e.record).sections[1].isSubstantiallyComplete).length}</strong></span>
@@ -681,6 +716,7 @@ export function App() {
                   <ArrowLeft className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                   <span className="hidden sm:inline">Back to Dashboard</span>
                 </button>
+                <AcphLogo size="xs" className="hidden sm:inline-flex" />
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="truncate text-sm font-bold text-slate-900">

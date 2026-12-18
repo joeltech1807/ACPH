@@ -1,4 +1,5 @@
 import React, { useCallback, useRef, useState } from 'react';
+import { AcphLogo } from '../AcphLogo';
 import Cropper, { Area } from 'react-easy-crop';
 import 'react-easy-crop/react-easy-crop.css';
 import { FileText, Paperclip, Trash2, Upload, Eye } from 'lucide-react';
@@ -172,12 +173,7 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
       {/* Header matching PDF Page 1 */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between border-b border-slate-200 pb-4 gap-2">
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-14 flex-col items-center justify-center rounded border border-slate-300 bg-slate-50 px-1.5">
-            <span className="text-sm font-black tracking-tight text-slate-900 leading-none">PH</span>
-            <span className="text-[7px] font-semibold tracking-wider text-slate-600 uppercase mt-0.5">
-              Pranic Healing
-            </span>
-          </div>
+          <AcphLogo size="md" />
           <div>
             <h2 className="text-lg font-bold tracking-wide text-slate-900 uppercase">
               CONFIDENTIAL HEALING DATA SHEET
