@@ -248,6 +248,10 @@ describe('ACPH PDF & DOCX Document Generation', () => {
       expect(textOnPage3.some((item) => 'str' in item && item.str.includes('RELIEVED AND HAPPY'))).toBe(false);
       expect(textOnPage3.some((item) => 'str' in item && item.str === '30/11/2026')).toBe(true);
       expect(textOnPage3.some((item) => 'str' in item && item.str === '2026-11-30')).toBe(false);
+      // Page 3 headers must sync from Page 1 symptom1..4 (not stale primaryFeedback.symptomNames)
+      const p3Joined = textOnPage3.map((item) => ('str' in item ? item.str : '')).join(' ');
+      expect(p3Joined).toContain('Pain in lower back');
+      expect(p3Joined).not.toContain('Back Pain');
 
       const textOnPage5 = (await (await preview.getPage(5)).getTextContent()).items;
       expect(textOnPage5.some((item) => 'str' in item && item.str === 'Solar Plexus - to relieve the tension')).toBe(false);

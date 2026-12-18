@@ -16,9 +16,10 @@ const choiceMark = (selected: boolean) => selected ? '☑' : '☐';
 
 const FeedbackPagePreview: React.FC<{
   sheet: FeedbackSheet;
+  symptomNames: readonly [string, string, string, string];
   footerText: string;
   continuationLabel?: string;
-}> = ({ sheet, footerText, continuationLabel }) => {
+}> = ({ sheet, symptomNames, footerText, continuationLabel }) => {
   const rowCount = Math.max(10, sheet.entries.length);
   return (
     <div className="print-page mx-auto w-full max-w-[820px] rounded-lg border border-slate-300 bg-white p-6 sm:p-8 shadow-sm">
@@ -57,7 +58,7 @@ const FeedbackPagePreview: React.FC<{
             <th className="border border-slate-700 px-2 py-1.5 text-left font-bold w-24">
               HEALING DATE
             </th>
-            {sheet.symptomNames.map((name, i) => (
+            {symptomNames.map((name, i) => (
               <th key={i} className="border border-slate-700 px-2 py-1 text-center">
                 <div className="font-bold text-slate-900">{name || `SYMPTOM ${i + 1}`}</div>
                 <div className="text-[9px] font-normal text-slate-600">SCALE (0-10)</div>
@@ -503,13 +504,18 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
         })}
 
         {/* PAGE 3 */}
-        <FeedbackPagePreview sheet={record.primaryFeedback} footerText="ACPH GUIDEBOOK 24" />
+        <FeedbackPagePreview
+          sheet={record.primaryFeedback}
+          symptomNames={[record.patientSection.symptom1, record.patientSection.symptom2, record.patientSection.symptom3, record.patientSection.symptom4]}
+          footerText="ACPH GUIDEBOOK 24"
+        />
 
         {/* PAGE 4+ */}
         {record.continuationSheets.map((cont, idx) => (
           <FeedbackPagePreview
             key={cont.id}
             sheet={cont}
+            symptomNames={[record.patientSection.symptom1, record.patientSection.symptom2, record.patientSection.symptom3, record.patientSection.symptom4]}
             footerText="ACPH GUIDEBOOK 25"
             continuationLabel={`Continuation Sheet ${idx + 1}`}
           />

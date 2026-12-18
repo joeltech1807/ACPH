@@ -394,11 +394,12 @@ export async function exportToPdf(record: HealingRecord, onOverflow?: (warning: 
     // Sheet number inside padded SHEET NO. box
     drawField(fbPg, font, qfb.sheetNo, sheet.sheetNo || String(seqNo), onOverflow);
 
-    // Symptom name headers in the 4 header boxes
+    // Symptom name headers in the 4 header boxes (single source of truth: Page 1 symptoms)
     const symCols = [ft.col_sym1, ft.col_sym2, ft.col_sym3, ft.col_sym4];
-    sheet.symptomNames?.forEach((symName, idx) => {
+    const primarySymptoms = [s1.symptom1 ?? '', s1.symptom2 ?? '', s1.symptom3 ?? '', s1.symptom4 ?? ''];
+    primarySymptoms.forEach((symName, idx) => {
       const col = symCols[idx];
-      if (col && symName?.trim()) {
+      if (col && symName.trim()) {
         drawCell(fbPg, font, col.x, ft.symptomHeaderY, col.w, 8.0, symName, pageIdx, onOverflow, 'center');
       }
     });

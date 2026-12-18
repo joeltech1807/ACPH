@@ -21,6 +21,7 @@ import {
   sessionCookieHeader,
   sessionCookieHeaders,
   sha256,
+  syncSymptomNames,
   validateScanningCodes,
   verifyPassword,
 } from './auth.mjs';
@@ -502,6 +503,7 @@ export function createApiHandler(db) {
         data.createdAt = now;
         data.updatedAt = now;
         if (data.patientSection) data.patientSection.nameOfHealer = user.display_name;
+        syncSymptomNames(data);
         await db.run(`
           INSERT INTO patient_records (id, owner_type, owner_id, patient_user_id, status, data_json, version, updated_by, created_at, updated_at)
           VALUES (?, ?, ?, NULL, ?, ?, 1, ?, ?, ?)
@@ -580,6 +582,7 @@ export function createApiHandler(db) {
             if (nextData.patientSection && !nextData.patientSection.nameOfHealer) {
               nextData.patientSection.nameOfHealer = user.display_name;
             }
+            syncSymptomNames(nextData);
           }
 
           const nextVersion = row.version + 1;

@@ -156,8 +156,21 @@ export function normalizeProtocolRows(rows: ProtocolRow[]): ProtocolRow[] {
   ];
 }
 
+/** Single source of truth for the four feedback-table symptom headers, derived from Page 1 Patient Details. */
+export function getPrimarySymptomNames(
+  record: Pick<HealingRecord, 'patientSection'>
+): [string, string, string, string] {
+  return [
+    record.patientSection?.symptom1 ?? '',
+    record.patientSection?.symptom2 ?? '',
+    record.patientSection?.symptom3 ?? '',
+    record.patientSection?.symptom4 ?? '',
+  ];
+}
+
 /** Normalizes a loaded HealingRecord so every feedback sheet has exactly 12 rows & 3 boxes; any legacy overflow rows (>12) are preserved in continuation sheets. */
 export function normalizeHealingRecord(record: HealingRecord): HealingRecord {
+  const syncedSymptoms = getPrimarySymptomNames(record);
   const overflowSheets: FeedbackSheet[] = [];
   const collectWithOverflow = (sheet: FeedbackSheet, defaultNo: string): FeedbackSheet => {
     const rawEntries = Array.isArray(sheet.entries) ? sheet.entries : [];
@@ -177,14 +190,14 @@ export function normalizeHealingRecord(record: HealingRecord): HealingRecord {
     return normalizeFeedbackSheet(sheet, defaultNo);
   };
 
-  const primaryFeedback = collectWithOverflow(record.primaryFeedback, '1');
+  const primaryFeedback = { ...collectWithOverflow(record.primaryFeedback, '1'), symptomNames: [...syncedSymptoms] as [string, string, string, string] };
   const rawCont = Array.isArray(record.continuationSheets) && record.continuationSheets.length > 0
     ? record.continuationSheets
     : [createBlankFeedbackSheet(FIXED_FEEDBACK_ROWS, '2')];
   const continuationSheets = [
     ...rawCont.map((sh, idx) => collectWithOverflow(sh, String(idx + 2))),
     ...overflowSheets,
-  ];
+  ].map((sh) => ({ ...sh, symptomNames: [...syncedSymptoms] as [string, string, string, string] }));
   const scanningSheets = Array.isArray(record.scanningSheets) && record.scanningSheets.length > 0
     ? record.scanningSheets.map(normalizeScanningSheet)
     : [createBlankScanningSheet()];

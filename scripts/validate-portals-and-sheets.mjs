@@ -120,7 +120,9 @@ try {
 
   const recA = blankRecord('rec_a_1', 'Patient Alpha');
   recA.patientSection.healingDetails = 'Secret healer protocol';
-  recA.primaryFeedback.symptomNames = ['Back pain', 'Fatigue', '', ''];
+  recA.patientSection.symptom1 = 'Back pain';
+  recA.patientSection.symptom2 = 'Fatigue';
+  recA.primaryFeedback.symptomNames = ['Stale 1', 'Stale 2', '', ''];
   recA.primaryFeedback.entries = [{ id: 'r1', healingNo: 'H1', healingDate: '2026-12-18', scales: ['7', '5', '', ''] }];
   recA.continuationSheets[0].entries = Array.from({ length: 12 }, (_, i) => ({
     id: `c_${i}`, healingNo: i === 11 ? 'H24' : '', healingDate: '', scales: [i === 11 ? '2' : '', '', '', ''],
@@ -205,9 +207,12 @@ try {
   assert.equal(healerView.data.record.patientSection.healingDetails, 'Secret healer protocol');
   assert.equal(healerView.data.record.patientSection.nameOfHealer, 'Dr. Healer Alpha');
   assert.equal(healerView.data.record.status, 'draft');
-  // Healer's 0-10 measurement table & sheet count must remain completely intact
+  // Healer's 0-10 measurement table & sheet count must remain completely intact, and symptomNames stay synced to Page 1
   assert.equal(healerView.data.record.primaryFeedback.sheetNo, '1');
   assert.equal(healerView.data.record.primaryFeedback.symptomNames[0], 'Back pain');
+  assert.equal(healerView.data.record.primaryFeedback.symptomNames[1], 'Fatigue');
+  assert.equal(healerView.data.record.continuationSheets[0].symptomNames[0], 'Back pain');
+  assert.equal(healerView.data.record.continuationSheets[0].symptomNames[1], 'Fatigue');
   assert.equal(healerView.data.record.primaryFeedback.entries[0].healingNo, 'H1');
   assert.equal(healerView.data.record.primaryFeedback.entries[0].scales[0], '7');
   assert.equal(healerView.data.record.continuationSheets.length, 1);
@@ -340,9 +345,16 @@ try {
   await page.getByRole('button', { name: /Add Another Scanning Sheet/i }).click();
   assert.equal(await page.getByRole('button', { name: /Scanning Sheet \d/i }).count(), 3);
 
-  // Go to Section 4 (Feedback Continuation) and add 2 extra sheets -> 3 continuation (4 total feedback)
+  // Go to Section 3 (Feedback 1) & Section 4 (Feedback Continuation), verify synced symptoms from Page 1, and add 2 extra sheets -> 3 continuation (4 total feedback)
+  await page.getByRole('navigation', { name: 'ACPH Form Sections' }).getByRole('button').nth(2).click();
+  await page.locator('[id^="symptom-col-"]').first().waitFor();
+  assert.equal((await page.locator('[id^="symptom-col-"]').nth(0).textContent()).trim(), 'Back pain');
+  assert.equal((await page.locator('[id^="symptom-col-"]').nth(1).textContent()).trim(), 'Fatigue');
+  assert.equal(await page.locator('thead input').count(), 0);
   await page.getByRole('navigation', { name: 'ACPH Form Sections' }).getByRole('button').nth(3).click();
+  assert.equal((await page.locator('[id^="symptom-col-"]').nth(0).textContent()).trim(), 'Back pain');
   await page.getByRole('button', { name: /Add Another Feedback Sheet/i }).click();
+  assert.equal((await page.locator('[id^="symptom-col-"]').nth(0).textContent()).trim(), 'Back pain');
   await page.getByRole('button', { name: /Add Another Feedback Sheet/i }).click();
 
   // Preview PDF -> expect Page 1 of 10

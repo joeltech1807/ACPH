@@ -69,6 +69,27 @@ export function validateScanningCodes(incomingRecord, existingRecord = null) {
   return null;
 }
 
+/** Mirrors Page 1 symptom1..4 onto every feedback sheet's symptomNames without touching ratings, dates, or qualitative boxes. */
+export function syncSymptomNames(record) {
+  if (!record || typeof record !== 'object') return record;
+  const p = record.patientSection && typeof record.patientSection === 'object' ? record.patientSection : {};
+  const names = [
+    String(p.symptom1 ?? ''),
+    String(p.symptom2 ?? ''),
+    String(p.symptom3 ?? ''),
+    String(p.symptom4 ?? ''),
+  ];
+  if (record.primaryFeedback && typeof record.primaryFeedback === 'object') {
+    record.primaryFeedback.symptomNames = [...names];
+  }
+  if (Array.isArray(record.continuationSheets)) {
+    for (const sh of record.continuationSheets) {
+      if (sh && typeof sh === 'object') sh.symptomNames = [...names];
+    }
+  }
+  return record;
+}
+
 export function sha256(value) {
   return createHash('sha256').update(String(value)).digest('hex');
 }
@@ -315,5 +336,5 @@ export function mergePatientEditableFields(existing, incoming) {
     });
   }
 
-  return next;
+  return syncSymptomNames(next);
 }

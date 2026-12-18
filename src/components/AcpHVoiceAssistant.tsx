@@ -76,7 +76,7 @@ const SECTION_KEYS: Record<SectionId, keyof HealingRecord> = {
   5: 'protocolRows',
   6: 'additionalComments',
 };
-const SKIP_KEYS = new Set(['id', 'createdAt', 'updatedAt', 'status', 'attachments', 'signatureOfPatient', 'signatureOfPatientImage', 'signatureOfHealer']);
+const SKIP_KEYS = new Set(['id', 'createdAt', 'updatedAt', 'status', 'attachments', 'signatureOfPatient', 'signatureOfPatientImage', 'signatureOfHealer', 'symptomNames']);
 const QUESTION_OVERRIDES: Record<string, string> = {
   patientName: "What is the patient's full name?",
   age: 'How old is the patient?',

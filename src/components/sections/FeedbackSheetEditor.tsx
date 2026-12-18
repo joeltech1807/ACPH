@@ -8,6 +8,8 @@ interface FeedbackSheetEditorProps {
   pageLabel: string;
   subtitleTag?: string;
   patientMode?: boolean;
+  /** Authoritative 4 symptom names synced from Page 1 Patient Details (single source of truth). */
+  symptomNames?: readonly [string, string, string, string];
   onChange: (updated: FeedbackSheet) => void;
 }
 
@@ -18,16 +20,17 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
   pageLabel,
   subtitleTag,
   patientMode = false,
+  symptomNames,
   onChange,
 }) => {
   const isMobile = useIsMobile();
   const normalized = useMemo(() => normalizeFeedbackSheet(sheet), [sheet]);
-
-  const updateSymptomName = (idx: 0 | 1 | 2 | 3, value: string) => {
-    const nextNames = [...normalized.symptomNames] as [string, string, string, string];
-    nextNames[idx] = value;
-    onChange({ ...normalized, symptomNames: nextNames });
-  };
+  const resolvedSymptoms = useMemo<[string, string, string, string]>(
+    () => (symptomNames
+      ? [symptomNames[0] ?? '', symptomNames[1] ?? '', symptomNames[2] ?? '', symptomNames[3] ?? '']
+      : normalized.symptomNames),
+    [symptomNames, normalized.symptomNames],
+  );
 
   const updateEntry = (entryId: string, updater: (entry: FeedbackRatingEntry) => FeedbackRatingEntry) => {
     onChange({
@@ -113,27 +116,28 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
       <div className="space-y-3">
         {isMobile ? (
           <div className="space-y-4">
-            <div className="rounded-lg border border-slate-300 bg-slate-50 p-3 space-y-2.5">
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                Symptoms Tracked (Scale 0–10)
-              </p>
-              <div className="grid grid-cols-1 gap-2">
+            <div className="rounded-lg border border-slate-300 bg-slate-50 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                  Symptoms Tracked (Scale 0–10)
+                </p>
+                <span className="text-[10px] font-medium text-slate-500">Synced from Page 1</span>
+              </div>
+              <div className="grid grid-cols-1 gap-1.5">
                 {([0, 1, 2, 3] as const).map((idx) => (
-                  <div key={idx}>
-                    <label
-                      htmlFor={`symptom-col-${sheet.id}-${idx}`}
-                      className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1"
-                    >
-                      Symptom Name {idx + 1}
-                    </label>
-                    <input
-                      id={`symptom-col-${sheet.id}-${idx}`}
-                      type="text"
-                      value={normalized.symptomNames[idx]}
-                      onChange={(e) => updateSymptomName(idx, e.target.value)}
-                      placeholder={`Enter symptom ${idx + 1}`}
-                      className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
-                    />
+                  <div
+                    key={idx}
+                    id={`symptom-col-${sheet.id}-${idx}`}
+                    className="flex items-baseline gap-2 rounded border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                  >
+                    <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                      S{idx + 1}:
+                    </span>
+                    <span className="min-w-0 break-words font-medium text-slate-900">
+                      {resolvedSymptoms[idx].trim() || (
+                        <span className="italic font-normal text-slate-400">Not set on Page 1</span>
+                      )}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -181,7 +185,7 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
                   {([0, 1, 2, 3] as const).map((colIdx) => (
                     <div key={colIdx}>
                       <label className="block truncate text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">
-                        {normalized.symptomNames[colIdx]?.trim() || `Symptom ${colIdx + 1}`}
+                        {resolvedSymptoms[colIdx].trim() || `Symptom ${colIdx + 1}`}
                       </label>
                       <select
                         value={entry.scales[colIdx]}
@@ -215,20 +219,18 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
                 </th>
                 {([0, 1, 2, 3] as const).map((idx) => (
                   <th key={idx} className="border border-slate-300 px-2 py-2 align-top">
-                    <label
-                      htmlFor={`symptom-col-${sheet.id}-${idx}`}
-                      className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 mb-1"
-                    >
+                    <div className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 mb-1">
                       Symptom Name {idx + 1}
-                    </label>
-                    <input
+                    </div>
+                    <div
                       id={`symptom-col-${sheet.id}-${idx}`}
-                      type="text"
-                      value={normalized.symptomNames[idx]}
-                      onChange={(e) => updateSymptomName(idx, e.target.value)}
-                      placeholder={`Enter symptom ${idx + 1}`}
-                      className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
-                    />
+                      title={resolvedSymptoms[idx].trim() ? `${resolvedSymptoms[idx].trim()} (edit on Page 1)` : 'Edit Symptom on Page 1 – Patient Details'}
+                      className="w-full rounded border border-slate-200 bg-white/80 px-2 py-1 text-xs font-semibold text-slate-900 break-words leading-snug min-h-[26px]"
+                    >
+                      {resolvedSymptoms[idx].trim() || (
+                        <span className="italic font-normal text-slate-400">Set on Page 1</span>
+                      )}
+                    </div>
                     <div className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                       SCALE (0-10)
                     </div>

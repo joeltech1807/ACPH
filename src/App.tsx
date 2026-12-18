@@ -28,6 +28,7 @@ import {
 import {
   createBlankHealingRecord,
   createId,
+  getPrimarySymptomNames,
   getRecordProgress,
 } from './utils/recordFactory';
 import {
@@ -936,6 +937,7 @@ export function App() {
                     sheet={activeRecord.primaryFeedback}
                     pageLabel="ACPH Guidebook – Page 24 (PDF Page 3)"
                     subtitleTag="Feedback Sheet 1"
+                    symptomNames={getPrimarySymptomNames(activeRecord)}
                     onChange={(updated) =>
                       updateActiveRecord((prev) => ({ ...prev, primaryFeedback: updated }))
                     }
@@ -945,6 +947,7 @@ export function App() {
                 {activeSection === 4 && (
                   <Section4ContinuationSheets
                     sheets={activeRecord.continuationSheets}
+                    symptomNames={getPrimarySymptomNames(activeRecord)}
                     onChange={(updated) =>
                       updateActiveRecord((prev) => ({ ...prev, continuationSheets: updated }))
                     }

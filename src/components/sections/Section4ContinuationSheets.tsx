@@ -7,12 +7,14 @@ import { FeedbackSheetEditor } from './FeedbackSheetEditor';
 interface Section4ContinuationSheetsProps {
   sheets: FeedbackSheet[];
   patientMode?: boolean;
+  symptomNames?: readonly [string, string, string, string];
   onChange: (updated: FeedbackSheet[]) => void;
 }
 
 export const Section4ContinuationSheets: React.FC<Section4ContinuationSheetsProps> = ({
   sheets,
   patientMode = false,
+  symptomNames,
   onChange,
 }) => {
   const [activeIdx, setActiveIdx] = useState(0);
@@ -20,7 +22,11 @@ export const Section4ContinuationSheets: React.FC<Section4ContinuationSheetsProp
   const currentSheet = sheets[safeIdx];
 
   const handleAddSheet = () => {
-    const next = [...sheets, createBlankFeedbackSheet(FIXED_FEEDBACK_ROWS, String(sheets.length + 2))];
+    const fresh = createBlankFeedbackSheet(FIXED_FEEDBACK_ROWS, String(sheets.length + 2));
+    if (symptomNames) {
+      fresh.symptomNames = [symptomNames[0], symptomNames[1], symptomNames[2], symptomNames[3]];
+    }
+    const next = [...sheets, fresh];
     onChange(next);
     setActiveIdx(next.length - 1);
   };
@@ -30,7 +36,6 @@ export const Section4ContinuationSheets: React.FC<Section4ContinuationSheetsProp
     if (idx === 0 || sheets.length <= 1) return;
     const target = sheets[idx];
     const hasData = Boolean(
-      target.symptomNames.some((s) => s.trim()) ||
       target.entries.some((e) => e.healingNo.trim() || e.healingDate.trim() || e.scales.some((s) => s.trim())) ||
       target.qualitativeBoxes.some((b) => b.feedback.trim() || b.healingNo.trim() || b.date.trim()),
     );
@@ -102,6 +107,7 @@ export const Section4ContinuationSheets: React.FC<Section4ContinuationSheetsProp
         pageLabel={`ACPH Guidebook – Page 25 (PDF Page 4${safeIdx > 0 ? ` · Extra Sheet ${safeIdx + 1}` : ''})`}
         subtitleTag={`Feedback Sheet ${safeIdx + 2}`}
         patientMode={patientMode}
+        symptomNames={symptomNames}
         onChange={handleUpdateCurrent}
       />
     </div>
