@@ -365,12 +365,36 @@ try {
   await page.getByRole('button', { name: /Edit/i }).first().click();
   await page.locator('#patient-age').waitFor();
   assert.equal(await page.locator('#patient-age').inputValue(), '34');
+  // General AI Assistant must be completely absent from Section 1
+  assert.equal(await page.getByRole('button', { name: /Open AI Assistant|AI Assistant – Fill My Form/i }).count(), 0);
 
-  // Go to Section 2 (Scanning), verify strict C/D/N and U/O/N dropdowns, and add 2 extra sheets -> 3 total
+  // Go to Section 2 (Scanning), verify strict C/D/N and U/O/N dropdowns, test Guided Scanning Assistant, and add 2 extra sheets -> 3 total
   await page.getByRole('navigation', { name: 'ACPH Form Sections' }).getByRole('button').nth(1).click();
+  await page.getByRole('button', { name: /Start Scanning Assistant/i }).click();
+  const scanInput = page.getByLabel('Scanning Assistant response');
+  await scanInput.waitFor();
+  // Answer Basic Chakra's 4 questions
+  for (const ans of ['Congested', 'Depleted', 'Underactivated', 'Normal']) {
+    await scanInput.fill(ans);
+    await scanInput.press('Enter');
+  }
+  assert.equal(await page.getByLabel('Basic Energy Level Before Healing', { exact: true }).inputValue(), 'C');
+  assert.equal(await page.getByLabel('Basic Energy Level After Healing', { exact: true }).inputValue(), 'D');
+  assert.equal(await page.getByLabel('Basic Activation Level Before Healing', { exact: true }).inputValue(), 'U');
+  assert.equal(await page.getByLabel('Basic Activation Level After Healing', { exact: true }).inputValue(), 'N');
+  // Ask about options without treating it as an answer
+  await scanInput.fill('What are the energy level options?');
+  await scanInput.press('Enter');
+  await page.getByText(/The available options are Congested, Depleted and Normal/i).waitFor();
+  // Reject invalid Activation word on Energy field
+  await scanInput.fill('Underactivated');
+  await scanInput.press('Enter');
+  await page.getByText(/Underactivated is an Activation Level option/i).waitFor();
+  assert.equal(await page.getByLabel('Sex Energy Level Before Healing', { exact: true }).inputValue(), '');
+  await page.getByRole('button', { name: /Stop Scanning/i }).click();
   const checkScanOptions = async () => {
-    const energyVals = await page.getByLabel('Basic Energy Level Before Healing').locator('option').evaluateAll((els) => els.map((e) => e.value));
-    const actVals = await page.getByLabel('Basic Activation Level Before Healing').locator('option').evaluateAll((els) => els.map((e) => e.value));
+    const energyVals = await page.getByLabel('Basic Energy Level Before Healing', { exact: true }).locator('option').evaluateAll((els) => els.map((e) => e.value));
+    const actVals = await page.getByLabel('Basic Activation Level Before Healing', { exact: true }).locator('option').evaluateAll((els) => els.map((e) => e.value));
     assert.deepEqual(energyVals, ['', 'C', 'D', 'N']);
     assert.deepEqual(actVals, ['', 'U', 'O', 'N']);
   };

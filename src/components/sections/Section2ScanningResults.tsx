@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, Plus, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Play, Plus, Trash2, X } from 'lucide-react';
 import {
   ACTIVATION_OPTIONS,
   ENERGY_OPTIONS,
@@ -13,6 +13,7 @@ import {
 } from '../../types/healingRecord';
 import { createBlankScanningSheet, normalizeScanningSheet } from '../../utils/recordFactory';
 import { useIsMobile } from '../../hooks/useMediaQuery';
+import { ScanningAssistantPanel } from './ScanningAssistantPanel';
 
 interface Section2ScanningResultsProps {
   sheets: ScanningSheet[];
@@ -104,6 +105,8 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
 }) => {
   const isMobile = useIsMobile();
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [activeAssistantRowId, setActiveAssistantRowId] = useState<string | null>(null);
   const safeIdx = Math.min(activeSheetIdx, Math.max(0, sheets.length - 1));
   const rawSheet = sheets[safeIdx];
   const currentSheet = useMemo(() => (rawSheet ? normalizeScanningSheet(rawSheet) : undefined), [rawSheet]);
@@ -277,15 +280,40 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
           ))}
         </div>
 
-        <button
-          type="button"
-          onClick={addScanningSheet}
-          className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Add Another Scanning Sheet
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {!assistantOpen && (
+            <button
+              type="button"
+              onClick={() => setAssistantOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-blue-800 transition-colors"
+            >
+              <Play className="h-3.5 w-3.5" />
+              Start Scanning Assistant
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={addScanningSheet}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add Another Scanning Sheet
+          </button>
+        </div>
       </div>
+
+      {assistantOpen && (
+        <ScanningAssistantPanel
+          sheet={currentSheet}
+          sheetLabel={`Scanning Sheet ${safeIdx + 1}${currentSheet.healingNumber ? ` (#${currentSheet.healingNumber})` : ''}`}
+          onUpdateRow={updateRowField}
+          onActiveRowChange={setActiveAssistantRowId}
+          onClose={() => {
+            setAssistantOpen(false);
+            setActiveAssistantRowId(null);
+          }}
+        />
+      )}
 
       {legacyInvalidEntries.length > 0 && (
         <div role="alert" className="flex items-start gap-2.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
@@ -312,7 +340,14 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
                 {group.title}
               </h3>
               {group.rows.map((row, idx) => (
-                <div key={row.id} className="rounded-lg border border-slate-300 bg-white p-3 space-y-2.5 shadow-xs">
+                <div
+                  key={row.id}
+                  className={`rounded-lg border p-3 space-y-2.5 shadow-xs transition-colors ${
+                    activeAssistantRowId === row.id
+                      ? 'border-blue-500 bg-blue-50/70 ring-1 ring-blue-300'
+                      : 'border-slate-300 bg-white'
+                  }`}
+                >
                   <div className="flex items-center justify-between gap-2">
                     {group.editableName ? (
                       <input
@@ -421,7 +456,7 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
           <tbody>
             {/* A. MAJOR CHAKRAS (14 rows) */}
             {majorRows.map((row, idx) => (
-              <tr key={row.id} className="hover:bg-slate-50/70">
+              <tr key={row.id} className={activeAssistantRowId === row.id ? 'bg-blue-50/80 ring-1 ring-inset ring-blue-300' : 'hover:bg-slate-50/70'}>
                 {idx === 0 && (
                   <th
                     rowSpan={majorRows.length}
@@ -442,7 +477,7 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
 
             {/* B. MINOR CHAKRAS (11 rows) */}
             {minorRows.map((row, idx) => (
-              <tr key={row.id} className="hover:bg-slate-50/70">
+              <tr key={row.id} className={activeAssistantRowId === row.id ? 'bg-blue-50/80 ring-1 ring-inset ring-blue-300' : 'hover:bg-slate-50/70'}>
                 {idx === 0 && (
                   <th
                     rowSpan={minorRows.length}
@@ -463,7 +498,7 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
 
             {/* C. CHAKRAS / ORGANS & MINI CHAKRAS (2 initial blank rows + dynamic rows) */}
             {organRows.map((row, idx) => (
-              <tr key={row.id} className="hover:bg-slate-50/70">
+              <tr key={row.id} className={activeAssistantRowId === row.id ? 'bg-blue-50/80 ring-1 ring-inset ring-blue-300' : 'hover:bg-slate-50/70'}>
                 {idx === 0 && (
                   <th
                     rowSpan={organRows.length}

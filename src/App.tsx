@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  Bot,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -57,7 +56,6 @@ import { Section5ProtocolUnderstanding } from './components/sections/Section5Pro
 import { Section6AdditionalComments } from './components/sections/Section6AdditionalComments';
 import { WhatsAppShareDialog } from './components/WhatsAppShareDialog';
 import { FloatingTextToolbar } from './components/FloatingTextToolbar';
-import { AcpHVoiceAssistant } from './components/AcpHVoiceAssistant';
 import { PwaControls } from './components/PwaControls';
 import { LoginPortal } from './components/auth/LoginPortal';
 import { ForcePasswordChangeModal } from './components/auth/ForcePasswordChangeModal';
@@ -112,8 +110,6 @@ export function App() {
 
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
-  const [assistantExpanded, setAssistantExpanded] = useState(false);
-  const [assistantToggleSignal, setAssistantToggleSignal] = useState(0);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
 
@@ -724,32 +720,7 @@ export function App() {
                 </div>
               </div>
 
-              {/* Desktop (xl+): AI Assistant launcher on top-right of navbar, directly above the action toolbar */}
-              <button
-                type="button"
-                onClick={() => setAssistantToggleSignal((n) => n + 1)}
-                aria-pressed={assistantExpanded}
-                aria-label={assistantExpanded ? 'Close AI Assistant' : 'Open AI Assistant'}
-                className={`hidden md:inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
-                  assistantExpanded
-                    ? 'border-blue-600 bg-blue-50 text-blue-950 shadow-xs'
-                    : 'border-blue-200 bg-white text-blue-900 shadow-xs hover:border-blue-300 hover:bg-sky-50/60'
-                }`}
-              >
-                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-md bg-sky-50 text-blue-700">
-                  <Bot className="h-3.5 w-3.5" />
-                </span>
-                <span className="leading-tight">
-                  <span className="block text-xs font-bold text-slate-900">
-                    <span className="xl:hidden">AI Assistant</span>
-                    <span className="hidden xl:inline">AI Assistant – Fill My Form</span>
-                  </span>
-                  <span className="hidden xl:block text-[10px] text-slate-500">100% Free Local Voice AI</span>
-                </span>
-                <ChevronRight className={`hidden xl:block h-3.5 w-3.5 shrink-0 text-blue-600 transition-transform ${assistantExpanded ? 'rotate-90' : ''}`} />
-              </button>
-
-              {/* Wide screens: clean dedicated action row directly beneath title & AI Assistant */}
+              {/* Wide screens: clean dedicated action row directly beneath title */}
               <div className="hidden xl:flex w-full flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2">
                 {editorActions.map((action) => (
                   <button
@@ -818,16 +789,10 @@ export function App() {
             </div>
           </header>
 
-          {/* Main Editor Workspace: Responsive CSS Grid (Sidebar + Document + Top-Right AI Assistant) */}
-          <div
-            className={`safe-x mx-auto w-full max-w-[1600px] min-h-[calc(100dvh-5rem)] flex-1 pt-3 pb-24 sm:px-6 md:py-5 md:pb-10 grid grid-cols-[minmax(0,1fr)_auto] gap-3 md:gap-5 items-start ${
-              assistantExpanded
-                ? 'md:grid-cols-[220px_minmax(0,1fr)] md:grid-rows-[auto_1fr] lg:grid-cols-[230px_minmax(0,1fr)_360px] xl:grid-cols-[260px_minmax(0,1fr)_400px]'
-                : 'md:grid-cols-[220px_minmax(0,1fr)] md:grid-rows-[auto_1fr] lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)]'
-            }`}
-          >
-            {/* Phone toolbar row: Sections drawer button (left) + AI launcher shares this row (right) */}
-            <div className="md:hidden col-start-1 row-start-1 flex min-w-0 items-center">
+          {/* Main Editor Workspace: Responsive 2-Column CSS Grid (Sidebar + Document) */}
+          <div className="safe-x mx-auto w-full max-w-[1600px] min-h-[calc(100dvh-5rem)] flex-1 pt-3 pb-24 sm:px-6 md:py-5 md:pb-10 grid grid-cols-1 gap-3 md:gap-5 items-start md:grid-cols-[220px_minmax(0,1fr)] lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)]">
+            {/* Phone toolbar row: Sections drawer button */}
+            <div className="md:hidden flex min-w-0 items-center">
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(true)}
@@ -928,11 +893,7 @@ export function App() {
             </aside>
 
             {/* Main ACPH Document Column */}
-            <section
-              className={`w-full min-w-0 max-w-5xl mx-auto space-y-3 md:space-y-5 col-span-2 row-start-2 md:col-span-1 md:col-start-2 ${
-                assistantExpanded ? 'md:row-start-2 lg:row-start-1' : 'md:row-start-1'
-              }`}
-            >
+            <section className="w-full min-w-0 max-w-5xl mx-auto space-y-3 md:space-y-5 md:col-start-2 md:row-start-1">
               <div className="rounded-lg border border-slate-200 bg-white p-3 sm:p-6 shadow-xs">
                 {activeSection === 1 && (
                   <Section1PatientDetails
@@ -1039,25 +1000,6 @@ export function App() {
                 </div>
               </div>
             </section>
-
-            {/* Single Persistent AI Assistant Instance (Top-Right when collapsed, Right-Docked when expanded) */}
-            <div
-              className={
-                assistantExpanded
-                  ? 'col-start-2 row-start-1 min-w-0 md:col-start-2 md:row-start-1 md:w-full lg:col-start-3 lg:row-start-1 lg:sticky lg:top-20 xl:top-[7.25rem]'
-                  : 'col-start-2 row-start-1 flex justify-end md:hidden'
-              }
-            >
-              <AcpHVoiceAssistant
-                record={activeRecord}
-                section={activeSection}
-                onSectionChange={setActiveSection}
-                onUpdateRecord={updateActiveRecord}
-                onExpandedChange={setAssistantExpanded}
-                hideDesktopLauncher
-                toggleSignal={assistantToggleSignal}
-              />
-            </div>
           </div>
         </div>
       )}
