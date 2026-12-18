@@ -606,13 +606,13 @@ export function App() {
           <FloatingTextToolbar />
           {/* Top sticky action bar: full toolbar on wide screens, compact bar + More menu below xl */}
           <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
-            <div className="safe-x mx-auto flex w-full max-w-[1600px] items-center justify-between gap-2 py-2 sm:px-6 md:py-3">
-              <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
+            <div className="safe-x mx-auto flex w-full max-w-[1600px] flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2 sm:px-6 md:py-2.5">
+              <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3 2xl:min-w-[300px]">
                 <button
                   type="button"
                   onClick={handleBackToDashboard}
                   aria-label="Back to Dashboard"
-                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:px-3"
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:px-3"
                 >
                   <ArrowLeft className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                   <span className="hidden sm:inline">Back to Dashboard</span>
@@ -656,17 +656,17 @@ export function App() {
                 </div>
               </div>
 
-              {/* Wide screens: every action visible */}
-              <div className="hidden xl:flex flex-wrap items-center gap-2">
+              {/* Wide screens: clean dedicated second row on 1280–1535px (xl), inline right on 1536px+ (2xl) */}
+              <div className="hidden xl:flex w-full flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2 2xl:w-auto 2xl:justify-end 2xl:gap-2 2xl:border-t-0 2xl:pt-0">
                 {editorActions.map((action) => (
                   <button
                     key={action.key}
                     type="button"
                     disabled={action.disabled}
                     onClick={action.onClick}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${ACTION_TONES[action.tone]}`}
+                    className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold disabled:opacity-50 2xl:px-3 ${ACTION_TONES[action.tone]}`}
                   >
-                    <action.icon className="h-3.5 w-3.5" />
+                    <action.icon className="h-3.5 w-3.5 shrink-0" />
                     {action.label}
                   </button>
                 ))}
@@ -757,7 +757,7 @@ export function App() {
               aria-label="Section navigation"
               className={`${
                 mobileNavOpen ? 'translate-x-0 visible' : '-translate-x-full invisible'
-              } fixed inset-y-0 left-0 z-50 w-[min(86vw,320px)] overflow-y-auto bg-slate-50 p-3 shadow-2xl transition-transform duration-200 safe-bottom md:visible md:sticky md:top-20 md:bottom-auto md:z-auto md:w-full md:min-w-0 md:translate-x-0 md:max-h-[calc(100dvh-7.5rem)] md:overflow-y-auto md:bg-transparent md:p-0 md:shadow-none md:transition-none md:col-start-1 md:row-start-1 md:row-span-2`}
+              } fixed inset-y-0 left-0 z-50 w-[min(86vw,320px)] overflow-y-auto bg-slate-50 p-3 shadow-2xl transition-transform duration-200 safe-bottom md:visible md:sticky md:top-20 xl:top-28 2xl:top-20 md:bottom-auto md:z-auto md:w-full md:min-w-0 md:translate-x-0 md:max-h-[calc(100dvh-7.5rem)] xl:max-h-[calc(100dvh-9rem)] 2xl:max-h-[calc(100dvh-7.5rem)] md:overflow-y-auto md:bg-transparent md:p-0 md:shadow-none md:transition-none md:col-start-1 md:row-start-1 md:row-span-2`}
               style={mobileNavOpen ? { paddingTop: 'max(0.75rem, env(safe-area-inset-top))' } : undefined}
             >
               <div className="md:hidden mb-2 flex items-center justify-between">
