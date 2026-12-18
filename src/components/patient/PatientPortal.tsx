@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, ClipboardList, Clock, Download, FileText, Home, LogOut, RefreshCw, Save, User } from 'lucide-react';
+import { CheckCircle2, ClipboardList, Clock, FileText, Home, LogOut, RefreshCw, Save, User } from 'lucide-react';
 import { ApiError, recordsApi, type AuthUser, type RecordEnvelope } from '../../api/client';
 import type { HealingRecord } from '../../types/healingRecord';
 import { getRecordProgress } from '../../utils/recordFactory';
@@ -7,8 +7,6 @@ import { Section1PatientDetails } from '../sections/Section1PatientDetails';
 import { FeedbackSheetEditor } from '../sections/FeedbackSheetEditor';
 import { Section4ContinuationSheets } from '../sections/Section4ContinuationSheets';
 import { FloatingTextToolbar } from '../FloatingTextToolbar';
-import { exportToPdf } from '../../export/exportPdf';
-import { downloadBlob, sanitizeFilename } from '../../utils/download';
 
 interface PatientPortalProps {
   user: AuthUser;
@@ -25,7 +23,6 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
   const [saveState, setSaveState] = useState<'idle' | 'pending' | 'saving' | 'saved' | 'error'>('idle');
   const [saveError, setSaveError] = useState('');
   const [loadError, setLoadError] = useState('');
-  const [exporting, setExporting] = useState(false);
 
   const dirtyRef = useRef(false);
   const savingRef = useRef(false);
@@ -137,20 +134,6 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
       return next;
     });
   }, [flushSave]);
-
-  const handleDownloadPdf = async () => {
-    if (!record) return;
-    setExporting(true);
-    try {
-      if (dirtyRef.current) await flushSave();
-      const target = latestRecordRef.current ?? record;
-      const bytes = await exportToPdf(target);
-      const base = sanitizeFilename(target.patientSection.patientName || 'ACPH_Healing_Sheet');
-      downloadBlob(new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' }), `${base}_ACPH_Sheet.pdf`);
-    } finally {
-      setExporting(false);
-    }
-  };
 
   const progress = useMemo(() => (record ? getRecordProgress(record) : null), [record]);
 
@@ -295,12 +278,6 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
                 <li><strong>Healer-Only Sections:</strong> Scanning Results (Page 2), the 0–10 improvement measurement table, Protocol Understanding (Page 5), and Additional Comments (Page 6) are completed by your healer and are not editable here.</li>
                 <li><strong>Medical Notice:</strong> Local AI helps only with grammar and typing—it does not diagnose conditions, invent symptoms, or advise stopping conventional medical care.</li>
               </ul>
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              <button type="button" disabled={exporting} onClick={() => void handleDownloadPdf()} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50">
-                <Download className="h-4 w-4" /> {exporting ? 'Generating…' : 'Download PDF'}
-              </button>
             </div>
           </div>
         )}
