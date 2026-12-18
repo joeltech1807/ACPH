@@ -8,6 +8,8 @@ import {
   VALID_PORTAL_ROLES,
   checkRateLimit,
   clientIp,
+  decryptCredential,
+  encryptCredential,
   generateInviteCode,
   generateSessionToken,
   hashPassword,
@@ -101,7 +103,7 @@ export function createApiHandler(db) {
     `, recordId ?? null, actor?.id ?? null, actor?.role ?? 'system', action, String(details).slice(0, 500), new Date().toISOString());
   };
 
-  const serializeRecord = async (row, viewer) => {
+  const serializeRecord = async (row, viewer, { includePatientPassword = false } = {}) => {
     const data = JSON.parse(row.data_json);
     // Keep JSON payload id strictly synced to the authoritative DB primary key
     data.id = row.id;
@@ -109,11 +111,20 @@ export function createApiHandler(db) {
     if (owner && data.patientSection) {
       data.patientSection.nameOfHealer = owner.display_name;
     }
-    const isOwner = viewer && row.owner_id === viewer.id;
+    const isOwner = Boolean(viewer && (viewer.role === 'admin' || viewer.role === 'healer') && row.owner_id === viewer.id && row.owner_type === viewer.role);
     let patientAccount = null;
     if (isOwner && row.patient_user_id) {
-      const pu = await db.get('SELECT id, username, display_name, active, updated_at FROM users WHERE id = ?', row.patient_user_id);
-      if (pu) patientAccount = { id: pu.id, username: pu.username, displayName: pu.display_name, active: Boolean(Number(pu.active)), updatedAt: pu.updated_at };
+      const pu = await db.get('SELECT id, username, display_name, active, updated_at, password_enc FROM users WHERE id = ?', row.patient_user_id);
+      if (pu) {
+        patientAccount = {
+          id: pu.id,
+          username: pu.username,
+          displayName: pu.display_name,
+          active: Boolean(Number(pu.active)),
+          updatedAt: pu.updated_at,
+          ...(includePatientPassword ? { password: decryptCredential(pu.password_enc) } : {}),
+        };
+      }
     }
     return {
       record: data,
@@ -428,9 +439,9 @@ export function createApiHandler(db) {
         const userId = `usr_${randomUUID()}`;
         await db.transaction(async (tx) => {
           await tx.run(`
-            INSERT INTO users (id, username, password_hash, role, display_name, email, phone, active, must_change_password, created_by, created_at, updated_at)
-            VALUES (?, ?, ?, 'patient', ?, '', '', 1, 0, ?, ?, ?)
-          `, userId, username, hashPassword(password), rawName, inv.owner_id, now, now);
+            INSERT INTO users (id, username, password_hash, password_enc, role, display_name, email, phone, active, must_change_password, created_by, created_at, updated_at)
+            VALUES (?, ?, ?, ?, 'patient', ?, '', '', 1, 0, ?, ?, ?)
+          `, userId, username, hashPassword(password), encryptCredential(password), rawName, inv.owner_id, now, now);
           await tx.run('UPDATE patient_records SET patient_user_id = ?, updated_at = ? WHERE id = ? AND patient_user_id IS NULL', userId, now, rec.id);
           await tx.run('UPDATE invitations SET used_at = ?, used_by = ? WHERE id = ?', now, userId, inv.id);
         });
@@ -511,8 +522,9 @@ export function createApiHandler(db) {
         }
 
         if (method === 'GET') {
-          const payload = await serializeRecord(row, user);
-          if (canOwnRecord(row, user)) {
+          const isOwner = canOwnRecord(row, user);
+          const payload = await serializeRecord(row, user, { includePatientPassword: isOwner });
+          if (isOwner) {
             payload.auditLogs = await db.all(`
               SELECT a.id, a.actor_role, a.action, a.details, a.created_at, u.display_name AS actor_name
               FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id
@@ -665,7 +677,7 @@ export function createApiHandler(db) {
           if (dup) return sendJson(res, 409, { error: 'That username is already taken.' });
           if (newPassword && newPassword.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters.' });
           if (newPassword) {
-            await db.run('UPDATE users SET username = ?, password_hash = ?, active = ?, must_change_password = 0, updated_at = ? WHERE id = ?', newUsername, hashPassword(newPassword), active, now, pu.id);
+            await db.run('UPDATE users SET username = ?, password_hash = ?, password_enc = ?, active = ?, must_change_password = 0, updated_at = ? WHERE id = ?', newUsername, hashPassword(newPassword), encryptCredential(newPassword), active, now, pu.id);
             await db.run('DELETE FROM sessions WHERE user_id = ?', pu.id);
           } else {
             await db.run('UPDATE users SET username = ?, active = ?, updated_at = ? WHERE id = ?', newUsername, active, now, pu.id);
@@ -673,7 +685,7 @@ export function createApiHandler(db) {
           }
           const updated = await db.get('SELECT * FROM users WHERE id = ?', pu.id);
           await logAudit(recordId, user, 'patient_account.updated', `active=${active},pwReset=${Boolean(newPassword)}`);
-          return sendJson(res, 200, { patientAccount: publicUser(updated) });
+          return sendJson(res, 200, { patientAccount: { ...publicUser(updated), password: decryptCredential(updated.password_enc) } });
         } else {
           // Only healers create direct patient accounts; Admin-owned patients use invitation flow (or owner-managed activation)
           const username = String(body.username ?? '').trim();
@@ -689,13 +701,13 @@ export function createApiHandler(db) {
           const displayName = String(data.patientSection?.patientName ?? username).trim() || username;
           const puId = `usr_${randomUUID()}`;
           await db.run(`
-            INSERT INTO users (id, username, password_hash, role, display_name, email, phone, active, must_change_password, created_by, created_at, updated_at)
-            VALUES (?, ?, ?, 'patient', ?, '', '', 1, 0, ?, ?, ?)
-          `, puId, username, hashPassword(password), displayName, user.id, now, now);
+            INSERT INTO users (id, username, password_hash, password_enc, role, display_name, email, phone, active, must_change_password, created_by, created_at, updated_at)
+            VALUES (?, ?, ?, ?, 'patient', ?, '', '', 1, 0, ?, ?, ?)
+          `, puId, username, hashPassword(password), encryptCredential(password), displayName, user.id, now, now);
           await db.run('UPDATE patient_records SET patient_user_id = ?, updated_at = ? WHERE id = ?', puId, now, recordId);
           const created = await db.get('SELECT * FROM users WHERE id = ?', puId);
           await logAudit(recordId, user, 'patient_account.created', `username=${username}`);
-          return sendJson(res, 201, { patientAccount: publicUser(created) });
+          return sendJson(res, 201, { patientAccount: { ...publicUser(created), password: decryptCredential(created.password_enc) } });
         }
       }
 

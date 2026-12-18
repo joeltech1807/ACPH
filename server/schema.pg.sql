@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   username TEXT NOT NULL,
   password_hash TEXT NOT NULL,
+  password_enc TEXT,
   role TEXT NOT NULL CHECK (role IN ('admin', 'healer', 'patient')),
   display_name TEXT NOT NULL,
   email TEXT NOT NULL DEFAULT '',

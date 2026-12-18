@@ -26,6 +26,8 @@ export interface PatientAccountSummary {
   displayName: string;
   active: boolean;
   updatedAt: string;
+  /** Decrypted password returned strictly to the responsible record owner on GET /api/records/:id. */
+  password?: string | null;
 }
 
 export interface RecordMeta {

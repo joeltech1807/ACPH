@@ -107,6 +107,7 @@ export async function openStore(dbPath = process.env.ACPH_DB_PATH || join(rootDi
     };
     const schema = readFileSync(join(__dir, 'schema.pg.sql'), 'utf8');
     await store.exec(schema);
+    await store.exec('ALTER TABLE users ADD COLUMN IF NOT EXISTS password_enc TEXT;');
     await seedInitialAdmin(store);
     console.log('[ACPH] Connected to PostgreSQL database.');
     return store;
@@ -121,6 +122,10 @@ export async function openStore(dbPath = process.env.ACPH_DB_PATH || join(rootDi
   db.exec('PRAGMA foreign_keys = ON;');
   const schema = readFileSync(join(__dir, 'schema.sql'), 'utf8');
   db.exec(schema);
+  const cols = db.prepare('PRAGMA table_info(users)').all();
+  if (!cols.some((c) => c.name === 'password_enc')) {
+    db.exec('ALTER TABLE users ADD COLUMN password_enc TEXT;');
+  }
 
   const store = {
     isPostgres: false,

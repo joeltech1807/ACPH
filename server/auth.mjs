@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 
 export const SESSION_COOKIE = 'acph_session';
@@ -25,6 +25,43 @@ export function verifyPassword(plain, hash) {
 
 export function sha256(value) {
   return createHash('sha256').update(String(value)).digest('hex');
+}
+
+function getCredentialKey() {
+  const secret =
+    process.env.CREDENTIAL_ENCRYPTION_KEY?.trim() ||
+    process.env.DATABASE_URL?.trim() ||
+    process.env.POSTGRES_URL?.trim() ||
+    process.env.INITIAL_ADMIN_PASSWORD?.trim() ||
+    'acph-local-dev-credential-key';
+  return createHash('sha256').update(`acph-cred-v1:${secret}`).digest();
+}
+
+/** Encrypts a patient login password at rest with AES-256-GCM so only the responsible healer/owner can view it. */
+export function encryptCredential(plain) {
+  if (!plain) return null;
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', getCredentialKey(), iv);
+  const enc = Buffer.concat([cipher.update(String(plain), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `v1:${iv.toString('base64url')}:${tag.toString('base64url')}:${enc.toString('base64url')}`;
+}
+
+/** Decrypts a patient login password previously encrypted with encryptCredential; returns null if missing or unreadable. */
+export function decryptCredential(payload) {
+  if (!payload || typeof payload !== 'string') return null;
+  try {
+    const parts = payload.split(':');
+    if (parts.length !== 4 || parts[0] !== 'v1') return null;
+    const iv = Buffer.from(parts[1], 'base64url');
+    const tag = Buffer.from(parts[2], 'base64url');
+    const enc = Buffer.from(parts[3], 'base64url');
+    const decipher = createDecipheriv('aes-256-gcm', getCredentialKey(), iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
 }
 
 export function generateSessionToken() {

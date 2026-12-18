@@ -210,9 +210,14 @@ try {
   assert.equal((await ptRelogin('POST', '/api/auth/change-password', { currentPassword: 'ResetPass#2', newPassword: 'SelfChanged#9' })).status, 403);
   // Patient still logs straight into their record with the healer-set password
   assert.equal((await ptRelogin('GET', '/api/patient/record')).status, 200);
-  // Audit log visible to owner
+  // Healer A can view own patient's decrypted password on GET /api/records/:id, NOT on list, and patient cannot see patientAccount
   const withAudit = await healerA('GET', '/api/records/rec_a_1');
   assert.ok(Array.isArray(withAudit.data.auditLogs) && withAudit.data.auditLogs.length >= 4);
+  assert.equal(withAudit.data.meta.patientAccount?.password, 'ResetPass#2');
+  const hlrList = await healerA('GET', '/api/records');
+  assert.equal(hlrList.data.items.find((i) => i.meta.id === 'rec_a_1')?.meta.patientAccount?.password, undefined);
+  const ptSelfAfter = await ptRelogin('GET', '/api/patient/record');
+  assert.equal(ptSelfAfter.data.meta.patientAccount, null);
   // Expired invitation rejected (generate a new invite for rec_b_1, replace it with a second invite so the first expires)
   const invB1 = await healerB('POST', '/api/records/rec_b_1/invitations');
   const invB2 = await healerB('POST', '/api/records/rec_b_1/invitations');
