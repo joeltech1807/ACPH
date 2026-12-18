@@ -10,6 +10,7 @@
  */
 
 import { LineCapStyle, PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { ACTIVATION_CODE_SET, ENERGY_CODE_SET } from '../types/healingRecord';
 import { HealingRecord, ScanningRow } from '../types/healingRecord';
 import { formatDateIndian, wrapTextLines, toWinAnsiSafe } from './textWrap';
 import {
@@ -147,8 +148,17 @@ function drawSelection(page: PdfPage, x: number, y: number, selected: boolean) {
 }
 
 // ─── Helper: draw a scanning code centered in a table cell ───────────────────
-function drawScanCode(page: PdfPage, font: PdfFont, colCenterX: number, rowBaseY: number, code: string) {
+function drawScanCode(
+  page: PdfPage,
+  font: PdfFont,
+  colCenterX: number,
+  rowBaseY: number,
+  code: string,
+  kind: 'energy' | 'activation',
+) {
   if (!code || code === '') return;
+  const allowed = kind === 'energy' ? ENERGY_CODE_SET : ACTIVATION_CODE_SET;
+  if (!allowed.has(code)) return;
   const size = SCANNING_FONT_SIZE;
   const textW = font.widthOfTextAtSize(code, size);
   page.drawText(code, {
@@ -337,10 +347,10 @@ export async function exportToPdf(record: HealingRecord, onOverflow?: (warning: 
       const scanRow = rowByName[chakraName];
       if (!scanRow) continue;
 
-      drawScanCode(p2, font, SCANNING_COL_X.energyBefore,     rowY, scanRow.energyBefore);
-      drawScanCode(p2, font, SCANNING_COL_X.energyAfter,      rowY, scanRow.energyAfter);
-      drawScanCode(p2, font, SCANNING_COL_X.activationBefore, rowY, scanRow.activationBefore);
-      drawScanCode(p2, font, SCANNING_COL_X.activationAfter,  rowY, scanRow.activationAfter);
+      drawScanCode(p2, font, SCANNING_COL_X.energyBefore,     rowY, scanRow.energyBefore,     'energy');
+      drawScanCode(p2, font, SCANNING_COL_X.energyAfter,      rowY, scanRow.energyAfter,      'energy');
+      drawScanCode(p2, font, SCANNING_COL_X.activationBefore, rowY, scanRow.activationBefore, 'activation');
+      drawScanCode(p2, font, SCANNING_COL_X.activationAfter,  rowY, scanRow.activationAfter,  'activation');
     }
 
     // Also place Organs & Mini Chakras custom rows cleanly inside the 2 bottom rows.
@@ -361,10 +371,10 @@ export async function exportToPdf(record: HealingRecord, onOverflow?: (warning: 
           'left',
         );
       }
-      drawScanCode(p2, font, SCANNING_COL_X.energyBefore,     rowY, organRow.energyBefore);
-      drawScanCode(p2, font, SCANNING_COL_X.energyAfter,      rowY, organRow.energyAfter);
-      drawScanCode(p2, font, SCANNING_COL_X.activationBefore, rowY, organRow.activationBefore);
-      drawScanCode(p2, font, SCANNING_COL_X.activationAfter,  rowY, organRow.activationAfter);
+      drawScanCode(p2, font, SCANNING_COL_X.energyBefore,     rowY, organRow.energyBefore,     'energy');
+      drawScanCode(p2, font, SCANNING_COL_X.energyAfter,      rowY, organRow.energyAfter,      'energy');
+      drawScanCode(p2, font, SCANNING_COL_X.activationBefore, rowY, organRow.activationBefore, 'activation');
+      drawScanCode(p2, font, SCANNING_COL_X.activationAfter,  rowY, organRow.activationAfter,  'activation');
     });
   });
 

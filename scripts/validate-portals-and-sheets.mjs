@@ -126,6 +126,13 @@ try {
     id: `c_${i}`, healingNo: i === 11 ? 'H24' : '', healingDate: '', scales: [i === 11 ? '2' : '', '', '', ''],
   }));
   assert.equal((await healerA('POST', '/api/records', { record: recA })).status, 201);
+  // Strict scanning code validation on API: Energy = C/D/N, Activation = U/O/N
+  const badEnergyRec = blankRecord('rec_bad_e', 'Bad Energy');
+  badEnergyRec.scanningSheets[0].rows = [{ id: 'r1', category: 'major', name: 'Basic', energyBefore: 'U', energyAfter: '', activationBefore: '', activationAfter: '' }];
+  assert.equal((await healerA('POST', '/api/records', { record: badEnergyRec })).status, 400);
+  const badActRec = blankRecord('rec_bad_a', 'Bad Activation');
+  badActRec.scanningSheets[0].rows = [{ id: 'r1', category: 'major', name: 'Basic', energyBefore: '', energyAfter: '', activationBefore: 'C', activationAfter: '' }];
+  assert.equal((await healerA('POST', '/api/records', { record: badActRec })).status, 400);
 
   const healerB = makeClient();
   assert.equal((await healerB('POST', '/api/auth/login', { username: 'healerB', password: 'TempB#1', portalRole: 'healer' })).status, 200);
@@ -319,9 +326,17 @@ try {
   await page.locator('#patient-age').waitFor();
   assert.equal(await page.locator('#patient-age').inputValue(), '34');
 
-  // Go to Section 2 (Scanning) and add 2 extra sheets -> 3 total
+  // Go to Section 2 (Scanning), verify strict C/D/N and U/O/N dropdowns, and add 2 extra sheets -> 3 total
   await page.getByRole('navigation', { name: 'ACPH Form Sections' }).getByRole('button').nth(1).click();
+  const checkScanOptions = async () => {
+    const energyVals = await page.getByLabel('Basic Energy Level Before Healing').locator('option').evaluateAll((els) => els.map((e) => e.value));
+    const actVals = await page.getByLabel('Basic Activation Level Before Healing').locator('option').evaluateAll((els) => els.map((e) => e.value));
+    assert.deepEqual(energyVals, ['', 'C', 'D', 'N']);
+    assert.deepEqual(actVals, ['', 'U', 'O', 'N']);
+  };
+  await checkScanOptions();
   await page.getByRole('button', { name: /Add Another Scanning Sheet/i }).click();
+  await checkScanOptions();
   await page.getByRole('button', { name: /Add Another Scanning Sheet/i }).click();
   assert.equal(await page.getByRole('button', { name: /Scanning Sheet \d/i }).count(), 3);
 

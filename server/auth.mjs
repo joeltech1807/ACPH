@@ -23,6 +23,52 @@ export function verifyPassword(plain, hash) {
   return bcrypt.compareSync(String(plain), String(hash));
 }
 
+const ENERGY_ALLOWED = new Set(['', 'C', 'D', 'N']);
+const ACTIVATION_ALLOWED = new Set(['', 'U', 'O', 'N']);
+
+/**
+ * Validates Page 2 scanning codes strictly:
+ * - Energy Level (Before/After): '', 'C', 'D', 'N'
+ * - Activation Level (Before/After): '', 'U', 'O', 'N'
+ * Any legacy invalid value already present unchanged in `existingRecord` is preserved so existing
+ * data is never silently deleted or converted; all newly submitted invalid values are rejected.
+ * Returns an error message string if invalid, or null if valid.
+ */
+export function validateScanningCodes(incomingRecord, existingRecord = null) {
+  const sheets = Array.isArray(incomingRecord?.scanningSheets) ? incomingRecord.scanningSheets : [];
+  const exSheets = Array.isArray(existingRecord?.scanningSheets) ? existingRecord.scanningSheets : [];
+  const fields = [
+    { key: 'energyBefore', label: 'Energy Level – Before Healing', allowed: ENERGY_ALLOWED, list: 'C, D, N' },
+    { key: 'energyAfter', label: 'Energy Level – After Healing', allowed: ENERGY_ALLOWED, list: 'C, D, N' },
+    { key: 'activationBefore', label: 'Activation Level – Before Healing', allowed: ACTIVATION_ALLOWED, list: 'U, O, N' },
+    { key: 'activationAfter', label: 'Activation Level – After Healing', allowed: ACTIVATION_ALLOWED, list: 'U, O, N' },
+  ];
+  for (let sIdx = 0; sIdx < sheets.length; sIdx++) {
+    const sh = sheets[sIdx];
+    if (!sh || !Array.isArray(sh.rows)) continue;
+    const exSh = (sh.id && exSheets.find((e) => e && e.id === sh.id)) || exSheets[sIdx] || null;
+    const exRows = Array.isArray(exSh?.rows) ? exSh.rows : [];
+    for (let rIdx = 0; rIdx < sh.rows.length; rIdx++) {
+      const r = sh.rows[rIdx];
+      if (!r || typeof r !== 'object') continue;
+      const exRow =
+        (r.id && exRows.find((e) => e && e.id === r.id)) ||
+        (r.name && exRows.find((e) => e && e.name === r.name && e.category === r.category)) ||
+        exRows[rIdx] ||
+        null;
+      for (const f of fields) {
+        const val = r[f.key] ?? '';
+        if (typeof val !== 'string' || !f.allowed.has(val)) {
+          if (exRow && exRow[f.key] === val) continue;
+          const rowName = r.name || `Row ${rIdx + 1}`;
+          return `Invalid scanning value "${String(val)}" for Sheet ${sIdx + 1} · ${rowName} (${f.label}). Permitted values: ${f.list}.`;
+        }
+      }
+    }
+  }
+  return null;
+}
+
 export function sha256(value) {
   return createHash('sha256').update(String(value)).digest('hex');
 }

@@ -1,10 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Plus, Trash2, X } from 'lucide-react';
 import {
+  ACTIVATION_OPTIONS,
+  ENERGY_OPTIONS,
   SCANNING_OPTIONS,
   ScanningCode,
+  ScanningOption,
   ScanningRow,
   ScanningSheet,
+  isValidActivationCode,
+  isValidEnergyCode,
 } from '../../types/healingRecord';
 import { createBlankScanningSheet, normalizeScanningSheet } from '../../utils/recordFactory';
 import { useIsMobile } from '../../hooks/useMediaQuery';
@@ -24,33 +29,55 @@ const CODE_BADGE_STYLES: Record<Exclude<ScanningCode, ''>, string> = {
 
 interface ScanningCellSelectProps {
   value: ScanningCode;
+  options: ScanningOption[];
   ariaLabel: string;
   onChange: (val: ScanningCode) => void;
 }
 
 const ScanningCellSelect: React.FC<ScanningCellSelectProps> = ({
   value,
+  options,
   ariaLabel,
   onChange,
 }) => {
+  const isLegacyInvalid = value !== '' && !options.some((o) => o.code === value);
   return (
     <div className="flex items-center gap-1">
       {value ? (
         <span
-          className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border text-xs font-bold ${CODE_BADGE_STYLES[value]}`}
-          title={SCANNING_OPTIONS.find((o) => o.code === value)?.label}
+          className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border text-xs font-bold ${
+            isLegacyInvalid
+              ? 'bg-rose-50 text-rose-800 border-rose-400'
+              : (CODE_BADGE_STYLES[value] ?? 'bg-slate-100 text-slate-800 border-slate-300')
+          }`}
+          title={isLegacyInvalid ? `Invalid value "${value}" for this column — please review and update` : SCANNING_OPTIONS.find((o) => o.code === value)?.label}
         >
           {value}
         </span>
       ) : null}
       <select
         aria-label={ariaLabel}
+        aria-invalid={isLegacyInvalid || undefined}
         value={value}
-        onChange={(e) => onChange(e.target.value as ScanningCode)}
-        className="w-full min-w-0 md:min-w-[132px] rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+        onChange={(e) => {
+          const next = e.target.value as ScanningCode;
+          if (next === '' || options.some((o) => o.code === next)) {
+            onChange(next);
+          }
+        }}
+        className={`w-full min-w-0 md:min-w-[132px] rounded border bg-white px-2 py-1.5 text-xs text-slate-900 focus:outline-none focus:ring-1 ${
+          isLegacyInvalid
+            ? 'border-rose-400 focus:border-rose-600 focus:ring-rose-600'
+            : 'border-slate-300 focus:border-blue-600 focus:ring-blue-600'
+        }`}
       >
         <option value="">— Blank —</option>
-        {SCANNING_OPTIONS.map((opt) => (
+        {isLegacyInvalid && (
+          <option value={value} disabled>
+            {value} (invalid saved value — choose valid)
+          </option>
+        )}
+        {options.map((opt) => (
           <option key={opt.code} value={opt.code}>
             {opt.label}
           </option>
@@ -123,6 +150,19 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
     setActiveSheetIdx(Math.max(0, idx - 1));
   };
 
+  const legacyInvalidEntries = useMemo(() => {
+    const issues: string[] = [];
+    if (!currentSheet) return issues;
+    for (const r of currentSheet.rows) {
+      const label = r.name || 'Organ/Mini Chakra';
+      if (!isValidEnergyCode(r.energyBefore)) issues.push(`${label} – Energy Before ("${r.energyBefore}")`);
+      if (!isValidEnergyCode(r.energyAfter)) issues.push(`${label} – Energy After ("${r.energyAfter}")`);
+      if (!isValidActivationCode(r.activationBefore)) issues.push(`${label} – Activation Before ("${r.activationBefore}")`);
+      if (!isValidActivationCode(r.activationAfter)) issues.push(`${label} – Activation After ("${r.activationAfter}")`);
+    }
+    return issues;
+  }, [currentSheet]);
+
   if (!currentSheet) return null;
 
   const majorRows = currentSheet.rows.filter((r) => r.category === 'major');
@@ -134,6 +174,7 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
       <td className="border border-slate-300 px-2 py-1.5">
         <ScanningCellSelect
           value={row.energyBefore}
+          options={ENERGY_OPTIONS}
           ariaLabel={`${row.name || 'Organ/Mini Chakra'} Energy Level Before Healing`}
           onChange={(val) => updateRowField(row.id, 'energyBefore', val)}
         />
@@ -141,6 +182,7 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
       <td className="border border-slate-300 px-2 py-1.5">
         <ScanningCellSelect
           value={row.energyAfter}
+          options={ENERGY_OPTIONS}
           ariaLabel={`${row.name || 'Organ/Mini Chakra'} Energy Level After Healing`}
           onChange={(val) => updateRowField(row.id, 'energyAfter', val)}
         />
@@ -148,6 +190,7 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
       <td className="border border-slate-300 px-2 py-1.5">
         <ScanningCellSelect
           value={row.activationBefore}
+          options={ACTIVATION_OPTIONS}
           ariaLabel={`${row.name || 'Organ/Mini Chakra'} Activation Level Before Healing`}
           onChange={(val) => updateRowField(row.id, 'activationBefore', val)}
         />
@@ -155,6 +198,7 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
       <td className="border border-slate-300 px-2 py-1.5">
         <ScanningCellSelect
           value={row.activationAfter}
+          options={ACTIVATION_OPTIONS}
           ariaLabel={`${row.name || 'Organ/Mini Chakra'} Activation Level After Healing`}
           onChange={(val) => updateRowField(row.id, 'activationAfter', val)}
         />
@@ -243,6 +287,18 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
         </button>
       </div>
 
+      {legacyInvalidEntries.length > 0 && (
+        <div role="alert" className="flex items-start gap-2.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-semibold">
+              {legacyInvalidEntries.length} previously saved scanning {legacyInvalidEntries.length === 1 ? 'value does' : 'values do'} not match the allowed column options (Energy: C/D/N · Activation: U/O/N). They have been preserved for your review and omitted from PDF export until updated:
+            </p>
+            <p className="text-[11px] text-amber-900">{legacyInvalidEntries.join(', ')}</p>
+          </div>
+        </div>
+      )}
+
       {/* Mobile stacked cards vs. Tablet/Desktop 5-column scanning table */}
       {isMobile ? (
         <div className="space-y-5">
@@ -274,40 +330,44 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
                   <div className="grid grid-cols-1 gap-2">
                     <div>
                       <span className="block text-[11px] font-semibold uppercase tracking-wide text-slate-600 mb-1">
-                        Energy Level – Before Healing
+                        Energy Level – Before Healing (C/D/N)
                       </span>
                       <ScanningCellSelect
                         value={row.energyBefore}
+                        options={ENERGY_OPTIONS}
                         ariaLabel={`${row.name || 'Organ/Mini Chakra'} Energy Level Before Healing`}
                         onChange={(val) => updateRowField(row.id, 'energyBefore', val)}
                       />
                     </div>
                     <div>
                       <span className="block text-[11px] font-semibold uppercase tracking-wide text-slate-600 mb-1">
-                        Energy Level – After Healing
+                        Energy Level – After Healing (C/D/N)
                       </span>
                       <ScanningCellSelect
                         value={row.energyAfter}
+                        options={ENERGY_OPTIONS}
                         ariaLabel={`${row.name || 'Organ/Mini Chakra'} Energy Level After Healing`}
                         onChange={(val) => updateRowField(row.id, 'energyAfter', val)}
                       />
                     </div>
                     <div>
                       <span className="block text-[11px] font-semibold uppercase tracking-wide text-slate-600 mb-1">
-                        Activation Level – Before Healing
+                        Activation Level – Before Healing (U/O/N)
                       </span>
                       <ScanningCellSelect
                         value={row.activationBefore}
+                        options={ACTIVATION_OPTIONS}
                         ariaLabel={`${row.name || 'Organ/Mini Chakra'} Activation Level Before Healing`}
                         onChange={(val) => updateRowField(row.id, 'activationBefore', val)}
                       />
                     </div>
                     <div>
                       <span className="block text-[11px] font-semibold uppercase tracking-wide text-slate-600 mb-1">
-                        Activation Level – After Healing
+                        Activation Level – After Healing (U/O/N)
                       </span>
                       <ScanningCellSelect
                         value={row.activationAfter}
+                        options={ACTIVATION_OPTIONS}
                         ariaLabel={`${row.name || 'Organ/Mini Chakra'} Activation Level After Healing`}
                         onChange={(val) => updateRowField(row.id, 'activationAfter', val)}
                       />

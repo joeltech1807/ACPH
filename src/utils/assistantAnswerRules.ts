@@ -176,8 +176,13 @@ export function extractDeterministicAnswer(target: AnswerTarget | null, transcri
     }
     return { handled: true, value: null };
   }
-  if (/^(?:energy|activation)(?:before|after)$/i.test(key)) {
-    return { handled: true, value: normalizeScanningCode(answer) };
+  if (/^energy(?:before|after)$/i.test(key)) {
+    const code = normalizeScanningCode(answer);
+    return { handled: true, value: code && (code === 'C' || code === 'D' || code === 'N') ? code : null };
+  }
+  if (/^activation(?:before|after)$/i.test(key)) {
+    const code = normalizeScanningCode(answer);
+    return { handled: true, value: code && (code === 'U' || code === 'O' || code === 'N') ? code : null };
   }
   if (key.includes('date')) {
     const value = stripPrefix(answer, [/^(?:the date is|date is)\s+/i]);

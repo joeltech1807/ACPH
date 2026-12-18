@@ -5,6 +5,8 @@ import { createCanvas } from '@napi-rs/canvas';
 import {
   MAJOR_CHAKRAS,
   MINOR_CHAKRAS,
+  ACTIVATION_OPTIONS,
+  ENERGY_OPTIONS,
   SCANNING_OPTIONS,
 } from '../types/healingRecord';
 import {
@@ -71,6 +73,18 @@ describe('ACPH Healing Record Schema & Defaults', () => {
       'N – Normal',
       'C – Congested',
       'D – Depleted',
+    ]);
+    expect(ENERGY_OPTIONS.map((o) => o.code)).toEqual(['C', 'D', 'N']);
+    expect(ENERGY_OPTIONS.map((o) => o.label)).toEqual([
+      'C – Congested',
+      'D – Depleted',
+      'N – Normal',
+    ]);
+    expect(ACTIVATION_OPTIONS.map((o) => o.code)).toEqual(['U', 'O', 'N']);
+    expect(ACTIVATION_OPTIONS.map((o) => o.label)).toEqual([
+      'U – Underactivated',
+      'O – Overactivated',
+      'N – Normal',
     ]);
   });
 

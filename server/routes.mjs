@@ -21,6 +21,7 @@ import {
   sessionCookieHeader,
   sessionCookieHeaders,
   sha256,
+  validateScanningCodes,
   verifyPassword,
 } from './auth.mjs';
 
@@ -492,6 +493,8 @@ export function createApiHandler(db) {
         if (!record || typeof record !== 'object' || !record.id) {
           return sendJson(res, 400, { error: 'Valid record payload is required.' });
         }
+        const scanErr = validateScanningCodes(record);
+        if (scanErr) return sendJson(res, 400, { error: scanErr });
         const now = new Date().toISOString();
         const status = record.status === 'completed' ? 'completed' : 'draft';
         const data = structuredClone(record);
@@ -558,6 +561,8 @@ export function createApiHandler(db) {
             if (owner && nextData.patientSection) nextData.patientSection.nameOfHealer = owner.display_name;
           } else {
             if (!canOwnRecord(row, user)) return sendJson(res, 403, { error: 'Access denied.' });
+            const scanErr = validateScanningCodes(incoming, existing);
+            if (scanErr) return sendJson(res, 400, { error: scanErr });
             if (expectedVersion !== null && expectedVersion !== row.version) {
               // If the last edit was by the patient, merge non-conflicting healer changes? Return 409 with latest so UI can safely notify/reload.
               return sendJson(res, 409, {

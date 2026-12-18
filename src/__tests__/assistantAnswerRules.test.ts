@@ -54,6 +54,13 @@ describe('deterministic ACPH interview answers', () => {
   it('normalizes scanning codes and spoken ratings deterministically', () => {
     expect(extractDeterministicAnswer({ path: 'scanningSheets[0].rows[0].energyBefore', key: 'energyBefore', label: 'Energy Before' }, 'Congested.'))
       .toEqual({ handled: true, value: 'C' });
+    // Strict column separation: U/O rejected for Energy, C/D rejected for Activation
+    expect(extractDeterministicAnswer({ path: 'scanningSheets[0].rows[0].energyBefore', key: 'energyBefore', label: 'Energy Before' }, 'Underactivated'))
+      .toEqual({ handled: true, value: null });
+    expect(extractDeterministicAnswer({ path: 'scanningSheets[0].rows[0].activationBefore', key: 'activationBefore', label: 'Activation Before' }, 'Congested'))
+      .toEqual({ handled: true, value: null });
+    expect(extractDeterministicAnswer({ path: 'scanningSheets[0].rows[0].activationAfter', key: 'activationAfter', label: 'Activation After' }, 'Overactivated'))
+      .toEqual({ handled: true, value: 'O' });
     expect(extractDeterministicAnswer({ path: 'primaryFeedback.entries[0].scales[0]', key: 'scales[0]', label: 'Rating' }, 'eight out of ten'))
       .toEqual({ handled: true, value: '8' });
     expect(extractDeterministicAnswer({ path: 'additionalComments.lastHealingDate', key: 'lastHealingDate', label: 'Date' }, '03/05/2026'))

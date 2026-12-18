@@ -1,6 +1,8 @@
 export type RecordStatus = 'draft' | 'completed';
 
 export type ScanningCode = '' | 'U' | 'O' | 'N' | 'C' | 'D';
+export type EnergyCode = '' | 'C' | 'D' | 'N';
+export type ActivationCode = '' | 'U' | 'O' | 'N';
 
 export interface ScanningOption {
   code: Exclude<ScanningCode, ''>;
@@ -15,6 +17,29 @@ export const SCANNING_OPTIONS: ScanningOption[] = [
   { code: 'C', label: 'C – Congested', meaning: 'Congested' },
   { code: 'D', label: 'D – Depleted', meaning: 'Depleted' },
 ];
+
+export const ENERGY_OPTIONS: ScanningOption[] = [
+  { code: 'C', label: 'C – Congested', meaning: 'Congested' },
+  { code: 'D', label: 'D – Depleted', meaning: 'Depleted' },
+  { code: 'N', label: 'N – Normal', meaning: 'Normal' },
+];
+
+export const ACTIVATION_OPTIONS: ScanningOption[] = [
+  { code: 'U', label: 'U – Underactivated', meaning: 'Underactivated' },
+  { code: 'O', label: 'O – Overactivated', meaning: 'Overactivated' },
+  { code: 'N', label: 'N – Normal', meaning: 'Normal' },
+];
+
+export const ENERGY_CODE_SET = new Set<string>(['', 'C', 'D', 'N']);
+export const ACTIVATION_CODE_SET = new Set<string>(['', 'U', 'O', 'N']);
+
+export function isValidEnergyCode(value: unknown): value is EnergyCode {
+  return typeof value === 'string' && ENERGY_CODE_SET.has(value);
+}
+
+export function isValidActivationCode(value: unknown): value is ActivationCode {
+  return typeof value === 'string' && ACTIVATION_CODE_SET.has(value);
+}
 
 export const MAJOR_CHAKRAS: readonly string[] = [
   'Basic',
