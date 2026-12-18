@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { FeedbackSheet } from '../../types/healingRecord';
-import { FIXED_FEEDBACK_ROWS, createBlankFeedbackSheet } from '../../utils/recordFactory';
+import { FIXED_FEEDBACK_ROWS, createBlankFeedbackSheet, getFeedbackSheetProgress, normalizeFeedbackSheet } from '../../utils/recordFactory';
 import { FeedbackSheetEditor } from './FeedbackSheetEditor';
 
 interface Section4ContinuationSheetsProps {
@@ -79,6 +79,14 @@ export const Section4ContinuationSheets: React.FC<Section4ContinuationSheetsProp
               >
                 Feedback Sheet {idx + 2}
                 {s.sheetNo && s.sheetNo !== String(idx + 2) ? ` (#${s.sheetNo})` : ''}
+                <span className="ml-1.5 font-bold opacity-80 tabular-nums">
+                  {getFeedbackSheetProgress(
+                    normalizeFeedbackSheet(s),
+                    symptomNames ?? s.symptomNames,
+                    `Sheet ${idx + 2}`,
+                    patientMode ? 'patient' : 'healer',
+                  ).percent}%
+                </span>
               </button>
               {!patientMode && idx > 0 && idx === safeIdx && (
                 <button

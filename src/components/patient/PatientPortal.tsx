@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, ClipboardList, Clock, FileText, Home, LogOut, RefreshCw, Save, User } from 'lucide-react';
+import { CheckCircle2, ClipboardList, FileText, Home, LogOut, RefreshCw, Save, User } from 'lucide-react';
 import { ApiError, recordsApi, type AuthUser, type RecordEnvelope } from '../../api/client';
 import type { HealingRecord } from '../../types/healingRecord';
 import { getRecordProgress } from '../../utils/recordFactory';
@@ -137,7 +137,7 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
     });
   }, [flushSave]);
 
-  const progress = useMemo(() => (record ? getRecordProgress(record) : null), [record]);
+  const progress = useMemo(() => (record ? getRecordProgress(record, { role: 'patient' }) : null), [record]);
 
   if (loading) {
     return <LoadingScreen message="Loading your Patient Portal…" />;
@@ -251,25 +251,34 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <button type="button" onClick={() => setTab('details')} className="rounded-xl border border-slate-200 bg-white p-4 text-left hover:border-blue-300 space-y-1.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold uppercase text-slate-700">1. Patient Details</span>
-                  {progress.sections[1].isSubstantiallyComplete ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <Clock className="h-4 w-4 text-amber-500" />}
+                  <span className={`inline-flex items-center gap-1 text-xs font-extrabold tabular-nums ${progress.sections[1].percent === 100 ? 'text-emerald-700' : progress.sections[1].percent >= 70 ? 'text-blue-700' : progress.sections[1].percent >= 30 ? 'text-amber-700' : 'text-slate-600'}`}>
+                    {progress.sections[1].percent === 100 && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />}
+                    {progress.sections[1].percent}%
+                  </span>
                 </div>
                 <p className="text-xs text-slate-500">Personal info, symptoms, declarations &amp; signature (Page 1)</p>
               </button>
 
               <button type="button" onClick={() => setTab('feedback1')} className="rounded-xl border border-slate-200 bg-white p-4 text-left hover:border-blue-300 space-y-1.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold uppercase text-slate-700">2. Feedback Sheet 1</span>
-                  {progress.sections[3].hasAnyData ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <Clock className="h-4 w-4 text-amber-500" />}
+                  <span className={`inline-flex items-center gap-1 text-xs font-extrabold tabular-nums ${progress.sections[3].percent === 100 ? 'text-emerald-700' : progress.sections[3].percent >= 70 ? 'text-blue-700' : progress.sections[3].percent >= 30 ? 'text-amber-700' : 'text-slate-600'}`}>
+                    {progress.sections[3].percent === 100 && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />}
+                    {progress.sections[3].percent}%
+                  </span>
                 </div>
                 <p className="text-xs text-slate-500">3 qualitative feedback boxes (Page 3)</p>
               </button>
 
               <button type="button" onClick={() => setTab('feedback2')} className="rounded-xl border border-slate-200 bg-white p-4 text-left hover:border-blue-300 space-y-1.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold uppercase text-slate-700">3. Feedback Sheet 2</span>
-                  {progress.sections[4].hasAnyData ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <Clock className="h-4 w-4 text-amber-500" />}
+                  <span className={`inline-flex items-center gap-1 text-xs font-extrabold tabular-nums ${progress.sections[4].percent === 100 ? 'text-emerald-700' : progress.sections[4].percent >= 70 ? 'text-blue-700' : progress.sections[4].percent >= 30 ? 'text-amber-700' : 'text-slate-600'}`}>
+                    {progress.sections[4].percent === 100 && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />}
+                    {progress.sections[4].percent}%
+                  </span>
                 </div>
                 <p className="text-xs text-slate-500">Continuation qualitative feedback boxes (Page 4)</p>
               </button>

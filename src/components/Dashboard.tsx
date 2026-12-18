@@ -26,6 +26,7 @@ import { useIsMobile } from '../hooks/useMediaQuery';
 interface DashboardProps {
   records: HealingRecord[];
   isLoading: boolean;
+  healerSignatureImage?: string | null;
   onNewRecord: () => void;
   onEditRecord: (record: HealingRecord) => void;
   onDuplicateRecord: (record: HealingRecord) => void;
@@ -39,6 +40,7 @@ interface DashboardProps {
 export const Dashboard: React.FC<DashboardProps> = ({
   records,
   isLoading,
+  healerSignatureImage,
   onNewRecord,
   onEditRecord,
   onDuplicateRecord,
@@ -194,7 +196,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           ) : isMobile ? (
             <div className="divide-y divide-slate-200">
               {filteredRecords.map((record) => {
-                const progress = getRecordProgress(record);
+                const progress = getRecordProgress(record, { role: 'healer', healerSignatureImage });
                 const healingNumbers = extractAllHealingNumbers(record);
                 return (
                   <div key={record.id} className="p-3.5 space-y-2.5">
@@ -220,7 +222,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
-                      <span>Sections: {progress.completedCount}/6</span>
+                      <span>Completion: <strong>{progress.percent}%</strong> ({progress.completedCount}/6 pages)</span>
                       {healingNumbers.length > 0 && <span>Healing #: {healingNumbers.join(', ')}</span>}
                       <span>{new Date(record.updatedAt).toLocaleDateString()}</span>
                     </div>
@@ -252,7 +254,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </thead>
                 <tbody className="divide-y divide-slate-200">
                   {filteredRecords.map((record) => {
-                    const progress = getRecordProgress(record);
+                    const progress = getRecordProgress(record, { role: 'healer', healerSignatureImage });
                     const healingNumbers = extractAllHealingNumbers(record);
                     return (
                       <tr key={record.id} className="hover:bg-slate-50/70">
@@ -292,8 +294,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
                                 style={{ width: `${progress.percent}%` }}
                               />
                             </div>
-                            <span className="text-xs text-slate-600">
-                              {progress.completedCount}/6
+                            <span className="text-xs font-bold tabular-nums text-slate-700">
+                              {progress.percent}%
                             </span>
                           </div>
                         </td>

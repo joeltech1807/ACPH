@@ -11,7 +11,7 @@ import {
   isValidActivationCode,
   isValidEnergyCode,
 } from '../../types/healingRecord';
-import { createBlankScanningSheet, normalizeScanningSheet } from '../../utils/recordFactory';
+import { createBlankScanningSheet, getScanningSheetProgress, normalizeScanningSheet } from '../../utils/recordFactory';
 import { useIsMobile } from '../../hooks/useMediaQuery';
 import { ScanningAssistantPanel } from './ScanningAssistantPanel';
 
@@ -276,6 +276,9 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
               >
                 Scanning Sheet {idx + 1}
                 {s.healingNumber ? ` (#${s.healingNumber})` : ''}
+                <span className="ml-1.5 font-bold opacity-80 tabular-nums">
+                  {getScanningSheetProgress(normalizeScanningSheet(s), idx).percent}%
+                </span>
               </button>
               {idx > 0 && idx === safeIdx && (
                 <button

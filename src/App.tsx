@@ -29,7 +29,9 @@ import {
   createBlankHealingRecord,
   createId,
   getPrimarySymptomNames,
+  getProgressTone,
   getRecordProgress,
+  type ProgressTone,
 } from './utils/recordFactory';
 import {
   ApiError,
@@ -81,6 +83,27 @@ const ACTION_ICON_TONES: Record<ActionTone, string> = {
   emerald: 'text-emerald-700',
   dark: 'text-slate-900',
   blue: 'text-blue-700',
+};
+
+const PROGRESS_TEXT_TONE: Record<ProgressTone, string> = {
+  low: 'text-slate-600',
+  in_progress: 'text-amber-700',
+  nearly: 'text-blue-700',
+  complete: 'text-emerald-700',
+};
+
+const PROGRESS_BAR_TONE: Record<ProgressTone, string> = {
+  low: 'bg-slate-400',
+  in_progress: 'bg-amber-500',
+  nearly: 'bg-blue-600',
+  complete: 'bg-emerald-600',
+};
+
+const PROGRESS_LABEL: Record<ProgressTone, string> = {
+  low: 'Low completion',
+  in_progress: 'In progress',
+  nearly: 'Nearly complete',
+  complete: 'Completed',
 };
 
 export function App() {
@@ -467,8 +490,8 @@ export function App() {
   };
 
   const progress = useMemo(
-    () => (activeRecord ? getRecordProgress(activeRecord) : null),
-    [activeRecord]
+    () => (activeRecord ? getRecordProgress(activeRecord, { role: 'healer', healerSignatureImage: resolvedHealerSignature }) : null),
+    [activeRecord, resolvedHealerSignature]
   );
 
   // Single source of truth for header actions (inline on wide screens, "More" menu below xl)
@@ -628,6 +651,7 @@ export function App() {
             <Dashboard
               records={records}
               isLoading={isLoading}
+              healerSignatureImage={resolvedHealerSignature}
               onNewRecord={handleNewRecord}
               onEditRecord={handleEditRecord}
               onDuplicateRecord={(rec) => void handleDuplicateRecord(rec)}
@@ -837,7 +861,7 @@ export function App() {
                 className="inline-flex min-w-0 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 shadow-xs"
               >
                 <Menu className="h-4 w-4 shrink-0" />
-                <span className="truncate">Sections ({progress.completedCount}/6) · {activeSection}. {SECTIONS.find((s) => s.id === activeSection)?.shortTitle}</span>
+                <span className="truncate">Sections ({progress.percent}%) · {activeSection}. {SECTIONS.find((s) => s.id === activeSection)?.shortTitle}</span>
               </button>
             </div>
 
@@ -867,15 +891,21 @@ export function App() {
               </div>
               <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
                 <div>
-                  <div className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1.5">
+                  <div className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1">
                     <span>Section Progress</span>
-                    <span>{progress.completedCount}/6</span>
+                    <span className={`text-sm font-extrabold tabular-nums ${PROGRESS_TEXT_TONE[getProgressTone(progress.percent)]}`}>
+                      {progress.percent}%
+                    </span>
                   </div>
                   <div className="h-2 w-full rounded-full bg-slate-200 overflow-hidden">
                     <div
-                      className="h-full bg-blue-700 transition-all"
+                      className={`h-full transition-all duration-300 ${PROGRESS_BAR_TONE[getProgressTone(progress.percent)]}`}
                       style={{ width: `${progress.percent}%` }}
                     />
+                  </div>
+                  <div className="mt-1 flex items-center justify-between text-[10px] text-slate-500">
+                    <span>{PROGRESS_LABEL[getProgressTone(progress.percent)]}</span>
+                    <span>{progress.completedFields}/{progress.totalFields} fields · {progress.completedCount}/6 pages</span>
                   </div>
                 </div>
 
@@ -883,34 +913,63 @@ export function App() {
                   {SECTIONS.map((sec) => {
                     const isActive = activeSection === sec.id;
                     const secProg = progress.sections[sec.id];
+                    const tone = getProgressTone(secProg.percent);
+                    const hasMultipleSheets = Boolean(secProg.sheets && secProg.sheets.length > 1);
                     return (
-                      <button
-                        key={sec.id}
-                        type="button"
-                        onClick={() => {
-                          setActiveSection(sec.id);
-                          setMobileNavOpen(false);
-                        }}
-                        className={`w-full rounded-md border px-3 py-2.5 text-left transition-colors ${
-                          isActive
-                            ? 'border-blue-700 bg-blue-50 text-blue-900'
-                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold">
-                            {sec.id}. {sec.shortTitle}
-                          </span>
-                          {secProg.isSubstantiallyComplete ? (
-                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                          ) : secProg.hasAnyData ? (
-                            <span className="h-2 w-2 rounded-full bg-amber-500 shrink-0" />
-                          ) : (
-                            <span className="h-2 w-2 rounded-full bg-slate-300 shrink-0" />
-                          )}
-                        </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">{sec.pageLabel}</div>
-                      </button>
+                      <div key={sec.id} className="space-y-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveSection(sec.id);
+                            setMobileNavOpen(false);
+                          }}
+                          className={`w-full rounded-md border px-3 py-2 text-left transition-colors ${
+                            isActive
+                              ? 'border-blue-700 bg-blue-50 text-blue-900'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold leading-snug">
+                              {sec.id}. {sec.shortTitle}
+                            </span>
+                            <span
+                              title={`${PROGRESS_LABEL[tone]} (${secProg.completedFields}/${secProg.totalFields} applicable fields)`}
+                              className={`inline-flex shrink-0 items-center gap-1 text-xs font-extrabold tabular-nums ${PROGRESS_TEXT_TONE[tone]}`}
+                            >
+                              {secProg.percent === 100 && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />}
+                              {secProg.percent}%
+                            </span>
+                          </div>
+                          <div className="mt-1.5 h-1 w-full rounded-full bg-slate-200 overflow-hidden">
+                            <div
+                              className={`h-full transition-all duration-300 ${PROGRESS_BAR_TONE[tone]}`}
+                              style={{ width: `${secProg.percent}%` }}
+                            />
+                          </div>
+                          <div className="mt-1 flex items-center justify-between text-[10px] text-slate-500">
+                            <span>{sec.pageLabel}</span>
+                            {secProg.sheets && secProg.sheets.length === 1 && secProg.sheets[0].startedRows !== undefined && (
+                              <span>{secProg.sheets[0].startedRows}/{secProg.sheets[0].totalRows} rows</span>
+                            )}
+                          </div>
+                        </button>
+                        {hasMultipleSheets && secProg.sheets && (
+                          <div className="ml-3 border-l-2 border-slate-200 pl-2.5 space-y-0.5 py-0.5">
+                            {secProg.sheets.map((sh) => {
+                              const shTone = getProgressTone(sh.percent);
+                              return (
+                                <div key={sh.id} className="flex items-center justify-between text-[11px]">
+                                  <span className="text-slate-600">{sh.label}</span>
+                                  <span className={`font-bold tabular-nums ${PROGRESS_TEXT_TONE[shTone]}`}>
+                                    {sh.percent}%
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
                     );
                   })}
                 </nav>

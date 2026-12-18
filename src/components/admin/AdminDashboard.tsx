@@ -210,6 +210,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <Dashboard
           records={envelopes.map((e) => e.record)}
           isLoading={isLoading}
+          healerSignatureImage={user.signatureImage}
           onNewRecord={onNewRecord}
           onEditRecord={onEditRecord}
           onDuplicateRecord={onDuplicateRecord}
