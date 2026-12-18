@@ -9,6 +9,7 @@ import {
 } from '../types/healingRecord';
 import {
   FIXED_FEEDBACK_ROWS,
+  FIXED_PROTOCOL_ROWS,
   createBlankFeedbackEntry,
   createBlankHealingRecord,
   extractAllHealingNumbers,
@@ -46,6 +47,18 @@ describe('ACPH Healing Record Schema & Defaults', () => {
     expect(minor.map((r) => r.name)).toEqual(MINOR_CHAKRAS);
     expect(organ).toHaveLength(2);
     expect(organ.every((r) => r.name === '')).toBe(true);
+
+    // Normalizing a legacy sheet with 4 organ rows clamps strictly to 2 while keeping data
+    const legacy = createBlankHealingRecord();
+    legacy.scanningSheets[0].rows[0].energyBefore = 'C';
+    legacy.scanningSheets[0].rows.push(
+      { ...organ[0], id: 'extra_3', name: 'Extra 3' },
+      { ...organ[0], id: 'extra_4', name: 'Extra 4' },
+    );
+    const norm = normalizeHealingRecord(legacy);
+    expect(norm.scanningSheets[0].rows).toHaveLength(27);
+    expect(norm.scanningSheets[0].rows.filter((r) => r.category === 'organ_mini')).toHaveLength(2);
+    expect(norm.scanningSheets[0].rows[0].energyBefore).toBe('C');
   });
 
   it('defines exactly the five U/O/N/C/D scanning dropdown options', () => {
@@ -87,6 +100,18 @@ describe('ACPH Healing Record Schema & Defaults', () => {
     expect(normLong.continuationSheets[1].entries).toHaveLength(12);
     expect(normLong.continuationSheets[1].entries[0].healingNo).toBe('H-13');
     expect(normLong.continuationSheets[1].entries[1].healingNo).toBe('H-14');
+  });
+
+  it('enforces exactly 13 fixed protocol rows on page 5 without losing legacy data', () => {
+    const rec = createBlankHealingRecord();
+    expect(rec.protocolRows).toHaveLength(FIXED_PROTOCOL_ROWS);
+
+    const legacy = createBlankHealingRecord();
+    legacy.protocolRows = legacy.protocolRows.slice(0, 5);
+    legacy.protocolRows[1].chakrasOrgansReason = 'Front SP - stress';
+    const norm = normalizeHealingRecord(legacy);
+    expect(norm.protocolRows).toHaveLength(13);
+    expect(norm.protocolRows[1].chakrasOrgansReason).toBe('Front SP - stress');
   });
 
   it('searches records by patient name and healing numbers across all sheets', () => {

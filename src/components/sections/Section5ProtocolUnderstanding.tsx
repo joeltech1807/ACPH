@@ -1,7 +1,6 @@
-import React from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import React, { useMemo } from 'react';
 import { ProtocolRow } from '../../types/healingRecord';
-import { createBlankProtocolRow } from '../../utils/recordFactory';
+import { normalizeProtocolRows } from '../../utils/recordFactory';
 import { useIsMobile } from '../../hooks/useMediaQuery';
 
 interface Section5ProtocolUnderstandingProps {
@@ -14,21 +13,14 @@ export const Section5ProtocolUnderstanding: React.FC<Section5ProtocolUnderstandi
   onChange,
 }) => {
   const isMobile = useIsMobile();
+  const normalizedRows = useMemo(() => normalizeProtocolRows(rows), [rows]);
+
   const updateCell = (
     rowId: string,
     field: keyof Omit<ProtocolRow, 'id'>,
     value: string
   ) => {
-    onChange(rows.map((r) => (r.id === rowId ? { ...r, [field]: value } : r)));
-  };
-
-  const addRow = () => {
-    onChange([...rows, createBlankProtocolRow()]);
-  };
-
-  const deleteRow = (rowId: string) => {
-    if (rows.length <= 1) return;
-    onChange(rows.filter((r) => r.id !== rowId));
+    onChange(normalizedRows.map((r) => (r.id === rowId ? { ...r, [field]: value } : r)));
   };
 
   return (
@@ -42,7 +34,7 @@ export const Section5ProtocolUnderstanding: React.FC<Section5ProtocolUnderstandi
           Name the treated chakras and explain why have they been treated with these specific colors
           for this ailment
         </p>
-        <p className="mt-0.5 text-xs text-slate-500">ACPH Guidebook – Page 26</p>
+        <p className="mt-0.5 text-xs text-slate-500">ACPH Guidebook – Page 26 (PDF Page 5)</p>
       </div>
 
       {/* Mobile stacked cards vs. Tablet/Desktop three-column table */}
@@ -56,23 +48,12 @@ export const Section5ProtocolUnderstanding: React.FC<Section5ProtocolUnderstandi
             <p><strong>Cleansing:</strong> LWG (cleansing), LWO (expelling stress)</p>
             <p><strong>Energising:</strong> LWG, LWB (pain relief), LWV (increase potency)</p>
           </div>
-          {rows.map((row, idx) => (
+          {normalizedRows.map((row, idx) => (
             <div key={row.id} className="rounded-lg border border-slate-300 bg-white p-3 space-y-3 shadow-xs">
               <div className="flex items-center justify-between border-b border-slate-200 pb-2">
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-800">
-                  Protocol Entry {idx + 1}
+                  Row {idx + 1} of 13
                 </span>
-                <button
-                  type="button"
-                  onClick={() => deleteRow(row.id)}
-                  disabled={rows.length <= 1}
-                  title="Delete row"
-                  aria-label={`Delete protocol row ${idx + 1}`}
-                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-30"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Remove
-                </button>
               </div>
               <div className="space-y-1">
                 <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-700">
@@ -130,9 +111,6 @@ export const Section5ProtocolUnderstanding: React.FC<Section5ProtocolUnderstandi
               <th className="border border-slate-300 px-3 py-2.5 font-bold uppercase tracking-wide w-1/3 align-top">
                 ENERGISING COLORS AND THEIR PROPERTIES USED IN THIS PROTOCOL
               </th>
-              <th className="border border-slate-300 px-2 py-2.5 text-center font-bold uppercase tracking-wide w-12 align-top">
-                Del
-              </th>
             </tr>
             {/* Instructional Example Row (not patient data) */}
             <tr className="bg-slate-50/90 text-slate-600 italic">
@@ -157,11 +135,10 @@ export const Section5ProtocolUnderstanding: React.FC<Section5ProtocolUnderstandi
                 LWG (cleansing), LWB (pain relief), LWV (increase the potency of previous colors).
                 Together they have a calming effect
               </td>
-              <td className="border border-slate-300 bg-slate-50/90" />
             </tr>
           </thead>
           <tbody>
-            {rows.map((row, idx) => (
+            {normalizedRows.map((row, idx) => (
               <tr key={row.id} className="hover:bg-slate-50/50">
                 <td className="border border-slate-300 p-2 align-top">
                   <textarea
@@ -197,32 +174,12 @@ export const Section5ProtocolUnderstanding: React.FC<Section5ProtocolUnderstandi
                     className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
                   />
                 </td>
-                <td className="border border-slate-300 p-2 text-center align-middle">
-                  <button
-                    type="button"
-                    onClick={() => deleteRow(row.id)}
-                    disabled={rows.length <= 1}
-                    title="Delete row"
-                    className="rounded p-1.5 text-red-600 hover:bg-red-50 disabled:opacity-30 disabled:hover:bg-transparent"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
       )}
-
-      <button
-        type="button"
-        onClick={addRow}
-        className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-      >
-        <Plus className="h-3.5 w-3.5" />
-        Add Protocol Row
-      </button>
     </div>
   );
 };

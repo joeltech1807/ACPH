@@ -56,8 +56,12 @@ export function createBlankFeedbackEntry(): FeedbackRatingEntry {
   };
 }
 
+/** Exact fixed count of manual Organ & Mini Chakra rows on original ACPH PDF page 2 (14 major + 11 minor + 2 organ/mini = 27). */
+export const FIXED_ORGAN_MINI_ROWS = 2;
 /** Exact fixed row count of the Improvement Measurement Table on original ACPH PDF pages 3 & 4. */
 export const FIXED_FEEDBACK_ROWS = 12;
+/** Exact fixed row count of the Protocol Understanding table on original ACPH PDF page 5. */
+export const FIXED_PROTOCOL_ROWS = 13;
 
 export function createBlankFeedbackSheet(initialEntryCount = FIXED_FEEDBACK_ROWS, sheetNo = ''): FeedbackSheet {
   return {
@@ -115,6 +119,43 @@ export function normalizeFeedbackSheet(sheet: FeedbackSheet, defaultSheetNo = ''
   };
 }
 
+/** Ensures a scanning sheet always has exactly 14 Major, 11 Minor, and 2 Organ/Mini rows without losing existing values. */
+export function normalizeScanningSheet(sheet: ScanningSheet): ScanningSheet {
+  const existing = Array.isArray(sheet.rows) ? sheet.rows : [];
+  const majorRows = MAJOR_CHAKRAS.map((name, idx) => {
+    const found = existing.find((r) => r.category === 'major' && r.name === name);
+    return found ?? { ...createBlankScanningRow('major', name), id: `${sheet.id}_major_${idx + 1}` };
+  });
+  const minorRows = MINOR_CHAKRAS.map((name, idx) => {
+    const found = existing.find((r) => r.category === 'minor' && r.name === name);
+    return found ?? { ...createBlankScanningRow('minor', name), id: `${sheet.id}_minor_${idx + 1}` };
+  });
+  const existingOrgan = existing.filter((r) => r.category === 'organ_mini').slice(0, FIXED_ORGAN_MINI_ROWS);
+  const organRows = existingOrgan.length === FIXED_ORGAN_MINI_ROWS
+    ? existingOrgan
+    : [
+        ...existingOrgan,
+        ...Array.from({ length: FIXED_ORGAN_MINI_ROWS - existingOrgan.length }, (_, idx) => ({
+          ...createBlankScanningRow('organ_mini', ''),
+          id: `${sheet.id}_organ_${existingOrgan.length + idx + 1}`,
+        })),
+      ];
+  return { ...sheet, rows: [...majorRows, ...minorRows, ...organRows] };
+}
+
+/** Ensures a protocol rows array always has exactly 13 fixed rows without losing existing entries. */
+export function normalizeProtocolRows(rows: ProtocolRow[]): ProtocolRow[] {
+  const existing = Array.isArray(rows) ? rows.slice(0, FIXED_PROTOCOL_ROWS) : [];
+  if (existing.length === FIXED_PROTOCOL_ROWS) return existing;
+  return [
+    ...existing,
+    ...Array.from({ length: FIXED_PROTOCOL_ROWS - existing.length }, (_, idx) => ({
+      ...createBlankProtocolRow(),
+      id: `proto_fixed_row_${existing.length + idx + 1}`,
+    })),
+  ];
+}
+
 /** Normalizes a loaded HealingRecord so every feedback sheet has exactly 12 rows & 3 boxes; any legacy overflow rows (>12) are preserved in continuation sheets. */
 export function normalizeHealingRecord(record: HealingRecord): HealingRecord {
   const overflowSheets: FeedbackSheet[] = [];
@@ -144,7 +185,16 @@ export function normalizeHealingRecord(record: HealingRecord): HealingRecord {
     ...rawCont.map((sh, idx) => collectWithOverflow(sh, String(idx + 2))),
     ...overflowSheets,
   ];
-  return { ...record, primaryFeedback, continuationSheets };
+  const scanningSheets = Array.isArray(record.scanningSheets) && record.scanningSheets.length > 0
+    ? record.scanningSheets.map(normalizeScanningSheet)
+    : [createBlankScanningSheet()];
+  return {
+    ...record,
+    scanningSheets,
+    primaryFeedback,
+    continuationSheets,
+    protocolRows: normalizeProtocolRows(record.protocolRows),
+  };
 }
 
 export function createBlankProtocolRow(): ProtocolRow {
@@ -196,7 +246,7 @@ export function createBlankHealingRecord(): HealingRecord {
     scanningSheets: [createBlankScanningSheet()],
     primaryFeedback: createBlankFeedbackSheet(FIXED_FEEDBACK_ROWS, '1'),
     continuationSheets: [createBlankFeedbackSheet(FIXED_FEEDBACK_ROWS, '2')],
-    protocolRows: Array.from({ length: 5 }, () => createBlankProtocolRow()),
+    protocolRows: Array.from({ length: FIXED_PROTOCOL_ROWS }, () => createBlankProtocolRow()),
     additionalComments: {
       healersAdditionalComments: '',
       totalNoOfHealings: '',

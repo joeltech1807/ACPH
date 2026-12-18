@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
 import {
   SCANNING_OPTIONS,
@@ -6,7 +6,7 @@ import {
   ScanningRow,
   ScanningSheet,
 } from '../../types/healingRecord';
-import { createBlankScanningRow, createBlankScanningSheet } from '../../utils/recordFactory';
+import { createBlankScanningSheet, normalizeScanningSheet } from '../../utils/recordFactory';
 import { useIsMobile } from '../../hooks/useMediaQuery';
 
 interface Section2ScanningResultsProps {
@@ -78,7 +78,8 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
   const isMobile = useIsMobile();
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
   const safeIdx = Math.min(activeSheetIdx, Math.max(0, sheets.length - 1));
-  const currentSheet = sheets[safeIdx];
+  const rawSheet = sheets[safeIdx];
+  const currentSheet = useMemo(() => (rawSheet ? normalizeScanningSheet(rawSheet) : undefined), [rawSheet]);
 
   const updateSheet = (idx: number, updated: ScanningSheet) => {
     onChange(sheets.map((s, i) => (i === idx ? updated : s)));
@@ -89,25 +90,10 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
     field: K,
     value: ScanningRow[K]
   ) => {
+    if (!currentSheet) return;
     updateSheet(safeIdx, {
       ...currentSheet,
       rows: currentSheet.rows.map((r) => (r.id === rowId ? { ...r, [field]: value } : r)),
-    });
-  };
-
-  const addOrganRow = () => {
-    updateSheet(safeIdx, {
-      ...currentSheet,
-      rows: [...currentSheet.rows, createBlankScanningRow('organ_mini', '')],
-    });
-  };
-
-  const deleteOrganRow = (rowId: string) => {
-    const organRows = currentSheet.rows.filter((r) => r.category === 'organ_mini');
-    if (organRows.length <= 2) return;
-    updateSheet(safeIdx, {
-      ...currentSheet,
-      rows: currentSheet.rows.filter((r) => r.id !== rowId),
     });
   };
 
@@ -271,17 +257,6 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
                     ) : (
                       <span className="text-sm font-semibold text-slate-900">{row.name}</span>
                     )}
-                    {group.editableName && organRows.length > 2 && (
-                      <button
-                        type="button"
-                        onClick={() => deleteOrganRow(row.id)}
-                        title="Remove row"
-                        aria-label={`Remove Organ or Mini Chakra ${idx + 1}`}
-                        className="rounded p-1.5 text-red-600 hover:bg-red-50 shrink-0"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    )}
                   </div>
                   <div className="grid grid-cols-1 gap-2">
                     <div>
@@ -437,16 +412,6 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
                       aria-label={`Organ or Mini Chakra ${idx + 1} Name`}
                       className="w-full min-w-[140px] rounded border border-slate-300 px-2 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
                     />
-                    {organRows.length > 2 && (
-                      <button
-                        type="button"
-                        onClick={() => deleteOrganRow(row.id)}
-                        title="Remove row"
-                        className="rounded p-1 text-red-600 hover:bg-red-50 shrink-0"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
                   </div>
                 </td>
                 {renderScanningCells(row)}
@@ -457,16 +422,7 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
       </div>
       )}
 
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <button
-          type="button"
-          onClick={addOrganRow}
-          className="inline-flex items-center gap-1.5 self-start rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Add Organ / Mini Chakra Row
-        </button>
-
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-end gap-3">
         <p className="text-xs italic text-slate-600">
           Note : No. of scanning sheets to be submitted will be as per your foundation guidelines,
           please connect with your foundation for the same
