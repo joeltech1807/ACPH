@@ -197,3 +197,12 @@ export const PAGE6: Record<string, FieldSpec> = {
   lastFeedbackDate:   { page: 5, x: 301.0, y: 52.0, maxWidth: 71.0, maxHeight: 14.0, fontSize: 9, align: 'center' },
   signatureOfHealer:  { page: 5, x: 491.0, y: 52.0, maxWidth: 54.0, maxHeight: 14.0, fontSize: 9, align: 'center' },
 };
+
+// Open area directly above the printed "SIGNATURE OF THE HEALER" line & label (y=46.29..52.75)
+// and below the "IS THE HEALING STILL CONTINUED?" YES/NO box (y=99.05..123.81), clear of LAST FEEDBACK DATE (x<=372).
+export const PAGE6_HEALER_SIGNATURE_BOX = {
+  x: 400.0,
+  y: 54.0,
+  width: 144.0,
+  height: 40.0,
+};

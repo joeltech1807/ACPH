@@ -31,8 +31,8 @@ async function renderPage(pdf: pdfjs.PDFDocumentProxy, pageNumber: number): Prom
 /**
  * Word export preserves the original ACPH template artwork with entered data.
  */
-export async function exportToDocx(record: HealingRecord): Promise<Blob> {
-  const filledPdf = await exportToPdf(record);
+export async function exportToDocx(record: HealingRecord, healerSignatureImage?: string | null): Promise<Blob> {
+  const filledPdf = await exportToPdf(record, undefined, healerSignatureImage);
   const pdf = await pdfjs.getDocument({ data: filledPdf }).promise;
   const children: Paragraph[] = [];
   for (let page = 1; page <= pdf.numPages; page += 1) {

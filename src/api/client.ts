@@ -10,6 +10,7 @@ export interface AuthUser {
   displayName: string;
   email: string;
   phone: string;
+  signatureImage?: string | null;
   active: boolean;
   mustChangePassword: boolean;
   createdAt: string;
@@ -35,6 +36,7 @@ export interface RecordMeta {
   ownerType: 'admin' | 'healer';
   ownerId: string;
   ownerDisplayName: string;
+  ownerSignatureImage?: string | null;
   patientUserId: string | null;
   hasPatientAccount: boolean;
   status: 'draft' | 'completed';
@@ -157,6 +159,11 @@ export const authApi = {
     api<{ user: AuthUser }>('/api/auth/profile', {
       method: 'PATCH',
       body: JSON.stringify(payload),
+    }),
+  updateSignature: (signatureImage: string | null) =>
+    api<{ user: AuthUser }>('/api/auth/signature', {
+      method: 'PUT',
+      body: JSON.stringify({ signatureImage }),
     }),
 };
 

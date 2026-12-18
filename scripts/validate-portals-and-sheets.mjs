@@ -312,6 +312,40 @@ try {
   assert.equal(mismatch.data.code, 'SESSION_MISMATCH');
   console.log('5d. Same-browser multi-tab portal cookies, scoped logout, and 409 SESSION_MISMATCH guard: PASS');
 
+  // 5e. Global Healer Signature: upload, validation, persistence across logout/login, global record resolution, Admin & Healer B isolation, replace & remove
+  const tinyPngA = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  const tinyPngB = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  // Patient forbidden (403)
+  assert.equal((await adminPt('PUT', '/api/auth/signature', { signatureImage: tinyPngA })).status, 403);
+  // Invalid file format & fake magic bytes rejected (400)
+  assert.equal((await healerA('PUT', '/api/auth/signature', { signatureImage: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' })).status, 400);
+  assert.equal((await healerA('PUT', '/api/auth/signature', { signatureImage: 'data:image/png;base64,bm90LWEtcG5n' })).status, 400);
+  // Healer A uploads valid PNG signature
+  const sigUp = await healerA('PUT', '/api/auth/signature', { signatureImage: tinyPngA });
+  assert.equal(sigUp.status, 200);
+  assert.equal(sigUp.data.user.signatureImage, tinyPngA);
+  // Persists on fresh login & applies automatically to existing + second record
+  const hlrARe = makeClient();
+  const hlrAReLogin = await hlrARe('POST', '/api/auth/login', { username: 'healerA', password: 'HealerPassA#1', portalRole: 'healer' });
+  assert.equal(hlrAReLogin.data.user.signatureImage, tinyPngA);
+  assert.equal((await hlrARe('GET', '/api/records/rec_a_1')).data.meta.ownerSignatureImage, tinyPngA);
+  assert.equal((await hlrARe('POST', '/api/records', { record: blankRecord('rec_a_2', 'Patient Alpha 2') })).status, 201);
+  assert.equal((await hlrARe('GET', '/api/records/rec_a_2')).data.meta.ownerSignatureImage, tinyPngA);
+  // Admin cannot see Healer A's signature in /api/admin/healers
+  const admHealers = await admin('GET', '/api/admin/healers');
+  assert.ok(admHealers.data.healers.every((h) => h.signatureImage === null));
+  // Healer B has no signature & uploads a separate one without affecting Healer A
+  assert.equal((await healerB('GET', '/api/records/rec_b_1')).data.meta.ownerSignatureImage, null);
+  assert.equal((await healerB('PUT', '/api/auth/signature', { signatureImage: tinyPngB })).status, 200);
+  assert.equal((await hlrARe('GET', '/api/records/rec_a_1')).data.meta.ownerSignatureImage, tinyPngA);
+  // Replace Healer A signature -> immediately reflects on BOTH rec_a_1 and rec_a_2
+  assert.equal((await hlrARe('PUT', '/api/auth/signature', { signatureImage: tinyPngB })).status, 200);
+  assert.equal((await hlrARe('GET', '/api/records/rec_a_1')).data.meta.ownerSignatureImage, tinyPngB);
+  assert.equal((await hlrARe('GET', '/api/records/rec_a_2')).data.meta.ownerSignatureImage, tinyPngB);
+  // Clean up rec_a_2 so browser test still clicks Patient Alpha first
+  assert.equal((await hlrARe('DELETE', '/api/records/rec_a_2')).status, 200);
+  console.log('5e. Global healer signature (upload, validation, persistence, multi-record sync, isolation, replace): PASS');
+
   // 6. Admin disables Healer B -> login rejected
   assert.equal((await admin('PATCH', `/api/admin/healers/${healerBId}`, { active: false })).status, 200);
   assert.equal((await makeClient()('POST', '/api/auth/login', { username: 'healerB', password: 'HealerPassB#1', portalRole: 'healer' })).status, 403);
@@ -327,6 +361,7 @@ try {
   await page.locator('#login-password').fill('HealerPassA#1');
   await page.getByRole('button', { name: /Sign in as Healer/i }).click();
   await page.getByText('Patient Alpha').waitFor({ timeout: 10000 });
+  assert.equal(await page.getByRole('button', { name: /Upload Signature/i }).count(), 1);
   await page.getByRole('button', { name: /Edit/i }).first().click();
   await page.locator('#patient-age').waitFor();
   assert.equal(await page.locator('#patient-age').inputValue(), '34');
@@ -356,6 +391,11 @@ try {
   await page.getByRole('button', { name: /Add Another Feedback Sheet/i }).click();
   assert.equal((await page.locator('[id^="symptom-col-"]').nth(0).textContent()).trim(), 'Back pain');
   await page.getByRole('button', { name: /Add Another Feedback Sheet/i }).click();
+
+  // Verify Section 6 displays Healer A's uploaded profile signature automatically
+  await page.getByRole('navigation', { name: 'ACPH Form Sections' }).getByRole('button').nth(5).click();
+  await page.locator('img[alt="Healer profile signature"]').waitFor();
+  assert.equal(await page.locator('img[alt="Healer profile signature"]').getAttribute('src'), tinyPngB);
 
   // Preview PDF -> expect Page 1 of 10
   await page.getByRole('button', { name: /Preview Before Export/i }).first().click();

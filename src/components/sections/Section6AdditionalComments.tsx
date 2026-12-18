@@ -3,11 +3,13 @@ import { AdditionalCommentsSectionData } from '../../types/healingRecord';
 
 interface Section6AdditionalCommentsProps {
   data: AdditionalCommentsSectionData;
+  healerSignatureImage?: string | null;
   onChange: (updated: AdditionalCommentsSectionData) => void;
 }
 
 export const Section6AdditionalComments: React.FC<Section6AdditionalCommentsProps> = ({
   data,
+  healerSignatureImage,
   onChange,
 }) => {
   const updateField = <K extends keyof AdditionalCommentsSectionData>(
@@ -140,14 +142,34 @@ export const Section6AdditionalComments: React.FC<Section6AdditionalCommentsProp
           >
             Signature of the Healer
           </label>
-          <input
-            id="signature-healer-final"
-            type="text"
-            value={data.signatureOfHealer}
-            onChange={(e) => updateField('signatureOfHealer', e.target.value)}
-            placeholder="Healer signature / full name"
-            className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
-          />
+          {healerSignatureImage ? (
+            <div className="space-y-1.5">
+              <div className="rounded-md border border-emerald-200 bg-slate-50 px-3 py-2 flex items-center justify-center min-h-[60px]">
+                <img
+                  src={healerSignatureImage}
+                  alt="Healer profile signature"
+                  className="max-h-12 max-w-full object-contain"
+                />
+              </div>
+              <p className="text-[11px] text-emerald-800">
+                Applied automatically from your profile signature.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-1">
+              <input
+                id="signature-healer-final"
+                type="text"
+                value={data.signatureOfHealer}
+                onChange={(e) => updateField('signatureOfHealer', e.target.value)}
+                placeholder="Healer signature / full name"
+                className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+              />
+              <p className="text-[11px] text-slate-500">
+                Upload once via <strong>Upload Signature</strong> in the top bar to apply automatically.
+              </p>
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -12,10 +12,11 @@ interface Props {
   record: HealingRecord;
   activePage?: number;
   onPageChange?: (page: number) => void;
+  healerSignatureImage?: string | null;
 }
 
 /** Renders the same overlaid PDF bytes that the export action downloads. */
-export const PdfPreview: React.FC<Props> = ({ record, activePage = 1, onPageChange }) => {
+export const PdfPreview: React.FC<Props> = ({ record, activePage = 1, onPageChange, healerSignatureImage }) => {
   const [pdfDoc, setPdfDoc] = useState<pdfjs.PDFDocumentProxy | null>(null);
   const [scale, setScale] = useState(1.2);
   const [loading, setLoading] = useState(true);
@@ -28,7 +29,7 @@ export const PdfPreview: React.FC<Props> = ({ record, activePage = 1, onPageChan
     setLoading(true);
     setError(null);
     setPdfDoc(null);
-    exportToPdf(record)
+    exportToPdf(record, undefined, healerSignatureImage)
       .then((bytes) => {
         if (!cancelled) loadingTask = pdfjs.getDocument({ data: bytes });
         return loadingTask?.promise;
@@ -46,7 +47,7 @@ export const PdfPreview: React.FC<Props> = ({ record, activePage = 1, onPageChan
       cancelled = true;
       void loadingTask?.destroy();
     };
-  }, [record]);
+  }, [record, healerSignatureImage]);
 
   useEffect(() => {
     if (!pdfDoc || !canvasRef.current) return;

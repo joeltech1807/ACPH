@@ -11,6 +11,7 @@ import {
   FileText,
   LogOut,
   MessageCircle,
+  PenLine,
   Printer,
   Save,
   Share2,
@@ -63,6 +64,7 @@ import { ForcePasswordChangeModal } from './components/auth/ForcePasswordChangeM
 import { AdminDashboard } from './components/admin/AdminDashboard';
 import { PatientPortal } from './components/patient/PatientPortal';
 import { ShareWithPatientModal } from './components/healer/ShareWithPatientModal';
+import { HealerSignatureModal } from './components/healer/HealerSignatureModal';
 
 type ViewMode = 'dashboard' | 'editor' | 'preview';
 type ActionTone = 'neutral' | 'emerald' | 'dark' | 'blue';
@@ -98,6 +100,7 @@ export function App() {
   const [activeAuditLogs, setActiveAuditLogs] = useState<AuditLogEntry[]>([]);
   const [isPersistedOnServer, setIsPersistedOnServer] = useState(false);
   const [sharePatientOpen, setSharePatientOpen] = useState(false);
+  const [signatureModalOpen, setSignatureModalOpen] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [shareRecord, setShareRecord] = useState<HealingRecord | null>(null);
   const [activeSection, setActiveSection] = useState<SectionId>(1);
@@ -377,12 +380,15 @@ export function App() {
     }
   };
 
+  const resolvedHealerSignature =
+    authUser && authUser.role !== 'patient' ? (authUser.signatureImage ?? null) : null;
+
   const handleExportPdf = async (targetRecord?: HealingRecord) => {
     const rec = targetRecord ?? activeRecord;
     if (!rec) return;
     setIsExporting(true);
     try {
-      const pdfBytes = await exportToPdf(rec);
+      const pdfBytes = await exportToPdf(rec, undefined, resolvedHealerSignature);
       const blob = new Blob([pdfBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
       const base = sanitizeFilename(rec.patientSection.patientName || 'ACPH_Healing_Data_Sheet');
       downloadBlob(blob, `${base}_ACPH_Healing_Sheet.pdf`);
@@ -400,7 +406,7 @@ export function App() {
     if (!rec) return;
     setIsExporting(true);
     try {
-      const blob = await exportToDocx(rec);
+      const blob = await exportToDocx(rec, resolvedHealerSignature);
       const base = sanitizeFilename(rec.patientSection.patientName || 'ACPH_Healing_Data_Sheet');
       downloadBlob(blob, `${base}_ACPH_Healing_Sheet.docx`);
       showToast('Word (DOCX) document exported successfully.');
@@ -419,10 +425,10 @@ export function App() {
   const generateShareFile = async (record: HealingRecord, format: 'pdf' | 'docx'): Promise<File> => {
     const base = sanitizeFilename(record.patientSection.patientName || 'ACPH_Healing_Data_Sheet');
     if (format === 'pdf') {
-      const bytes = await exportToPdf(record);
+      const bytes = await exportToPdf(record, undefined, resolvedHealerSignature);
       return new File([bytes.buffer as ArrayBuffer], `${base}_ACPH_Healing_Sheet.pdf`, { type: 'application/pdf' });
     }
-    const blob = await exportToDocx(record);
+    const blob = await exportToDocx(record, resolvedHealerSignature);
     return new File([blob], `${base}_ACPH_Healing_Sheet.docx`, { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
   };
 
@@ -553,6 +559,7 @@ export function App() {
             onExportDocx={(rec) => void handleExportDocx(rec)}
             onShareWhatsApp={handleShareWhatsApp}
             onDeleteRecord={(id) => void handleDeleteRecord(id)}
+            onOpenSignature={() => setSignatureModalOpen(true)}
           />
         ) : (
           <div>
@@ -565,13 +572,26 @@ export function App() {
                   <span className="text-amber-300">Pending Info: <strong>{envelopes.filter((e) => !getRecordProgress(e.record).sections[1].isSubstantiallyComplete).length}</strong></span>
                   <span className="text-sky-300">Completed: <strong>{envelopes.filter((e) => e.meta.status === 'completed').length}</strong></span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleLogout()}
-                  className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-600 px-2.5 py-1 text-[11px] font-semibold hover:bg-slate-800"
-                >
-                  <LogOut className="h-3 w-3" /> Sign Out
-                </button>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSignatureModalOpen(true)}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded border border-slate-600 bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-700"
+                  >
+                    <PenLine className="h-3 w-3 text-emerald-300" />
+                    <span>Upload Signature</span>
+                    {authUser.signatureImage && (
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" title="Signature saved" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleLogout()}
+                    className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-600 px-2.5 py-1 text-[11px] font-semibold hover:bg-slate-800"
+                  >
+                    <LogOut className="h-3 w-3" /> Sign Out
+                  </button>
+                </div>
               </div>
             </div>
             <Dashboard
@@ -642,6 +662,7 @@ export function App() {
                 record={activeRecord}
                 activePage={previewPage}
                 onPageChange={setPreviewPage}
+                healerSignatureImage={resolvedHealerSignature}
               />
             </div>
           </div>
@@ -966,6 +987,7 @@ export function App() {
                 {activeSection === 6 && (
                   <Section6AdditionalComments
                     data={activeRecord.additionalComments}
+                    healerSignatureImage={resolvedHealerSignature}
                     onChange={(updated) =>
                       updateActiveRecord((prev) => ({ ...prev, additionalComments: updated }))
                     }
@@ -1038,6 +1060,19 @@ export function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {signatureModalOpen && (
+        <HealerSignatureModal
+          currentSignature={authUser.signatureImage ?? null}
+          displayName={authUser.displayName}
+          onClose={() => setSignatureModalOpen(false)}
+          onSaved={(updated, removed) => {
+            setAuthUser(updated);
+            setSignatureModalOpen(false);
+            showToast(removed ? 'Healer signature removed.' : 'Healer signature saved and applied to all your records.');
+          }}
+        />
       )}
 
       {sharePatientOpen && activeRecord && (

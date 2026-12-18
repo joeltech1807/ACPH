@@ -20,6 +20,7 @@ import {
   PAGE1_MARITAL_MARKS,
   PAGE2,
   PAGE6,
+  PAGE6_HEALER_SIGNATURE_BOX,
   SCANNING_COL_X,
   SCANNING_ORGAN_MINI_ROWS,
   SCANNING_ORGAN_NAME_SPEC,
@@ -199,8 +200,40 @@ function drawCell(
   page.drawText(text, { x: drawX, y, size, font, color: TEXT_COLOR });
 }
 
+async function drawSignatureImageInBox(
+  pdfDoc: PDFDocument,
+  page: PdfPage,
+  dataUrl: string,
+  box: { x: number; y: number; width: number; height: number },
+) {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) return false;
+  const header = dataUrl.slice(0, commaIdx);
+  const encoded = dataUrl.slice(commaIdx + 1).trim();
+  if (!encoded) return false;
+  const signatureBytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
+  const isJpeg = /image\/jpe?g/i.test(header);
+  const signatureImage = isJpeg
+    ? await pdfDoc.embedJpg(signatureBytes)
+    : await pdfDoc.embedPng(signatureBytes);
+  const scale = Math.min(box.width / signatureImage.width, box.height / signatureImage.height);
+  const drawW = signatureImage.width * scale;
+  const drawH = signatureImage.height * scale;
+  page.drawImage(signatureImage, {
+    x: box.x + (box.width - drawW) / 2,
+    y: box.y + (box.height - drawH) / 2,
+    width: drawW,
+    height: drawH,
+  });
+  return true;
+}
+
 // ─── Main export function ─────────────────────────────────────────────────────
-export async function exportToPdf(record: HealingRecord, onOverflow?: (warning: string) => void): Promise<Uint8Array> {
+export async function exportToPdf(
+  record: HealingRecord,
+  onOverflow?: (warning: string) => void,
+  healerSignatureImage?: string | null,
+): Promise<Uint8Array> {
   // 1. Fetch the original ACPH template PDF
   const res = await fetch('/acph-template.pdf');
   if (!res.ok) throw new Error(`Failed to load PDF template: HTTP ${res.status}`);
@@ -273,26 +306,11 @@ export async function exportToPdf(record: HealingRecord, onOverflow?: (warning: 
   });
 
   if (s1.signatureOfPatientImage) {
-    const header = s1.signatureOfPatientImage.split(',')[0] ?? '';
-    const encoded = s1.signatureOfPatientImage.split(',')[1] ?? '';
-    const signatureBytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
-    const isJpeg = /image\/jpe?g/i.test(header);
-    const signatureImage = isJpeg
-      ? await pdfDoc.embedJpg(signatureBytes)
-      : await pdfDoc.embedPng(signatureBytes);
-
-    const boxX = 56.0;
-    const boxY = 192.0;
-    const boxW = 230.0;
-    const boxH = 48.0;
-    const scale = Math.min(boxW / signatureImage.width, boxH / signatureImage.height);
-    const drawW = signatureImage.width * scale;
-    const drawH = signatureImage.height * scale;
-    p1.drawImage(signatureImage, {
-      x: boxX + (boxW - drawW) / 2,
-      y: boxY + (boxH - drawH) / 2,
-      width: drawW,
-      height: drawH,
+    await drawSignatureImageInBox(pdfDoc, p1, s1.signatureOfPatientImage, {
+      x: 56.0,
+      y: 192.0,
+      width: 230.0,
+      height: 48.0,
     });
   }
   drawField(p1, font, PAGE1.nameOfHealer,         s1.nameOfHealer, onOverflow);
@@ -476,7 +494,18 @@ export async function exportToPdf(record: HealingRecord, onOverflow?: (warning: 
   drawField(p6, font, PAGE6.totalHealings,       ac.totalNoOfHealings, onOverflow);
   drawField(p6, font, PAGE6.lastHealingDate,     formatDateIndian(ac.lastHealingDate), onOverflow);
   drawField(p6, font, PAGE6.lastFeedbackDate,    formatDateIndian(ac.lastFeedbackDate), onOverflow);
-  drawField(p6, font, PAGE6.signatureOfHealer,   ac.signatureOfHealer, onOverflow);
+  // Latest healer-profile signature image takes priority over per-record typed signature
+  let drewHealerSig = false;
+  if (healerSignatureImage) {
+    try {
+      drewHealerSig = await drawSignatureImageInBox(pdfDoc, p6, healerSignatureImage, PAGE6_HEALER_SIGNATURE_BOX);
+    } catch {
+      drewHealerSig = false;
+    }
+  }
+  if (!drewHealerSig) {
+    drawField(p6, font, PAGE6.signatureOfHealer, ac.signatureOfHealer, onOverflow);
+  }
 
   // IS HEALING STILL CONTINUED? YES/NO
   if (ac.isHealingStillContinued === 'YES') drawCheck(p6, PAGE6.healingContinuedCheck.x, PAGE6.healingContinuedCheck.y, true, 1.25);

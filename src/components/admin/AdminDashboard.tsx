@@ -18,6 +18,7 @@ interface AdminDashboardProps {
   onExportDocx: (record: HealingRecord) => void;
   onShareWhatsApp: (record: HealingRecord) => void;
   onDeleteRecord: (id: string) => void;
+  onOpenSignature: () => void;
 }
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
@@ -34,6 +35,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onExportDocx,
   onShareWhatsApp,
   onDeleteRecord,
+  onOpenSignature,
 }) => {
   const [tab, setTab] = useState<'healers' | 'patients' | 'profile'>('healers');
   const [healers, setHealers] = useState<HealerSummary[]>([]);
@@ -180,6 +182,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </button>
             <button type="button" onClick={() => setTab('profile')} className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold ${tab === 'profile' ? 'bg-slate-900 text-white' : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>
               <KeyRound className="h-3.5 w-3.5" /> Profile
+            </button>
+            <button type="button" onClick={onOpenSignature} className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+              {user.signatureImage ? 'My Signature ✓' : 'Upload Signature'}
             </button>
             <button type="button" onClick={onLogout} className="inline-flex items-center gap-1.5 rounded-md border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100">
               <LogOut className="h-3.5 w-3.5" /> Sign Out

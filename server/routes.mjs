@@ -109,7 +109,7 @@ export function createApiHandler(db) {
     const data = JSON.parse(row.data_json);
     // Keep JSON payload id strictly synced to the authoritative DB primary key
     data.id = row.id;
-    const owner = await db.get('SELECT id, display_name, role, email, phone FROM users WHERE id = ?', row.owner_id);
+    const owner = await db.get('SELECT id, display_name, role, email, phone, signature_image FROM users WHERE id = ?', row.owner_id);
     if (owner && data.patientSection) {
       data.patientSection.nameOfHealer = owner.display_name;
     }
@@ -135,6 +135,7 @@ export function createApiHandler(db) {
         ownerType: row.owner_type,
         ownerId: row.owner_id,
         ownerDisplayName: owner?.display_name ?? '',
+        ...(isOwner ? { ownerSignatureImage: owner?.signature_image ?? null } : {}),
         patientUserId: row.patient_user_id ?? null,
         hasPatientAccount: Boolean(row.patient_user_id),
         status: row.status,
@@ -288,6 +289,46 @@ export function createApiHandler(db) {
         return sendJson(res, 200, { user: publicUser(updated) });
       }
 
+      if (path === '/api/auth/signature' && method === 'PUT') {
+        const user = await requireAuth(req, res);
+        if (!user) return;
+        if (user.role !== 'healer' && user.role !== 'admin') {
+          return sendJson(res, 403, { error: 'Only healers and administrators can upload a profile signature.' });
+        }
+        const body = await readJson(req, 3 * 1024 * 1024);
+        const raw = body.signatureImage;
+        const now = new Date().toISOString();
+        if (raw === null || raw === '') {
+          await db.run('UPDATE users SET signature_image = NULL, updated_at = ? WHERE id = ?', now, user.id);
+          const updated = await db.get('SELECT * FROM users WHERE id = ?', user.id);
+          await logAudit(null, user, 'auth.signature_removed');
+          return sendJson(res, 200, { user: publicUser(updated) });
+        }
+        if (typeof raw !== 'string') {
+          return sendJson(res, 400, { error: 'Signature must be a PNG or JPEG image.' });
+        }
+        const match = raw.match(/^data:(image\/(?:png|jpeg|jpg));base64,([A-Za-z0-9+/=\s]+)$/);
+        if (!match) {
+          return sendJson(res, 400, { error: 'Unsupported format. Please upload a PNG or JPG/JPEG image.' });
+        }
+        const mime = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
+        const b64 = match[2].replace(/\s+/g, '');
+        const bytes = Buffer.from(b64, 'base64');
+        if (bytes.length === 0 || bytes.length > 2 * 1024 * 1024) {
+          return sendJson(res, 400, { error: 'Signature image must be smaller than 2 MB.' });
+        }
+        const isPng = bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+        const isJpeg = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+        if ((mime === 'image/png' && !isPng) || (mime === 'image/jpeg' && !isJpeg)) {
+          return sendJson(res, 400, { error: 'The uploaded file does not appear to be a valid PNG or JPEG image.' });
+        }
+        const normalizedDataUrl = `data:${mime};base64,${b64}`;
+        await db.run('UPDATE users SET signature_image = ?, updated_at = ? WHERE id = ?', normalizedDataUrl, now, user.id);
+        const updated = await db.get('SELECT * FROM users WHERE id = ?', user.id);
+        await logAudit(null, user, 'auth.signature_updated', `${mime},${bytes.length}B`);
+        return sendJson(res, 200, { user: publicUser(updated) });
+      }
+
       if (path === '/api/auth/profile' && method === 'PATCH') {
         const user = await requireAuth(req, res);
         if (!user) return;
@@ -299,6 +340,46 @@ export function createApiHandler(db) {
         const now = new Date().toISOString();
         await db.run('UPDATE users SET display_name = ?, email = ?, phone = ?, updated_at = ? WHERE id = ?', displayName, email, phone, now, user.id);
         const updated = await db.get('SELECT * FROM users WHERE id = ?', user.id);
+        return sendJson(res, 200, { user: publicUser(updated) });
+      }
+
+      if (path === '/api/auth/signature' && method === 'PUT') {
+        const user = await requireAuth(req, res);
+        if (!user) return;
+        if (user.role !== 'healer' && user.role !== 'admin') {
+          return sendJson(res, 403, { error: 'Only healers and administrators can upload a profile signature.' });
+        }
+        const body = await readJson(req, 3 * 1024 * 1024);
+        const raw = body.signatureImage;
+        const now = new Date().toISOString();
+        if (raw === null || raw === '') {
+          await db.run('UPDATE users SET signature_image = NULL, updated_at = ? WHERE id = ?', now, user.id);
+          const updated = await db.get('SELECT * FROM users WHERE id = ?', user.id);
+          await logAudit(null, user, 'auth.signature_removed');
+          return sendJson(res, 200, { user: publicUser(updated) });
+        }
+        if (typeof raw !== 'string') {
+          return sendJson(res, 400, { error: 'Signature must be a PNG or JPEG image.' });
+        }
+        const match = raw.match(/^data:(image\/(?:png|jpeg|jpg));base64,([A-Za-z0-9+/=\s]+)$/);
+        if (!match) {
+          return sendJson(res, 400, { error: 'Unsupported format. Please upload a PNG or JPG/JPEG image.' });
+        }
+        const mime = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
+        const b64 = match[2].replace(/\s+/g, '');
+        const bytes = Buffer.from(b64, 'base64');
+        if (bytes.length === 0 || bytes.length > 2 * 1024 * 1024) {
+          return sendJson(res, 400, { error: 'Signature image must be smaller than 2 MB.' });
+        }
+        const isPng = bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+        const isJpeg = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+        if ((mime === 'image/png' && !isPng) || (mime === 'image/jpeg' && !isJpeg)) {
+          return sendJson(res, 400, { error: 'The uploaded file does not appear to be a valid PNG or JPEG image.' });
+        }
+        const normalizedDataUrl = `data:${mime};base64,${b64}`;
+        await db.run('UPDATE users SET signature_image = ?, updated_at = ? WHERE id = ?', normalizedDataUrl, now, user.id);
+        const updated = await db.get('SELECT * FROM users WHERE id = ?', user.id);
+        await logAudit(null, user, 'auth.signature_updated', `${mime},${bytes.length}B`);
         return sendJson(res, 200, { user: publicUser(updated) });
       }
 
@@ -315,7 +396,7 @@ export function createApiHandler(db) {
           ORDER BY u.created_at DESC
         `, );
         return sendJson(res, 200, {
-          healers: healers.map((h) => ({ ...publicUser(h), patientCount: Number(h.patient_count ?? 0) })),
+          healers: healers.map((h) => ({ ...publicUser(h), signatureImage: null, patientCount: Number(h.patient_count ?? 0) })),
         });
       }
 
@@ -346,7 +427,7 @@ export function createApiHandler(db) {
         `, id, username, hashPassword(password), displayName, email, phone, mustChange ? 1 : 0, user.id, now, now);
         const created = await db.get('SELECT * FROM users WHERE id = ?', id);
         await logAudit(null, user, 'admin.create_healer', `healer=${username}`);
-        return sendJson(res, 201, { healer: { ...publicUser(created), patientCount: 0 } });
+        return sendJson(res, 201, { healer: { ...publicUser(created), signatureImage: null, patientCount: 0 } });
       }
 
       const healerMatch = path.match(/^\/api\/admin\/healers\/([^/]+)$/);
@@ -376,7 +457,7 @@ export function createApiHandler(db) {
         const updated = await db.get('SELECT * FROM users WHERE id = ?', healerId);
         const cnt = Number((await db.get("SELECT COUNT(*) AS cnt FROM patient_records WHERE owner_type = 'healer' AND owner_id = ?", healerId))?.cnt ?? 0);
         await logAudit(null, user, 'admin.update_healer', `healer=${updated.username},active=${active},pwReset=${Boolean(newPassword)}`);
-        return sendJson(res, 200, { healer: { ...publicUser(updated), patientCount: cnt } });
+        return sendJson(res, 200, { healer: { ...publicUser(updated), signatureImage: null, patientCount: cnt } });
       }
 
       // ── Invitations: Public Verify & Activate ─────────────────────────────
