@@ -44,6 +44,7 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,mjs,css,html,ico,png,svg,jpg,jpeg,webp,avif,woff,woff2,ttf,webmanifest,pdf}'],
+        globIgnores: ['**/moonshine/**'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         cleanupOutdatedCaches: true,
         clientsClaim: true,
@@ -71,6 +72,19 @@ export default defineConfig({
           {
             urlPattern: /^https:\/\/huggingface\.co\//,
             handler: 'NetworkOnly',
+          },
+          {
+            urlPattern: /^https:\/\/download\.moonshine\.ai\//,
+            handler: 'NetworkOnly',
+          },
+          {
+            urlPattern: /\/moonshine\//i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'acph-moonshine-wasm-v1',
+              expiration: { maxEntries: 4, maxAgeSeconds: 90 * 24 * 60 * 60 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
           },
           {
             urlPattern: /\/assets\/harper_wasm.*\.wasm$/i,

@@ -3,6 +3,13 @@ import {
   DEFAULT_POST_SPEECH_DELAY_MS,
   DEFAULT_VAD_CONFIG,
 } from '../utils/voiceActivityDetection';
+import {
+  getSavedMoonshineModel,
+  getSttEnginePreference,
+  isMoonshineSupported,
+  startMoonshineMicSession,
+  type MoonshineMicSession,
+} from '../utils/moonshineStt';
 
 export type MicrophoneStatus =
   | 'off'
@@ -11,6 +18,11 @@ export type MicrophoneStatus =
   | 'processing'
   | 'stopped'
   | 'error';
+
+const DEFAULT_ASSISTANT_KEYTERMS = [
+  'Normal', 'Congested', 'Depleted', 'Underactivated', 'Overactivated',
+  'Meng Mein', 'Solar Plexus', 'Back Spleen', 'Ajna', 'Perineum', 'Add Organ',
+];
 
 export const MICROPHONE_STATUS_LABEL: Record<MicrophoneStatus, string> = {
   off: 'Microphone Off',
@@ -60,6 +72,8 @@ interface UseContinuousMicrophoneOptions {
   silenceThresholdMs?: number;
   /** Recognition language (default 'en-IN'). */
   lang?: string;
+  /** Optional context-specific keyterms for Moonshine streaming decoder biasing. */
+  keyterms?: string[];
 }
 
 export function useContinuousMicrophone({
@@ -67,6 +81,7 @@ export function useContinuousMicrophone({
   voiceEnabled,
   silenceThresholdMs = DEFAULT_VAD_CONFIG.silenceThresholdMs,
   lang = 'en-IN',
+  keyterms,
 }: UseContinuousMicrophoneOptions) {
   const [status, setStatus] = useState<MicrophoneStatus>('off');
   const [interimTranscript, setInterimTranscript] = useState('');
@@ -74,7 +89,11 @@ export function useContinuousMicrophone({
   const [errorMessage, setErrorMessage] = useState('');
   const [isSpeakingTts, setIsSpeakingTts] = useState(false);
 
-  const speechSupported = useMemo(() => Boolean(getSpeechRecognitionCtor()), []);
+  const shouldUseMoonshine = () => isMoonshineSupported() && getSttEnginePreference() !== 'browser';
+  const speechSupported = useMemo(
+    () => isMoonshineSupported() || Boolean(getSpeechRecognitionCtor()),
+    [],
+  );
 
   // Refs for synchronous, race-free coordination across events
   const sessionActiveRef = useRef(false);
@@ -83,6 +102,9 @@ export function useContinuousMicrophone({
   const statusRef = useRef<MicrophoneStatus>('off');
   statusRef.current = status;
   const streamRef = useRef<MediaStream | null>(null);
+  const moonshineRef = useRef<MoonshineMicSession | null>(null);
+  const keytermsRef = useRef<string[]>(keyterms ?? DEFAULT_ASSISTANT_KEYTERMS);
+  keytermsRef.current = keyterms ?? DEFAULT_ASSISTANT_KEYTERMS;
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const recGenRef = useRef(0);
   const committedSegmentsRef = useRef<Set<string>>(new Set());
@@ -125,7 +147,7 @@ export function useContinuousMicrophone({
     }
   }, []);
 
-  /** Detaches and stops only the current SpeechRecognition instance (keeps MediaStream alive). */
+  /** Pauses active recognition (keeps persistent MediaStream or Moonshine session alive). */
   const abortRecognition = useCallback(() => {
     recGenRef.current += 1;
     pendingInterimRef.current = '';
@@ -133,6 +155,9 @@ export function useContinuousMicrophone({
     if (silenceTimerRef.current !== null) {
       window.clearTimeout(silenceTimerRef.current);
       silenceTimerRef.current = null;
+    }
+    if (moonshineRef.current) {
+      moonshineRef.current.mute(true);
     }
     const rec = recognitionRef.current;
     recognitionRef.current = null;
@@ -149,8 +174,12 @@ export function useContinuousMicrophone({
     setInterimTranscript('');
   }, []);
 
-  /** Releases the persistent MediaStream and all its audio tracks. */
+  /** Releases the persistent MediaStream and any active Moonshine session. */
   const releaseStream = useCallback(() => {
+    if (moonshineRef.current) {
+      moonshineRef.current.close();
+      moonshineRef.current = null;
+    }
     const stream = streamRef.current;
     streamRef.current = null;
     if (stream) {
@@ -222,6 +251,11 @@ export function useContinuousMicrophone({
   const spawnRecognition = useCallback(() => {
     if (!sessionActiveRef.current) return;
     if (ttsSpeakingRef.current || processingLockRef.current) return;
+    if (moonshineRef.current) {
+      moonshineRef.current.setKeyterms(keytermsRef.current);
+      moonshineRef.current.mute(false);
+      return;
+    }
     if (recognitionRef.current) return;
     if (typeof document !== 'undefined' && document.hidden) return;
 
@@ -408,8 +442,9 @@ export function useContinuousMicrophone({
 
   const startMicrophone = useCallback(async () => {
     if (sessionActiveRef.current) return;
-    if (!getSpeechRecognitionCtor()) {
-      setErrorMessage('Voice recognition is not supported in this browser. You can type your answers or use quick-select buttons.');
+    const useMoonshine = shouldUseMoonshine();
+    if (!useMoonshine && !getSpeechRecognitionCtor()) {
+      setErrorMessage('Local voice recognition requires a modern browser with WebAssembly threads. You can type your answers or use quick-select buttons.');
       setStatus('error');
       return;
     }
@@ -419,6 +454,55 @@ export function useContinuousMicrophone({
     setStatus('starting');
     consecutiveErrorsRef.current = 0;
     const attemptId = ++startAttemptIdRef.current;
+
+    if (useMoonshine) {
+      try {
+        const session = await startMoonshineMicSession({
+          modelKey: getSavedMoonshineModel(),
+          keyterms: keytermsRef.current,
+          onStatus: (_st, msg) => {
+            if (!mountedRef.current || startAttemptIdRef.current !== attemptId) return;
+            if (statusRef.current === 'starting' && msg) setInterimTranscript(msg);
+          },
+          onProgress: (prog) => {
+            if (!mountedRef.current || startAttemptIdRef.current !== attemptId) return;
+            if (statusRef.current === 'starting') {
+              setInterimTranscript(`Downloading local speech model (${prog.percent}%)…`);
+            }
+          },
+          onInterim: (text) => {
+            if (!sessionActiveRef.current || ttsSpeakingRef.current || processingLockRef.current) return;
+            setInterimTranscript(text);
+          },
+          onFinal: ({ id, text }) => {
+            if (!sessionActiveRef.current || ttsSpeakingRef.current || processingLockRef.current) return;
+            if (committedSegmentsRef.current.has(id)) return;
+            committedSegmentsRef.current.add(id);
+            commitTranscriptOnce(text, [text]);
+          },
+          onError: (err) => {
+            if (!sessionActiveRef.current) return;
+            failSession(err.message || 'Local Moonshine speech recognition failed. You can type your answer or retry.');
+          },
+        });
+        if (!mountedRef.current || startAttemptIdRef.current !== attemptId) {
+          session.close();
+          return;
+        }
+        moonshineRef.current = session;
+        sessionActiveRef.current = true;
+        setInterimTranscript('');
+        if (ttsSpeakingRef.current || processingLockRef.current) {
+          session.mute(true);
+        }
+        setStatus('active');
+      } catch (err) {
+        if (!mountedRef.current || startAttemptIdRef.current !== attemptId) return;
+        const msg = err instanceof Error ? err.message : 'Could not start local Moonshine voice recognition.';
+        failSession(msg);
+      }
+      return;
+    }
 
     // Acquire ONE persistent MediaStream with echo cancellation for the entire session
     if (
@@ -599,6 +683,11 @@ export function useContinuousMicrophone({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const setKeyterms = useCallback((terms: string[]) => {
+    keytermsRef.current = terms;
+    moonshineRef.current?.setKeyterms(terms);
+  }, []);
+
   const isSessionActive = status === 'starting' || status === 'active' || status === 'processing';
 
   return {
@@ -614,5 +703,6 @@ export function useContinuousMicrophone({
     stopMicrophone,
     speak,
     cancelSpeech,
+    setKeyterms,
   };
 }

@@ -33,6 +33,24 @@ import {
   type WhisperModelKey,
 } from '../utils/audioTranscription';
 import { dedupeConsecutiveWords } from '../utils/scanningAssistantEngine';
+import {
+  clearMoonshineCache,
+  getSavedMoonshineModel,
+  isMoonshineLoadedInMemory,
+  isMoonshineModelCached,
+  isMoonshineSupported,
+  loadMoonshineTranscriber,
+  MOONSHINE_MODELS,
+  saveMoonshineModel,
+  startMoonshineMicSession,
+  type MoonshineMicSession,
+  type MoonshineModelKey,
+} from '../utils/moonshineStt';
+import {
+  getKeytermsForContext,
+  inferFieldContextKind,
+  validateTranscriptForContext,
+} from '../utils/sttContext';
 import { EnhanceTextModal, type EnhanceFieldContext } from './EnhanceTextModal';
 import {
   PAGE1,
@@ -138,6 +156,9 @@ export function FloatingTextToolbar() {
   const [engineStatus, setEngineStatus] = useState<WhisperEngineStatus>('idle');
   const [engineMessage, setEngineMessage] = useState('');
   const [modelKey, setModelKey] = useState<WhisperModelKey>(() => getSavedModelKey());
+  const [moonshineKey, setMoonshineKey] = useState<MoonshineModelKey>(() => getSavedMoonshineModel());
+  const [moonshineCached, setMoonshineCached] = useState<Record<MoonshineModelKey, boolean>>({ tiny: false, small: false });
+  const [liveInterim, setLiveInterim] = useState('');
   const [preferredDevice, setPreferredDevice] = useState<WhisperDevice>('wasm');
   const [modelProgress, setModelProgress] = useState<ModelProgressInfo | null>(null);
   const [isDownloadingModel, setIsDownloadingModel] = useState(false);
@@ -178,18 +199,25 @@ export function FloatingTextToolbar() {
   const syntheticInputRef = useRef(false);
   const lastTargetValueRef = useRef('');
   const flushAudioRef = useRef<(() => void) | null>(null);
+  const moonshineSessionRef = useRef<MoonshineMicSession | null>(null);
 
   useEffect(() => {
     recPhaseRef.current = recPhase;
   }, [recPhase]);
 
+  const moonshineAvailable = isMoonshineSupported();
+  const useMoonshine = moonshineAvailable && language === 'english';
+
   const refreshModelAvailability = useCallback(async () => {
-    const [baseCached, smallCached, dev] = await Promise.all([
+    const [baseCached, smallCached, mTiny, mSmall, dev] = await Promise.all([
       isModelCachedLocally('base'),
       isModelCachedLocally('small'),
+      isMoonshineModelCached('tiny'),
+      isMoonshineModelCached('small'),
       detectPreferredDevice(),
     ]);
     setCachedStatus({ base: baseCached, small: smallCached });
+    setMoonshineCached({ tiny: mTiny, small: mSmall });
     setPreferredDevice(dev);
   }, []);
 
@@ -206,6 +234,11 @@ export function FloatingTextToolbar() {
 
   const releaseMediaResources = useCallback(() => {
     stopTimer();
+    if (moonshineSessionRef.current) {
+      moonshineSessionRef.current.close();
+      moonshineSessionRef.current = null;
+    }
+    setLiveInterim('');
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getTracks().forEach((track) => track.stop());
       mediaStreamRef.current = null;
@@ -287,6 +320,7 @@ export function FloatingTextToolbar() {
       if ((recPhaseRef.current === 'recording' || recPhaseRef.current === 'paused')
         && event.target !== activeSessionRef.current?.target
         && !(event.target instanceof Element && event.target.closest('[data-floating-toolbar]'))) {
+        moonshineSessionRef.current?.mute(true);
         mediaStreamRef.current?.getAudioTracks().forEach((track) => { track.enabled = false; });
         stopTimer(); setRecPhase('paused'); return;
       }
@@ -304,6 +338,7 @@ export function FloatingTextToolbar() {
       if (prefix <= insertionRef.current.end) insertionRef.current.end = Math.max(insertionRef.current.start, insertionRef.current.end + delta);
       lastTargetValueRef.current = next;
       if (!syntheticInputRef.current && (recPhaseRef.current === 'recording' || recPhaseRef.current === 'paused')) {
+        moonshineSessionRef.current?.mute(true);
         mediaStreamRef.current?.getAudioTracks().forEach((track) => { track.enabled = false; });
         stopTimer(); setRecPhase('paused');
       }
@@ -361,7 +396,7 @@ export function FloatingTextToolbar() {
     }
     if (cancelRequestedRef.current) return;
     let stream: MediaStream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }); }
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
     catch { setRecPhase('idle'); activeSessionRef.current = null; setError('Microphone permission was denied or unavailable.'); return; }
     mediaStreamRef.current = stream;
     const AudioContextCtor = window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -453,6 +488,118 @@ export function FloatingTextToolbar() {
     timerRef.current = window.setInterval(() => setElapsedSec((prev) => prev + 1), 1000);
   };
 
+  const beginMoonshineRecording = async (session: DictationSession, chosenKey: MoonshineModelKey) => {
+    setError(''); setStatusBanner(''); setLiveInterim(''); releaseMediaResources(); cancelRequestedRef.current = false;
+    activeSessionRef.current = session;
+    const fieldKind = inferFieldContextKind(session.target);
+    const keyterms = getKeytermsForContext(fieldKind);
+
+    const insertAt = session.cursorStart;
+    const initial = session.target.value;
+    lastTargetValueRef.current = initial;
+    const before = initial.slice(0, insertAt);
+    const after = initial.slice(insertAt);
+    const isStructured = fieldKind !== 'free_text' && fieldKind !== 'organ_name';
+    const separator = !isStructured && before && !/\s$/.test(before) ? ' ' : '';
+    committedSegmentsRef.current.clear();
+    insertionRef.current = { start: insertAt + separator.length, end: insertAt + separator.length, confirmed: '', separator };
+
+    if (!session.target.isConnected || document.activeElement !== session.target) {
+      session.target.focus();
+      try { session.target.setSelectionRange(insertAt, session.cursorEnd); } catch { /* ignore */ }
+    }
+    if (separator) {
+      applyValueToTarget(session.target, before + separator + after, insertAt + separator.length);
+    }
+
+    if (!isMoonshineLoadedInMemory(chosenKey)) {
+      setRecPhase('loading_model');
+      setEngineStatus('loading');
+      setEngineMessage(`Loading ${MOONSHINE_MODELS[chosenKey].label}…`);
+    }
+
+    try {
+      const micSession = await startMoonshineMicSession({
+        modelKey: chosenKey,
+        keyterms,
+        onStatus: (status, message) => {
+          if (status === 'downloading') setEngineStatus('downloading');
+          else if (status === 'loading') setEngineStatus('loading');
+          else setEngineStatus('ready');
+          setEngineMessage(message);
+        },
+        onProgress: (prog) => {
+          setModelProgress({ file: prog.file, loaded: prog.loaded, total: prog.total ?? 0, percent: prog.percent });
+        },
+        onInterim: (interim) => {
+          if (cancelRequestedRef.current || recPhaseRef.current === 'paused') return;
+          setLiveInterim(interim);
+        },
+        onFinal: ({ id, text: rawText }) => {
+          if (cancelRequestedRef.current || !activeSessionRef.current) return;
+          if (committedSegmentsRef.current.has(id)) return;
+          const validated = validateTranscriptForContext(rawText, fieldKind);
+          if (!validated.ok) {
+            setStatusBanner(validated.message);
+            window.setTimeout(() => setStatusBanner((prev) => (prev === validated.message ? '' : prev)), 3200);
+            return;
+          }
+          committedSegmentsRef.current.add(id);
+          const targetEl = session.target;
+          if (!targetEl.isConnected || activeSessionRef.current?.target !== targetEl) return;
+          const insertion = insertionRef.current;
+          const fragment = validated.value;
+          if (!fragment) return;
+
+          if (isStructured) {
+            syntheticInputRef.current = true;
+            applyValueToTarget(targetEl, fragment, fragment.length);
+            lastTargetValueRef.current = fragment;
+            insertion.confirmed = fragment;
+            insertion.end = fragment.length;
+            syntheticInputRef.current = false;
+            return;
+          }
+
+          const confirmedTrim = insertion.confirmed.trim().toLowerCase();
+          const fragLower = fragment.toLowerCase();
+          if (confirmedTrim && (confirmedTrim === fragLower || confirmedTrim.endsWith(` ${fragLower}`))) return;
+
+          const value = targetEl.value;
+          const lead = insertion.confirmed ? ' ' : '';
+          const next = value.slice(0, insertion.end) + lead + fragment + value.slice(insertion.end);
+          syntheticInputRef.current = true;
+          applyValueToTarget(targetEl, next, insertion.end + lead.length + fragment.length);
+          lastTargetValueRef.current = next;
+          insertion.confirmed += lead + fragment;
+          insertion.end += lead.length + fragment.length;
+          syntheticInputRef.current = false;
+        },
+        onError: (err) => {
+          setError(err.message || 'Moonshine microphone transcription error.');
+        },
+      });
+
+      if (cancelRequestedRef.current) {
+        micSession.close();
+        return;
+      }
+      moonshineSessionRef.current = micSession;
+      await refreshModelAvailability();
+      setPendingSession(null);
+      setModelProgress(null);
+      setElapsedSec(0);
+      setRecPhase('recording');
+      timerRef.current = window.setInterval(() => setElapsedSec((prev) => prev + 1), 1000);
+    } catch (err) {
+      setRecPhase('idle');
+      setEngineStatus('idle');
+      activeSessionRef.current = null;
+      setModelProgress(null);
+      setError(err instanceof Error ? err.message : 'Could not start Moonshine live dictation.');
+    }
+  };
+
   const handleDictateClick = async () => {
     if (recPhaseRef.current !== 'idle') return;
     const active = targetRef.current;
@@ -463,6 +610,17 @@ export function FloatingTextToolbar() {
     }
     setError('');
     const session = createSessionForTarget(active);
+    if (useMoonshine) {
+      const cached = await isMoonshineModelCached(moonshineKey);
+      if (!cached && !isMoonshineLoadedInMemory(moonshineKey)) {
+        setPendingSession(session);
+        setModelProgress(null);
+        setRecPhase('setup');
+        return;
+      }
+      await beginMoonshineRecording(session, moonshineKey);
+      return;
+    }
     const cached = await isModelCachedLocally(modelKey);
     if (!cached) {
       setPendingSession(session);
@@ -476,14 +634,29 @@ export function FloatingTextToolbar() {
   const handleDownloadAndStart = async () => {
     if (!pendingSession) return;
     if (!navigator.onLine) {
-      setError('An internet connection is needed once to download the Whisper model for offline use.');
+      setError('An internet connection is needed once to download the speech model for offline use.');
       return;
     }
     setError('');
     setIsDownloadingModel(true);
     setModelProgress({ file: '', loaded: 0, total: 0, percent: 0 });
-    saveSelectedModelKey(modelKey);
     try {
+      if (useMoonshine) {
+        saveMoonshineModel(moonshineKey);
+        await loadMoonshineTranscriber(moonshineKey, {
+          onStatus: (status, message) => {
+            setEngineStatus(status === 'downloading' ? 'downloading' : status === 'loading' ? 'loading' : 'ready');
+            setEngineMessage(message);
+          },
+          onProgress: (prog) => setModelProgress({ file: prog.file, loaded: prog.loaded, total: prog.total ?? 0, percent: prog.percent }),
+        });
+        await refreshModelAvailability();
+        setIsDownloadingModel(false);
+        setModelProgress(null);
+        await beginMoonshineRecording(pendingSession, moonshineKey);
+        return;
+      }
+      saveSelectedModelKey(modelKey);
       await loadLocalWhisperModel(modelKey, {
         onStatus: (status, message, dev) => {
           setEngineStatus(status);
@@ -500,12 +673,16 @@ export function FloatingTextToolbar() {
     } catch (err) {
       setIsDownloadingModel(false);
       setModelProgress(null);
-      setError(err instanceof Error ? err.message : 'Could not download the local Whisper model.');
+      setError(err instanceof Error ? err.message : 'Could not download the local speech model.');
     }
   };
 
   const pauseRecording = () => {
     if (recPhaseRef.current !== 'recording') return;
+    if (moonshineSessionRef.current) {
+      moonshineSessionRef.current.mute(true);
+      setLiveInterim('');
+    }
     mediaStreamRef.current?.getAudioTracks().forEach((track) => { track.enabled = false; });
     stopTimer();
     setRecPhase('paused');
@@ -513,6 +690,9 @@ export function FloatingTextToolbar() {
 
   const resumeRecording = () => {
     if (recPhaseRef.current !== 'paused') return;
+    if (moonshineSessionRef.current) {
+      moonshineSessionRef.current.mute(false);
+    }
     mediaStreamRef.current?.getAudioTracks().forEach((track) => { track.enabled = true; });
     setRecPhase('recording');
     timerRef.current = window.setInterval(() => {
@@ -523,6 +703,18 @@ export function FloatingTextToolbar() {
   const stopAndTranscribe = async () => {
     if (!activeSessionRef.current) return;
     setRecPhase('transcribing');
+    if (moonshineSessionRef.current) {
+      const ms = moonshineSessionRef.current;
+      moonshineSessionRef.current = null;
+      await ms.stop();
+      stopTimer();
+      setLiveInterim('');
+      activeSessionRef.current = null;
+      setEngineStatus('ready'); setEngineMessage('Dictation complete');
+      setStatusBanner('Dictation completed'); window.setTimeout(() => setStatusBanner(''), 2500);
+      setRecPhase('idle');
+      return;
+    }
     if (processorRef.current) processorRef.current.onaudioprocess = null;
     flushAudioRef.current?.();
     await chunkChainRef.current;
@@ -610,8 +802,8 @@ export function FloatingTextToolbar() {
             </button>
             <button type="button" disabled={enhanceOpen} onClick={() => { void refreshModelAvailability(); setSettingsOpen(true); }}
               className="rounded p-1.5 text-slate-600 hover:bg-sky-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
-              aria-label="Local Whisper model settings"
-              title={`Local Whisper (${WHISPER_MODELS[modelKey].label})`}>
+              aria-label="Local speech model settings"
+              title={useMoonshine ? `Moonshine Voice (${MOONSHINE_MODELS[moonshineKey].label})` : `Local Whisper (${WHISPER_MODELS[modelKey].label})`}>
               <SlidersHorizontal className="h-3.5 w-3.5" />
             </button>
           </>
@@ -654,6 +846,12 @@ export function FloatingTextToolbar() {
               aria-label="Cancel dictation">
               Cancel
             </button>
+            {liveInterim && (
+              <span className="max-w-[260px] truncate rounded bg-white/90 px-2 py-0.5 text-[11px] italic text-slate-700 border border-blue-200" aria-live="polite" title={liveInterim}>
+                “{liveInterim}…”
+              </span>
+            )}
+            {statusBanner && <span className="px-1.5 text-[11px] font-medium text-amber-800" role="status">{statusBanner}</span>}
           </>
         ) : (
           <div className="inline-flex items-center gap-1.5 px-2 py-1 text-xs font-semibold text-blue-800" role="status">
@@ -695,10 +893,10 @@ export function FloatingTextToolbar() {
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 id="whisper-setup-title" className="text-lg font-bold text-slate-900">
-                {recPhase === 'setup' ? 'Download Local Speech-to-Text Model' : 'Local Whisper Settings'}
+                {recPhase === 'setup' ? 'Download Local Speech-to-Text Model' : 'Local Speech-to-Text Settings'}
               </h2>
               <p className="mt-1 text-xs text-slate-600">
-                100% free &amp; private — runs locally in your browser ({preferredDevice === 'webgpu' ? 'WebGPU accelerated' : 'WASM SIMD CPU'}). No paid API, no API key, works offline after download.
+                100% free &amp; private — runs locally in your browser ({useMoonshine ? 'Moonshine Voice WASM Streaming' : (preferredDevice === 'webgpu' ? 'Whisper WebGPU' : 'Whisper WASM SIMD')}). No paid API, no external audio upload, works offline after download.
               </p>
             </div>
             <button
@@ -713,37 +911,76 @@ export function FloatingTextToolbar() {
           </div>
 
           <div className="mt-4 space-y-2.5">
-            {(['base', 'small'] as const).map((key) => {
-              const opt = WHISPER_MODELS[key];
-              const isSelected = modelKey === key;
-              const isCached = cachedStatus[key];
-              return (
-                <label
-                  key={key}
-                  className={`flex items-start gap-3 rounded-lg border p-3 cursor-pointer transition-colors ${
-                    isSelected ? 'border-blue-600 bg-blue-50/60' : 'border-slate-200 hover:bg-slate-50'
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="whisper-model"
-                    checked={isSelected}
-                    disabled={isDownloadingModel}
-                    onChange={() => { setModelKey(key); saveSelectedModelKey(key); }}
-                    className="mt-1"
-                  />
-                  <div className="flex-1 min-w-0">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-sm font-bold text-slate-900">{opt.label}</span>
-                      <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
-                        {isCached ? <><HardDrive className="h-3 w-3 text-emerald-600" /> Cached offline</> : opt.approxSize}
-                      </span>
+            {useMoonshine ? (
+              (['tiny', 'small'] as const).map((key) => {
+                const opt = MOONSHINE_MODELS[key];
+                const isSelected = moonshineKey === key;
+                const isCached = moonshineCached[key];
+                return (
+                  <label
+                    key={key}
+                    className={`flex items-start gap-3 rounded-lg border p-3 cursor-pointer transition-colors ${
+                      isSelected ? 'border-teal-600 bg-teal-50/60' : 'border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="moonshine-model"
+                      checked={isSelected}
+                      disabled={isDownloadingModel}
+                      onChange={() => { setMoonshineKey(key); saveMoonshineModel(key); }}
+                      className="mt-1"
+                    />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-sm font-bold text-slate-900">{opt.label}</span>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                          {isCached ? <><HardDrive className="h-3 w-3 text-emerald-600" /> Cached offline</> : opt.approxSize}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-slate-600">{opt.description}</p>
                     </div>
-                    <p className="mt-0.5 text-xs text-slate-600">{opt.description}</p>
-                  </div>
-                </label>
-              );
-            })}
+                  </label>
+                );
+              })
+            ) : (
+              (['base', 'small'] as const).map((key) => {
+                const opt = WHISPER_MODELS[key];
+                const isSelected = modelKey === key;
+                const isCached = cachedStatus[key];
+                return (
+                  <label
+                    key={key}
+                    className={`flex items-start gap-3 rounded-lg border p-3 cursor-pointer transition-colors ${
+                      isSelected ? 'border-blue-600 bg-blue-50/60' : 'border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="whisper-model"
+                      checked={isSelected}
+                      disabled={isDownloadingModel}
+                      onChange={() => { setModelKey(key); saveSelectedModelKey(key); }}
+                      className="mt-1"
+                    />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-sm font-bold text-slate-900">{opt.label}</span>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                          {isCached ? <><HardDrive className="h-3 w-3 text-emerald-600" /> Cached offline</> : opt.approxSize}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-slate-600">{opt.description}</p>
+                    </div>
+                  </label>
+                );
+              })
+            )}
+            {!moonshineAvailable && language === 'english' && (
+              <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+                Moonshine streaming requires WebAssembly threads (cross-origin isolation). Using local Whisper fallback on this browser.
+              </p>
+            )}
           </div>
 
           <div className="mt-4">
@@ -779,12 +1016,12 @@ export function FloatingTextToolbar() {
           )}
 
           <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
-            {(cachedStatus.base || cachedStatus.small) ? (
+            {(cachedStatus.base || cachedStatus.small || moonshineCached.tiny || moonshineCached.small) ? (
               <button
                 type="button"
                 disabled={isDownloadingModel}
                 onClick={() => {
-                  void clearLocalWhisperCache().then(() => refreshModelAvailability());
+                  void Promise.all([clearLocalWhisperCache(), clearMoonshineCache()]).then(() => refreshModelAvailability());
                 }}
                 className="inline-flex items-center gap-1.5 rounded-md border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-40"
               >
@@ -810,7 +1047,7 @@ export function FloatingTextToolbar() {
                   className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
                 >
                   {isDownloadingModel ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-                  {isDownloadingModel ? 'Downloading…' : `Download ${WHISPER_MODELS[modelKey].approxSize} & Record`}
+                  {isDownloadingModel ? 'Downloading…' : `Download ${useMoonshine ? MOONSHINE_MODELS[moonshineKey].approxSize : WHISPER_MODELS[modelKey].approxSize} & Record`}
                 </button>
               )}
             </div>
