@@ -388,11 +388,85 @@ try {
   // General AI Assistant must be completely absent from Section 1
   assert.equal(await page.getByRole('button', { name: /Open AI Assistant|AI Assistant – Fill My Form/i }).count(), 0);
 
+  // Install deterministic SpeechRecognition, getUserMedia (persistent stream tracking), and speechSynthesis mocks
+  await page.evaluate(() => {
+    window.__mockRecs = [];
+    window.__gumCalls = 0;
+    window.__trackStops = 0;
+    window.__ttsSpeaking = false;
+    window.__ttsCount = 0;
+    let ttsTimer = null;
+
+    const MockRec = class {
+      constructor() {
+        this.active = false;
+        window.__mockRecs.push(this);
+      }
+      start() { this.active = true; }
+      stop() { this.active = false; this.onend?.(); }
+      abort() { this.active = false; this.onend?.(); }
+    };
+    Object.defineProperty(window, 'SpeechRecognition', { value: MockRec, configurable: true, writable: true });
+    Object.defineProperty(window, 'webkitSpeechRecognition', { value: MockRec, configurable: true, writable: true });
+
+    const mockMediaDevices = {
+      getUserMedia: async () => {
+        window.__gumCalls += 1;
+        const track = {
+          kind: 'audio',
+          readyState: 'live',
+          onended: null,
+          stop() {
+            if (this.readyState !== 'ended') {
+              this.readyState = 'ended';
+              window.__trackStops += 1;
+            }
+          },
+        };
+        return { getTracks: () => [track] };
+      },
+    };
+    Object.defineProperty(navigator, 'mediaDevices', { value: mockMediaDevices, configurable: true, writable: true });
+
+    const mockSynth = {
+      cancel() {
+        if (ttsTimer) { clearTimeout(ttsTimer); ttsTimer = null; }
+        window.__ttsSpeaking = false;
+      },
+      speak(utter) {
+        this.cancel();
+        window.__ttsCount += 1;
+        window.__ttsSpeaking = true;
+        ttsTimer = setTimeout(() => {
+          ttsTimer = null;
+          window.__ttsSpeaking = false;
+          utter.onend?.();
+        }, 30);
+      },
+    };
+    Object.defineProperty(window, 'speechSynthesis', { value: mockSynth, configurable: true, writable: true });
+    if (typeof window.SpeechSynthesisUtterance === 'undefined') {
+      window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+    }
+  });
+
+  const waitForNextRec = async (prevCount) => {
+    await page.waitForFunction(
+      (n) => window.__mockRecs.length > n && window.__mockRecs.at(-1)?.active === true,
+      prevCount,
+      { timeout: 6000 },
+    );
+  };
+
   // Go to Section 2 (Scanning), verify strict C/D/N and U/O/N dropdowns, test Guided Scanning Assistant, and add 2 extra sheets -> 3 total
   await page.getByRole('navigation', { name: 'ACPH Form Sections' }).getByRole('button').nth(1).click();
   await page.getByRole('button', { name: /Start Scanning Assistant/i }).click();
-  const scanInput = page.getByLabel('Scanning Assistant response');
+  const scanPanel = page.getByRole('region', { name: 'Guided Scanning Assistant' });
+  const scanInput = scanPanel.getByLabel('Scanning Assistant response');
   await scanInput.waitFor();
+  // Mic must NEVER auto-activate when opening assistant
+  await scanPanel.getByText('Microphone Off').waitFor();
+  assert.equal(await page.evaluate(() => window.__gumCalls), 0);
   // Answer Basic Chakra's 4 questions
   for (const ans of ['Congested', 'Depleted', 'Underactivated', 'Normal']) {
     await scanInput.fill(ans);
@@ -411,26 +485,20 @@ try {
   await scanInput.press('Enter');
   await page.getByText(/Underactivated is an Activation Level option/i).waitFor();
   assert.equal(await page.getByLabel('Sex Energy Level Before Healing', { exact: true }).inputValue(), '');
-  // Simulate duplicate SpeechRecognition events (interim + 3x duplicate final) -> must commit ONLY ONCE, then accept "Normal" on 3 separate sessions
-  await page.evaluate(() => {
-    const instances = [];
-    window.__mockRecs = instances;
-    const MockRec = class {
-      constructor() { instances.push(this); }
-      start() {}
-      stop() { this.onend?.(); }
-      abort() { this.onend?.(); }
-    };
-    Object.defineProperty(window, 'SpeechRecognition', { value: MockRec, configurable: true, writable: true });
-    Object.defineProperty(window, 'webkitSpeechRecognition', { value: MockRec, configurable: true, writable: true });
-  });
-  await page.getByRole('button', { name: /Speak answer/i }).click();
+  // Test Continuous Microphone Mode on Page 2: ONE click to Start -> 5 consecutive answers -> auto-recovery -> Stop releases stream -> manual -> resume
+  await page.waitForFunction(() => !window.__ttsSpeaking, { timeout: 5000 });
+  const recsBeforeScanStart = await page.evaluate(() => window.__mockRecs.length);
+  await scanPanel.getByRole('button', { name: /^Start Microphone$/i }).click();
+  await scanPanel.getByText('Microphone Active').waitFor();
+  await waitForNextRec(recsBeforeScanStart);
+  assert.equal(await page.evaluate(() => window.__gumCalls), 1, 'getUserMedia must be called only once');
+  assert.equal(await page.evaluate(() => window.__trackStops), 0);
+
+  // Answer 1 (Sex Energy Before): interim ignored + 3x duplicate final -> commits ONCE
+  let recCount = await page.evaluate(() => window.__mockRecs.length);
   await page.evaluate(() => {
     const rec = window.__mockRecs.at(-1);
-    if (!rec) throw new Error('Expected SpeechRecognition instance on click');
-    // Interim only -> must not commit
     rec.onresult?.({ resultIndex: 0, results: [{ isFinal: false, length: 1, 0: { transcript: 'Norm' } }] });
-    // Duplicate final events for same utterance -> must commit only once
     const finalEv = { resultIndex: 0, results: [{ isFinal: true, length: 1, 0: { transcript: 'Normal, Normal, Normal' } }] };
     rec.onresult?.(finalEv);
     rec.onresult?.(finalEv);
@@ -438,18 +506,55 @@ try {
   });
   assert.equal(await page.getByLabel('Sex Energy Level Before Healing', { exact: true }).inputValue(), 'N');
   assert.equal(await page.getByLabel('Sex Energy Level After Healing', { exact: true }).inputValue(), '');
-  // Legitimately say "Normal" on the next two separate questions -> both accepted independently
-  for (let i = 0; i < 2; i++) {
-    await page.getByRole('button', { name: /Speak answer/i }).click();
-    await page.evaluate(() => {
-      const rec = window.__mockRecs.at(-1);
-      rec.onresult?.({ resultIndex: 0, results: [{ isFinal: true, length: 1, 0: { transcript: 'Normal' } }] });
-    });
+
+  // Verify TTS self-hearing suppression: recognition instance is aborted (not active) while AI is speaking
+  const activeWhileSpeaking = await page.evaluate(() => window.__ttsSpeaking && window.__mockRecs.at(-1)?.active);
+  assert.equal(Boolean(activeWhileSpeaking), false, 'Recognition must be paused while AI speaks');
+
+  // Answers 2–5 WITHOUT clicking Start Microphone again!
+  const consecutiveScanAnswers = ['Normal', 'Normal', 'Overactivated', 'Congested'];
+  for (const word of consecutiveScanAnswers) {
+    await waitForNextRec(recCount);
+    recCount = await page.evaluate(() => window.__mockRecs.length);
+    await page.evaluate((w) => {
+      window.__mockRecs.at(-1).onresult?.({ resultIndex: 0, results: [{ isFinal: true, length: 1, 0: { transcript: w } }] });
+    }, word);
   }
   assert.equal(await page.getByLabel('Sex Energy Level After Healing', { exact: true }).inputValue(), 'N');
   assert.equal(await page.getByLabel('Sex Activation Level Before Healing', { exact: true }).inputValue(), 'N');
-  assert.equal(await page.getByLabel('Sex Activation Level After Healing', { exact: true }).inputValue(), '');
-  await page.getByRole('button', { name: /Stop Scanning/i }).click();
+  assert.equal(await page.getByLabel('Sex Activation Level After Healing', { exact: true }).inputValue(), 'O');
+  assert.equal(await page.getByLabel('Navel Energy Level Before Healing', { exact: true }).inputValue(), 'C');
+  // Still the EXACT same single persistent MediaStream!
+  assert.equal(await page.evaluate(() => window.__gumCalls), 1);
+
+  // Verify automatic recovery when SpeechRecognition unexpectedly terminates (onend)
+  await waitForNextRec(recCount);
+  recCount = await page.evaluate(() => window.__mockRecs.length);
+  await page.evaluate(() => window.__mockRecs.at(-1).onend?.());
+  await waitForNextRec(recCount);
+  assert.equal(await page.evaluate(() => window.__gumCalls), 1);
+
+  // Click Stop Microphone -> stops capture & releases tracks immediately, shows Microphone Stopped
+  await scanPanel.getByRole('button', { name: /^Stop Microphone$/i }).click();
+  await scanPanel.getByText('Microphone Stopped').waitFor();
+  assert.equal(await page.evaluate(() => window.__trackStops), 1);
+  // Completed answers preserved; manual input still works while stopped
+  await scanInput.fill('Depleted');
+  await scanInput.press('Enter');
+  assert.equal(await page.getByLabel('Navel Energy Level After Healing', { exact: true }).inputValue(), 'D');
+  // Click Start Microphone again -> resumes from current unanswered question (Navel Activation Before)
+  await page.waitForFunction(() => !window.__ttsSpeaking, { timeout: 5000 });
+  recCount = await page.evaluate(() => window.__mockRecs.length);
+  await scanPanel.getByRole('button', { name: /^Start Microphone$/i }).click();
+  await scanPanel.getByText('Microphone Active').waitFor();
+  await waitForNextRec(recCount);
+  await page.evaluate(() => {
+    window.__mockRecs.at(-1).onresult?.({ resultIndex: 0, results: [{ isFinal: true, length: 1, 0: { transcript: 'Underactivated' } }] });
+  });
+  assert.equal(await page.getByLabel('Navel Activation Level Before Healing', { exact: true }).inputValue(), 'U');
+  await scanPanel.getByRole('button', { name: /Stop Scanning/i }).click();
+  assert.equal(await page.evaluate(() => window.__trackStops), 2);
+  console.log('7a-scan-mic. Page 2 Continuous Microphone (1-click, 5+ answers, TTS echo pause, auto-recovery, stop/resume): PASS');
   const checkScanOptions = async () => {
     const energyVals = await page.getByLabel('Basic Energy Level Before Healing', { exact: true }).locator('option').evaluateAll((els) => els.map((e) => e.value));
     const actVals = await page.getByLabel('Basic Activation Level Before Healing', { exact: true }).locator('option').evaluateAll((els) => els.map((e) => e.value));
@@ -475,43 +580,54 @@ try {
   const fbInput = fbPanel.getByLabel('Feedback Assistant response');
   await fbInput.waitFor();
   await fbPanel.getByText(/Row 2 of 12 · Healing Number/i).waitFor();
-  // Enter Healing No 2 via mock voice (with interim ignored)
-  await fbPanel.getByRole('button', { name: /Speak feedback answer/i }).click();
-  await page.evaluate(() => {
-    const rec = window.__mockRecs.at(-1);
-    rec.onresult?.({ resultIndex: 0, results: [{ isFinal: false, length: 1, 0: { transcript: 'tw' } }] });
-    rec.onresult?.({ resultIndex: 0, results: [{ isFinal: true, length: 1, 0: { transcript: '2' } }] });
-  });
+  await fbPanel.getByText('Microphone Off').waitFor();
+
+  // Click Start Microphone ONCE and complete Healing No -> Date -> Confirm -> Ratings without clicking again
+  const gumBeforeFb = await page.evaluate(() => window.__gumCalls);
+  let fbRecCount = await page.evaluate(() => window.__mockRecs.length);
+  await fbPanel.getByRole('button', { name: /^Start Microphone$/i }).click();
+  await fbPanel.getByText('Microphone Active').waitFor();
+  await waitForNextRec(fbRecCount);
+  assert.equal(await page.evaluate(() => window.__gumCalls), gumBeforeFb + 1);
+
+  const speakFb = async (text, { interim, duplicate } = {}) => {
+    fbRecCount = await page.evaluate(() => window.__mockRecs.length);
+    await page.evaluate(({ t, iText, dup }) => {
+      const rec = window.__mockRecs.at(-1);
+      if (iText) rec.onresult?.({ resultIndex: 0, results: [{ isFinal: false, length: 1, 0: { transcript: iText } }] });
+      const ev = { resultIndex: 0, results: [{ isFinal: true, length: 1, 0: { transcript: t } }] };
+      rec.onresult?.(ev);
+      if (dup) rec.onresult?.(ev);
+    }, { t: text, iText: interim, dup: duplicate });
+    await waitForNextRec(fbRecCount);
+  };
+
+  // Healing No 2 via voice (with interim ignored)
+  await speakFb('2', { interim: 'tw' });
   assert.equal(await page.getByLabel('Row 1 Healing No').inputValue(), 'H1');
   assert.equal(await page.getByLabel('Row 2 Healing No').inputValue(), '2');
-  // Test invalid date rejected
-  await fbInput.fill('32-13-2026');
-  await fbInput.press('Enter');
+  // Invalid date rejected
+  await speakFb('32-13-2026');
   await fbPanel.getByText(/not a valid calendar date/i).waitFor();
   // Speak "12 12 2026" -> must NOT collapse "12 12" -> interpreted as 12-12-2026 -> confirm Yes
-  await fbPanel.getByRole('button', { name: /Speak feedback answer/i }).click();
-  await page.evaluate(() => {
-    const rec = window.__mockRecs.at(-1);
-    rec.onresult?.({ resultIndex: 0, results: [{ isFinal: true, length: 1, 0: { transcript: '12 12 2026' } }] });
-  });
+  await speakFb('12 12 2026');
   await fbPanel.getByText(/12 December 2026 \(12-12-2026\)/i).first().waitFor();
-  await fbInput.fill('Yes');
-  await fbInput.press('Enter');
+  await speakFb('Yes');
   assert.equal(await page.getByLabel('Row 2 Healing Date').inputValue(), '2026-12-12');
-  // Test invalid rating 11 rejected
-  await fbInput.fill('11');
-  await fbInput.press('Enter');
+  // Invalid rating 11 rejected
+  await speakFb('11');
   await fbPanel.getByText(/The rating must be between 0 and 10/i).first().waitFor();
-  // Enter Symptom 1 rating 10 via duplicate final voice events -> commits ONLY ONCE
-  await fbPanel.getByRole('button', { name: /Speak feedback answer/i }).click();
-  await page.evaluate(() => {
-    const rec = window.__mockRecs.at(-1);
-    const ev = { resultIndex: 0, results: [{ isFinal: true, length: 1, 0: { transcript: '10, 10, 10' } }] };
-    rec.onresult?.(ev);
-    rec.onresult?.(ev);
-  });
+  // Symptom 1 rating 10 via duplicate final voice events -> commits ONLY ONCE
+  await speakFb('10, 10, 10', { duplicate: true });
   assert.equal(await page.getByLabel('Row 2 Symptom 1 Scale 0 to 10').inputValue(), '10');
   assert.equal(await page.getByLabel('Row 2 Symptom 2 Scale 0 to 10').inputValue(), '');
+  // Still only ONE getUserMedia call for the entire Feedback Sheet 1 flow!
+  assert.equal(await page.evaluate(() => window.__gumCalls), gumBeforeFb + 1);
+  // Stop Microphone midway and continue manually
+  const stopsBeforeFbStop = await page.evaluate(() => window.__trackStops);
+  await fbPanel.getByRole('button', { name: /^Stop Microphone$/i }).click();
+  await fbPanel.getByText('Microphone Stopped').waitFor();
+  assert.equal(await page.evaluate(() => window.__trackStops), stopsBeforeFbStop + 1);
   // Enter Symptom 2 rating 6, then Symptoms 3 & 4 are empty on Page 1 -> Skip both
   await fbInput.fill('6');
   await fbInput.press('Enter');
@@ -564,13 +680,16 @@ try {
   await fbPanel.getByRole('button', { name: /Close Feedback Assistant/i }).click();
   console.log('7a-fb. Feedback Assistant (voice, dates, dedupe, validation, stop/resume, history): PASS');
 
-  // Go to Section 4 (Feedback Continuation), verify synced symptoms & independent assistant, and add 2 extra sheets -> 3 continuation (4 total feedback)
+  // Go to Section 4 (Feedback Continuation), verify synced symptoms & independent continuous mic assistant, and add 2 extra sheets -> 3 continuation (4 total feedback)
   await page.getByRole('navigation', { name: 'ACPH Form Sections' }).getByRole('button').nth(3).click();
   assert.equal((await page.locator('[id^="symptom-col-"]').nth(0).textContent()).trim(), 'Back pain');
-  assert.equal(await page.getByRole('button', { name: /Start Feedback Assistant/i }).count(), 1);
+  await page.getByRole('button', { name: /Start Feedback Assistant/i }).click();
+  await page.getByRole('region', { name: 'Guided Feedback Assistant' }).getByRole('button', { name: /^Start Microphone$/i }).waitFor();
+  await page.getByRole('region', { name: 'Guided Feedback Assistant' }).getByRole('button', { name: /^Stop Microphone$/i }).waitFor();
   await page.getByRole('button', { name: /Add Another Feedback Sheet/i }).click();
   assert.equal((await page.locator('[id^="symptom-col-"]').nth(0).textContent()).trim(), 'Back pain');
-  assert.equal(await page.getByRole('button', { name: /Start Feedback Assistant/i }).count(), 1);
+  await page.getByRole('region', { name: 'Guided Feedback Assistant' }).getByRole('button', { name: /^Start Microphone$/i }).waitFor();
+  await page.getByRole('region', { name: 'Guided Feedback Assistant' }).getByRole('button', { name: /Close Feedback Assistant/i }).click();
   await page.getByRole('button', { name: /Add Another Feedback Sheet/i }).click();
 
   // Verify Section 6 displays Healer A's uploaded profile signature automatically

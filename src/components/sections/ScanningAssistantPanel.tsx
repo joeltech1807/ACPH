@@ -37,6 +37,20 @@ import {
   type ScanStep,
 } from '../../utils/scanningAssistantEngine';
 
+import {
+  useContinuousMicrophone,
+  type MicrophoneStatus,
+} from '../../hooks/useContinuousMicrophone';
+
+const MIC_BADGE_STYLE: Record<MicrophoneStatus, string> = {
+  off: 'border-slate-300 bg-slate-100 text-slate-600',
+  starting: 'border-amber-300 bg-amber-50 text-amber-800',
+  active: 'border-emerald-300 bg-emerald-50 text-emerald-800',
+  processing: 'border-blue-300 bg-blue-50 text-blue-800',
+  stopped: 'border-slate-300 bg-slate-100 text-slate-700',
+  error: 'border-rose-300 bg-rose-50 text-rose-800',
+};
+
 interface ChatMessage {
   id: number;
   role: 'assistant' | 'user' | 'warning';
@@ -95,31 +109,6 @@ export function hasSavedScanningPosition(sheetId: string): boolean {
   }
 }
 
-interface SpeechRecognitionResultLike {
-  readonly isFinal?: boolean;
-  readonly length: number;
-  readonly [index: number]: { readonly transcript: string };
-}
-
-type SpeechRecognitionCtor = new () => {
-  lang: string;
-  interimResults: boolean;
-  maxAlternatives: number;
-  continuous: boolean;
-  onresult: ((ev: { resultIndex?: number; results: ArrayLike<SpeechRecognitionResultLike> }) => void) | null;
-  onerror: ((ev: { error: string }) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
-};
-
-function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
-  if (typeof window === 'undefined') return null;
-  const w = window as unknown as { SpeechRecognition?: SpeechRecognitionCtor; webkitSpeechRecognition?: SpeechRecognitionCtor };
-  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
-}
-
 export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
   sheet,
   sheetLabel,
@@ -129,13 +118,11 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
 }) => {
   const msgIdRef = useRef(1);
   const nextId = () => msgIdRef.current++;
-  const recognitionRef = useRef<InstanceType<SpeechRecognitionCtor> | null>(null);
-  const sessionIdRef = useRef(0);
-  const committedSegmentsRef = useRef<Set<string>>(new Set());
   const processingLockRef = useRef(false);
   const messagesBoxRef = useRef<HTMLDivElement | null>(null);
   const sheetRef = useRef(sheet);
   sheetRef.current = sheet;
+  const handleSubmitRef = useRef<(text: string) => void>(() => {});
 
   const [step, setStep] = useState<ScanStep>(() => {
     const saved = loadPersistedStep(sheet);
@@ -145,7 +132,6 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
   stepRef.current = step;
   const [paused, setPaused] = useState<boolean>(() => Boolean(loadPersistedStep(sheet)?.paused));
   const [input, setInput] = useState('');
-  const [interimTranscript, setInterimTranscript] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
     const saved = loadPersistedStep(sheet);
     const initial = saved?.step ?? findFirstIncompleteStep(sheet);
@@ -153,51 +139,20 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
     return [{ id: 0, role: 'assistant', text: getStepQuestion(sheet, initial, { isFirstStart: isFresh }) }];
   });
   const [voiceEnabled, setVoiceEnabled] = useState(true);
-  const [listening, setListening] = useState(false);
-  const [micNote, setMicNote] = useState('');
 
-  const speechSupported = useMemo(() => Boolean(getSpeechRecognitionCtor()), []);
-
-  const speak = useCallback((text: string) => {
-    if (!voiceEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    try {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = 'en-IN';
-      utter.rate = 1.02;
-      window.speechSynthesis.speak(utter);
-    } catch {
-      // Ignore synthesis failure
-    }
-  }, [voiceEnabled]);
-
-  const stopListening = useCallback(() => {
-    sessionIdRef.current += 1;
-    const rec = recognitionRef.current;
-    recognitionRef.current = null;
-    if (rec) {
-      rec.onresult = null;
-      rec.onerror = null;
-      rec.onend = null;
-      try {
-        rec.abort();
-      } catch {
-        try { rec.stop(); } catch { /* ignore */ }
-      }
-    }
-    setListening(false);
-    setInterimTranscript('');
-  }, []);
+  const mic = useContinuousMicrophone({
+    onFinalTranscript: (transcript) => handleSubmitRef.current(transcript),
+    voiceEnabled,
+  });
+  const { speak, cancelSpeech, stopMicrophone } = mic;
 
   // Switch independent session whenever the active scanning sheet changes
   const prevSheetIdRef = useRef(sheet.id);
   useEffect(() => {
     if (prevSheetIdRef.current === sheet.id) return;
     prevSheetIdRef.current = sheet.id;
-    stopListening();
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+    stopMicrophone();
+    cancelSpeech();
     const saved = loadPersistedStep(sheet);
     const initial = saved?.step ?? findFirstIncompleteStep(sheet);
     const isFresh = initial.kind === 'field' && initial.rowIdx === 0 && initial.fieldIdx === 0 && !saved;
@@ -205,10 +160,9 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
     setStep(initial);
     setPaused(Boolean(saved?.paused));
     setInput('');
-    setMicNote('');
     setMessages([{ id: nextId(), role: 'assistant', text: q }]);
     if (!saved?.paused) speak(q);
-  }, [sheet, speak, stopListening]);
+  }, [sheet, speak, cancelSpeech, stopMicrophone]);
 
   // Speak initial question once on mount (if not paused)
   const spokeInitialRef = useRef(false);
@@ -218,10 +172,6 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
       speak(messages[0].text);
     }
     return () => {
-      stopListening();
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
       onActiveRowChange(null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -302,7 +252,8 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
   }, [step, appendMessages, speak]);
 
   const handleFinishSheet = useCallback(() => {
-    stopListening();
+    stopMicrophone();
+    cancelSpeech();
     const s = sheetRef.current;
     const done: ScanStep = { kind: 'done' };
     setStep(done);
@@ -310,7 +261,7 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
     const q = getStepQuestion(s, done);
     appendMessages({ role: 'assistant', text: q });
     speak(q);
-  }, [appendMessages, speak, stopListening]);
+  }, [appendMessages, speak, cancelSpeech, stopMicrophone]);
 
   const handleSubmit = useCallback((rawText: string) => {
     if (processingLockRef.current) return;
@@ -319,8 +270,6 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
     processingLockRef.current = true;
     try {
       setInput('');
-      setInterimTranscript('');
-      setMicNote('');
       if (paused) setPaused(false);
       const s = sheetRef.current;
       const curStep = stepRef.current;
@@ -346,13 +295,15 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
         return;
       }
       if (parsed.type === 'pause') {
-        stopListening();
+        stopMicrophone();
+        cancelSpeech();
         setPaused(true);
         appendMessages({ role: 'user', text }, { role: 'assistant', text: 'Scanning paused. Click Resume whenever you are ready.' });
         return;
       }
       if (parsed.type === 'stop') {
-        stopListening();
+        stopMicrophone();
+        cancelSpeech();
         onClose();
         return;
       }
@@ -395,6 +346,7 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
           rows: s.rows.map((r, i) => (i === curStep.rowIdx ? { ...r, [fieldKey]: parsed.code } : r)),
         };
         const next = getNextStep(virtualSheet, curStep);
+        if (next.kind === 'done') stopMicrophone();
         const sameRow = next.kind === 'field' && next.rowIdx === curStep.rowIdx;
         const completedName = !sameRow ? getRowDisplayName(virtualSheet.rows[curStep.rowIdx], curStep.rowIdx) : undefined;
         const nextQ = getStepQuestion(virtualSheet, next, { transitionFrom: completedName });
@@ -406,89 +358,9 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
         processingLockRef.current = false;
       });
     }
-  }, [paused, appendMessages, speak, handleRepeat, handlePrevious, handleSkip, stopListening, onClose, moveToStep, onUpdateRow]);
+  }, [paused, appendMessages, speak, cancelSpeech, handleRepeat, handlePrevious, handleSkip, stopMicrophone, onClose, moveToStep, onUpdateRow]);
 
-  const handleSubmitRef = useRef(handleSubmit);
   handleSubmitRef.current = handleSubmit;
-
-  const toggleMic = () => {
-    if (listening || recognitionRef.current) {
-      stopListening();
-      return;
-    }
-    if (processingLockRef.current) return;
-    const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor) {
-      setMicNote('Voice input is not supported in this browser. Tap the text box to use Whisper Dictate.');
-      return;
-    }
-    setMicNote('');
-    setInterimTranscript('');
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-    const mySessionId = ++sessionIdRef.current;
-    let sessionCommitted = false;
-    // Keep committed-segment set bounded
-    if (committedSegmentsRef.current.size > 200) {
-      committedSegmentsRef.current.clear();
-    }
-    const rec = new Ctor();
-    rec.lang = 'en-IN';
-    rec.interimResults = true;
-    rec.maxAlternatives = 1;
-    rec.continuous = false;
-    rec.onresult = (ev) => {
-      if (sessionIdRef.current !== mySessionId || sessionCommitted) return;
-      const startIdx = typeof ev.resultIndex === 'number' && ev.resultIndex >= 0 ? ev.resultIndex : 0;
-      let interim = '';
-      let finalText = '';
-      let finalIdx = -1;
-      for (let i = startIdx; i < ev.results.length; i++) {
-        const res = ev.results[i];
-        const part = res?.[0]?.transcript?.trim() ?? '';
-        if (!part) continue;
-        if (res.isFinal) {
-          finalText = finalText ? `${finalText} ${part}` : part;
-          finalIdx = i;
-        } else {
-          interim = interim ? `${interim} ${part}` : part;
-        }
-      }
-      if (finalText && finalIdx >= 0) {
-        const segKey = `${mySessionId}:${finalIdx}`;
-        if (committedSegmentsRef.current.has(segKey)) return;
-        committedSegmentsRef.current.add(segKey);
-        sessionCommitted = true;
-        // Stop and detach immediately so duplicate/trailing onresult events for this utterance cannot fire
-        stopListening();
-        handleSubmitRef.current(finalText);
-      } else {
-        setInterimTranscript(interim);
-      }
-    };
-    rec.onerror = (ev) => {
-      if (sessionIdRef.current !== mySessionId) return;
-      if (ev.error !== 'aborted' && ev.error !== 'no-speech') {
-        setMicNote(`Microphone error: ${ev.error}. You can type or tap a quick option below.`);
-      }
-      stopListening();
-    };
-    rec.onend = () => {
-      if (sessionIdRef.current !== mySessionId) return;
-      recognitionRef.current = null;
-      setListening(false);
-      setInterimTranscript('');
-    };
-    recognitionRef.current = rec;
-    setListening(true);
-    try {
-      rec.start();
-    } catch {
-      stopListening();
-      setMicNote('Could not start microphone. Check browser permissions.');
-    }
-  };
 
   const quickOptions = useMemo(() => {
     if (step.kind === 'organ_prompt') {
@@ -560,9 +432,7 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
             onClick={() => {
               const next = !voiceEnabled;
               setVoiceEnabled(next);
-              if (!next && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-                window.speechSynthesis.cancel();
-              }
+              if (!next) cancelSpeech();
             }}
             title={voiceEnabled ? 'Mute spoken questions' : 'Speak questions aloud'}
             aria-label={voiceEnabled ? 'Mute spoken questions' : 'Speak questions aloud'}
@@ -577,7 +447,8 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
                 setPaused(false);
                 handleRepeat();
               } else {
-                stopListening();
+                stopMicrophone();
+                cancelSpeech();
                 setPaused(true);
               }
             }}
@@ -597,7 +468,8 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
           <button
             type="button"
             onClick={() => {
-              stopListening();
+              stopMicrophone();
+              cancelSpeech();
               onClose();
             }}
             className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
@@ -660,66 +532,98 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
         </div>
       )}
 
-      {/* Input row + navigation controls */}
+      {/* Continuous Microphone Controls + Input row */}
       {!paused && step.kind !== 'done' && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleSubmit(input);
-          }}
-          className="flex items-center gap-1.5"
-        >
-          <input
-            type="text"
-            data-floating-toolbar="ignore"
-            value={input}
-            onFocus={() => {
-              if (listening) stopListening();
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void mic.startMicrophone()}
+                disabled={mic.isSessionActive}
+                title={mic.speechSupported ? 'Start continuous listening' : 'Voice recognition unavailable'}
+                className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+              >
+                <Mic className="h-3.5 w-3.5" />
+                Start Microphone
+              </button>
+              <button
+                type="button"
+                onClick={() => mic.stopMicrophone()}
+                disabled={!mic.isSessionActive}
+                className="inline-flex items-center gap-1.5 rounded-md border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+              >
+                <MicOff className="h-3.5 w-3.5" />
+                Stop Microphone
+              </button>
+            </div>
+            <span
+              role="status"
+              aria-live="polite"
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${MIC_BADGE_STYLE[mic.status]}`}
+            >
+              {mic.status === 'active' && (
+                <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
+              )}
+              {mic.statusLabel}
+            </span>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSubmit(input);
             }}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder={
-              step.kind === 'organ_name'
-                ? 'Type organ / mini chakra name…'
-                : step.kind === 'organ_prompt'
-                  ? 'Type Yes or No…'
-                  : currentFieldKey && isEnergyField(currentFieldKey)
-                    ? 'Congested, Depleted, Normal (or ask options)…'
-                    : 'Underactivated, Overactivated, Normal (or ask options)…'
-            }
-            aria-label="Scanning Assistant response"
-            className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
-          />
-          <button
-            type="button"
-            onClick={toggleMic}
-            title={listening ? 'Stop listening' : speechSupported ? 'Speak answer' : 'Voice input unavailable'}
-            aria-label={listening ? 'Stop listening' : 'Speak answer'}
-            className={`inline-flex shrink-0 items-center justify-center rounded-md border p-2 transition-colors ${
-              listening
-                ? 'border-rose-600 bg-rose-600 text-white animate-pulse'
-                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-            }`}
+            className="flex items-center gap-1.5"
           >
-            {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-          </button>
-          <button
-            type="submit"
-            aria-label="Send answer"
-            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800"
-          >
-            <Send className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Send</span>
-          </button>
-        </form>
+            <input
+              type="text"
+              data-floating-toolbar="ignore"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder={
+                step.kind === 'organ_name'
+                  ? 'Type organ / mini chakra name…'
+                  : step.kind === 'organ_prompt'
+                    ? 'Type Yes or No…'
+                    : currentFieldKey && isEnergyField(currentFieldKey)
+                      ? 'Congested, Depleted, Normal (or ask options)…'
+                      : 'Underactivated, Overactivated, Normal (or ask options)…'
+              }
+              aria-label="Scanning Assistant response"
+              className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+            />
+            <button
+              type="submit"
+              aria-label="Send answer"
+              className="inline-flex shrink-0 items-center gap-1 rounded-md bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Send</span>
+            </button>
+          </form>
+        </div>
       )}
 
-      {listening && (
-        <p className="text-[11px] italic text-blue-700" role="status" aria-live="polite">
-          {interimTranscript ? `Hearing: “${interimTranscript}”…` : 'Listening… speak your answer once.'}
+      {mic.isSessionActive && mic.isSpeakingTts && (
+        <p className="text-[11px] italic text-slate-600" role="status" aria-live="polite">
+          AI speaking question — microphone paused to prevent echo…
         </p>
       )}
 
-      {micNote && <p className="text-[11px] text-amber-800">{micNote}</p>}
+      {mic.isSessionActive && !mic.isSpeakingTts && (
+        <p className="text-[11px] italic text-emerald-700" role="status" aria-live="polite">
+          {mic.interimTranscript
+            ? `Hearing: “${mic.interimTranscript}”…`
+            : 'Listening continuously… speak your answer when ready.'}
+        </p>
+      )}
+
+      {mic.errorMessage && (
+        <p className="rounded border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-800" role="alert">
+          {mic.errorMessage}
+        </p>
+      )}
 
       {/* Secondary step controls */}
       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">

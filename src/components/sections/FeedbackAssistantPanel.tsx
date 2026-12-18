@@ -41,6 +41,20 @@ import {
   type FeedbackStep,
 } from '../../utils/feedbackAssistantEngine';
 
+import {
+  useContinuousMicrophone,
+  type MicrophoneStatus,
+} from '../../hooks/useContinuousMicrophone';
+
+const MIC_BADGE_STYLE: Record<MicrophoneStatus, string> = {
+  off: 'border-slate-300 bg-slate-100 text-slate-600',
+  starting: 'border-amber-300 bg-amber-50 text-amber-800',
+  active: 'border-emerald-300 bg-emerald-50 text-emerald-800',
+  processing: 'border-indigo-300 bg-indigo-50 text-indigo-800',
+  stopped: 'border-slate-300 bg-slate-100 text-slate-700',
+  error: 'border-rose-300 bg-rose-50 text-rose-800',
+};
+
 interface FeedbackAssistantPanelProps {
   recordId: string;
   isPersistedOnServer: boolean;
@@ -50,31 +64,6 @@ interface FeedbackAssistantPanelProps {
   onUpdateEntry: (entryId: string, updater: (entry: FeedbackRatingEntry) => FeedbackRatingEntry) => void;
   onActiveRowChange: (rowId: string | null) => void;
   onClose: () => void;
-}
-
-interface SpeechRecognitionResultLike {
-  readonly isFinal?: boolean;
-  readonly length: number;
-  readonly [index: number]: { readonly transcript: string };
-}
-
-type SpeechRecognitionCtor = new () => {
-  lang: string;
-  interimResults: boolean;
-  maxAlternatives: number;
-  continuous: boolean;
-  onresult: ((ev: { resultIndex?: number; results: ArrayLike<SpeechRecognitionResultLike> }) => void) | null;
-  onerror: ((ev: { error: string }) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
-};
-
-function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
-  if (typeof window === 'undefined') return null;
-  const w = window as unknown as { SpeechRecognition?: SpeechRecognitionCtor; webkitSpeechRecognition?: SpeechRecognitionCtor };
-  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
 function localKey(recordId: string, sheetId: string): string {
@@ -186,13 +175,11 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
   onActiveRowChange,
   onClose,
 }) => {
-  const recognitionRef = useRef<InstanceType<SpeechRecognitionCtor> | null>(null);
-  const sessionIdRef = useRef(0);
-  const committedSegmentsRef = useRef<Set<string>>(new Set());
   const processingLockRef = useRef(false);
   const messagesBoxRef = useRef<HTMLDivElement | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const dirtyHistoryRef = useRef(false);
+  const handleSubmitRef = useRef<(text: string) => void>(() => {});
 
   const sheetRef = useRef(sheet);
   sheetRef.current = sheet;
@@ -214,15 +201,16 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
   historyRef.current = history;
 
   const [input, setInput] = useState('');
-  const [interimTranscript, setInterimTranscript] = useState('');
   const [voiceEnabled, setVoiceEnabled] = useState(true);
-  const [listening, setListening] = useState(false);
-  const [micNote, setMicNote] = useState('');
   const [showHistoryDrawer, setShowHistoryDrawer] = useState(false);
   const [loadingRemote, setLoadingRemote] = useState(false);
   const [hasLoadedContextKey, setHasLoadedContextKey] = useState('');
 
-  const speechSupported = useMemo(() => Boolean(getSpeechRecognitionCtor()), []);
+  const mic = useContinuousMicrophone({
+    onFinalTranscript: (transcript) => handleSubmitRef.current(transcript),
+    voiceEnabled,
+  });
+  const { speak, cancelSpeech, stopMicrophone } = mic;
 
   const currentSession = useMemo(() => {
     if (history.currentSessionId) {
@@ -240,37 +228,6 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
     [history.sessions, currentSession?.sessionId],
   );
   const hasAnyPriorHistory = history.sessions.length > 1 || (currentSession?.events.length ?? 0) > 0;
-
-  const speak = useCallback((text: string) => {
-    if (!voiceEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    try {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = 'en-IN';
-      utter.rate = 1.02;
-      window.speechSynthesis.speak(utter);
-    } catch {
-      // Ignore synthesis errors
-    }
-  }, [voiceEnabled]);
-
-  const stopListening = useCallback(() => {
-    sessionIdRef.current += 1;
-    const rec = recognitionRef.current;
-    recognitionRef.current = null;
-    if (rec) {
-      rec.onresult = null;
-      rec.onerror = null;
-      rec.onend = null;
-      try {
-        rec.abort();
-      } catch {
-        try { rec.stop(); } catch { /* ignore */ }
-      }
-    }
-    setListening(false);
-    setInterimTranscript('');
-  }, []);
 
   const flushHistoryToServer = useCallback(async (targetRecordId: string, targetSheetId: string, payload: FeedbackAssistantPersistedHistory) => {
     if (!targetRecordId || !targetSheetId || !persistedRef.current) return;
@@ -321,12 +278,9 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
   useEffect(() => {
     let cancelled = false;
     if (hasLoadedContextKey && hasLoadedContextKey !== contextKey) {
-      stopListening();
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+      stopMicrophone();
+      cancelSpeech();
       setInput('');
-      setMicNote('');
       setShowHistoryDrawer(false);
     }
 
@@ -373,15 +327,11 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [contextKey, recordId, isPersistedOnServer, hasLoadedContextKey, stopListening]);
+  }, [contextKey, recordId, isPersistedOnServer, hasLoadedContextKey, stopMicrophone, cancelSpeech]);
 
   // Cleanup on unmount
   useEffect(() => {
     return () => {
-      stopListening();
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
@@ -477,28 +427,24 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
   }, [onUpdateEntry]);
 
   const handleStop = useCallback((userEcho?: string) => {
-    stopListening();
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+    stopMicrophone();
+    cancelSpeech();
     const msg = 'Assistant stopped. All previously recorded answers have been preserved and unanswered fields remain blank. Click Resume whenever you are ready to continue.';
     const batch: Array<Omit<FeedbackChatMessage, 'id' | 'timestamp'>> = [];
     if (userEcho) batch.push({ role: 'user', text: userEcho });
     batch.push({ role: 'assistant', text: msg });
     appendToActiveSession(batch, { nextStatus: 'stopped', flushNow: true });
-  }, [appendToActiveSession, stopListening]);
+  }, [appendToActiveSession, stopMicrophone, cancelSpeech]);
 
   const handlePause = useCallback((userEcho?: string) => {
-    stopListening();
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+    stopMicrophone();
+    cancelSpeech();
     const msg = 'Feedback assistant paused. Progress is saved. Click Resume whenever you are ready.';
     const batch: Array<Omit<FeedbackChatMessage, 'id' | 'timestamp'>> = [];
     if (userEcho) batch.push({ role: 'user', text: userEcho });
     batch.push({ role: 'assistant', text: msg });
     appendToActiveSession(batch, { nextStatus: 'paused', flushNow: true });
-  }, [appendToActiveSession, stopListening]);
+  }, [appendToActiveSession, stopMicrophone, cancelSpeech]);
 
   const handleResume = useCallback((userEcho?: string) => {
     const s = sheetRef.current;
@@ -521,10 +467,8 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
   }, [appendToActiveSession, speak]);
 
   const handleStartNewSession = useCallback(() => {
-    stopListening();
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+    stopMicrophone();
+    cancelSpeech();
     const s = sheetRef.current;
     const syms = symptomsRef.current;
     const now = new Date().toISOString();
@@ -545,7 +489,7 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
     }), { flushNow: true });
     setShowHistoryDrawer(false);
     speak(q);
-  }, [commitHistory, speak, stopListening]);
+  }, [commitHistory, speak, stopMicrophone, cancelSpeech]);
 
   const handleRepeat = useCallback(() => {
     const q = getFeedbackStepQuestion(sheetRef.current, historyRef.current.step, symptomsRef.current);
@@ -623,10 +567,8 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
   }, [appendToActiveSession, speak]);
 
   const handleFinish = useCallback((userEcho?: string) => {
-    stopListening();
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+    stopMicrophone();
+    cancelSpeech();
     const prog = computeFeedbackProgress(sheetRef.current, symptomsRef.current, null);
     const msg = `Feedback session ended. ${prog.completedRows} of ${prog.totalRows} rows are completed on ${sheetLabel}. You can reopen the assistant anytime to review history or continue.`;
     const batch: Array<Omit<FeedbackChatMessage, 'id' | 'timestamp'>> = [];
@@ -634,7 +576,7 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
     batch.push({ role: 'assistant', text: msg });
     appendToActiveSession(batch, { nextStep: { kind: 'done' }, nextStatus: 'completed', flushNow: true });
     speak(msg);
-  }, [appendToActiveSession, sheetLabel, speak, stopListening]);
+  }, [appendToActiveSession, sheetLabel, speak, stopMicrophone, cancelSpeech]);
 
   const handleSubmit = useCallback((rawText: string) => {
     if (processingLockRef.current) return;
@@ -644,8 +586,6 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
     processingLockRef.current = true;
     try {
       setInput('');
-      setInterimTranscript('');
-      setMicNote('');
       const s = sheetRef.current;
       const syms = symptomsRef.current;
       const parsed = parseFeedbackResponse(sanitized, curStep, syms);
@@ -745,6 +685,7 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
           return;
         }
         if (parsed.type === 'confirm_no') {
+          stopMicrophone();
           const next = getNextFeedbackStep(s, curStep);
           const msg = 'Okay, paused here. Your completed entries are saved. Click Resume whenever you want to enter the next healing entry.';
           appendToActiveSession(
@@ -811,6 +752,7 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
           const virtual = applyFieldValue(curStep.rowIdx, field, parsed.value);
           const hNo = virtual.entries[curStep.rowIdx]?.healingNo || String(curStep.rowIdx + 1);
           const next = getNextFeedbackStep(virtual, curStep, hNo);
+          if (next.kind === 'done') stopMicrophone();
           const prefix = `Good. Symptom ${sIdx + 1} recorded as ${parsed.value}.`;
           const q = getFeedbackStepQuestion(virtual, next, syms, {
             recordedPrefix: next.kind === 'continue_row' ? undefined : prefix,
@@ -851,88 +793,10 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
     handleSkip,
     handleStop,
     speak,
+    stopMicrophone,
   ]);
 
-  const handleSubmitRef = useRef(handleSubmit);
   handleSubmitRef.current = handleSubmit;
-
-  const toggleMic = () => {
-    if (listening || recognitionRef.current) {
-      stopListening();
-      return;
-    }
-    if (processingLockRef.current) return;
-    const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor) {
-      setMicNote('Voice input is not supported in this browser. Type your answer or use the quick buttons below.');
-      return;
-    }
-    setMicNote('');
-    setInterimTranscript('');
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-    const mySessionId = ++sessionIdRef.current;
-    let sessionCommitted = false;
-    if (committedSegmentsRef.current.size > 200) {
-      committedSegmentsRef.current.clear();
-    }
-    const rec = new Ctor();
-    rec.lang = 'en-IN';
-    rec.interimResults = true;
-    rec.maxAlternatives = 1;
-    rec.continuous = false;
-    rec.onresult = (ev) => {
-      if (sessionIdRef.current !== mySessionId || sessionCommitted) return;
-      const startIdx = typeof ev.resultIndex === 'number' && ev.resultIndex >= 0 ? ev.resultIndex : 0;
-      let interim = '';
-      let finalText = '';
-      let finalIdx = -1;
-      for (let i = startIdx; i < ev.results.length; i++) {
-        const res = ev.results[i];
-        const part = res?.[0]?.transcript?.trim() ?? '';
-        if (!part) continue;
-        if (res.isFinal) {
-          finalText = finalText ? `${finalText} ${part}` : part;
-          finalIdx = i;
-        } else {
-          interim = interim ? `${interim} ${part}` : part;
-        }
-      }
-      if (finalText && finalIdx >= 0) {
-        const segKey = `${mySessionId}:${finalIdx}`;
-        if (committedSegmentsRef.current.has(segKey)) return;
-        committedSegmentsRef.current.add(segKey);
-        sessionCommitted = true;
-        // Stop and detach immediately so duplicate/trailing onresult events for this utterance cannot fire
-        stopListening();
-        handleSubmitRef.current(finalText);
-      } else {
-        setInterimTranscript(interim);
-      }
-    };
-    rec.onerror = (ev) => {
-      if (sessionIdRef.current !== mySessionId) return;
-      if (ev.error !== 'aborted' && ev.error !== 'no-speech') {
-        setMicNote(`Microphone error: ${ev.error}. You can type or tap a quick option below.`);
-      }
-      stopListening();
-    };
-    rec.onend = () => {
-      if (sessionIdRef.current !== mySessionId) return;
-      recognitionRef.current = null;
-      setListening(false);
-      setInterimTranscript('');
-    };
-    recognitionRef.current = rec;
-    setListening(true);
-    try {
-      rec.start();
-    } catch {
-      stopListening();
-      setMicNote('Could not start microphone. Check browser permissions.');
-    }
-  };
 
   const currentFieldKey = step.kind === 'field' ? FEEDBACK_FIELDS[step.fieldIdx] : null;
   const isEmptySymptomStep = Boolean(
@@ -992,9 +856,7 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
             onClick={() => {
               const next = !voiceEnabled;
               setVoiceEnabled(next);
-              if (!next && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-                window.speechSynthesis.cancel();
-              }
+              if (!next) cancelSpeech();
             }}
             title={voiceEnabled ? 'Mute spoken questions' : 'Speak questions aloud'}
             aria-label={voiceEnabled ? 'Mute spoken questions' : 'Speak questions aloud'}
@@ -1042,10 +904,8 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
           <button
             type="button"
             onClick={() => {
-              stopListening();
-              if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-                window.speechSynthesis.cancel();
-              }
+              stopMicrophone();
+              cancelSpeech();
               if (dirtyHistoryRef.current && persistedRef.current && recordIdRef.current) {
                 void flushHistoryToServer(recordIdRef.current, sheetRef.current.id, historyRef.current);
               }
@@ -1258,74 +1118,108 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
         </div>
       )}
 
-      {/* Input Row */}
+      {/* Continuous Microphone Controls + Input Row */}
       {!isPausedOrStopped && step.kind !== 'done' && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleSubmit(input);
-          }}
-          className="flex items-center gap-1.5"
-        >
-          <input
-            type="text"
-            data-floating-toolbar="ignore"
-            value={input}
-            onFocus={(e) => {
-              if (listening) stopListening();
-              if (typeof window !== 'undefined' && window.innerWidth < 768) {
-                const target = e.currentTarget;
-                window.setTimeout(() => target.scrollIntoView({ block: 'nearest' }), 150);
-              }
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void mic.startMicrophone()}
+                disabled={mic.isSessionActive}
+                title={mic.speechSupported ? 'Start continuous listening' : 'Voice recognition unavailable'}
+                className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+              >
+                <Mic className="h-3.5 w-3.5" />
+                Start Microphone
+              </button>
+              <button
+                type="button"
+                onClick={() => mic.stopMicrophone()}
+                disabled={!mic.isSessionActive}
+                className="inline-flex items-center gap-1.5 rounded-md border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+              >
+                <MicOff className="h-3.5 w-3.5" />
+                Stop Microphone
+              </button>
+            </div>
+            <span
+              role="status"
+              aria-live="polite"
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${MIC_BADGE_STYLE[mic.status]}`}
+            >
+              {mic.status === 'active' && (
+                <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
+              )}
+              {mic.statusLabel}
+            </span>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSubmit(input);
             }}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder={
-              step.kind === 'confirm_date'
-                ? 'Type Yes, No, or the correct date…'
-                : step.kind === 'continue_row'
-                  ? 'Type Yes or No…'
-                  : currentFieldKey === 'healingNo'
-                    ? 'Healing number (e.g. 1)…'
-                    : currentFieldKey === 'healingDate'
-                      ? 'Date (e.g. 12 12 2026 or 12 December 2026)…'
-                      : isEmptySymptomStep
-                        ? 'Type Skip to leave blank…'
-                        : 'Rating from 0 to 10 (e.g. 6)…'
-            }
-            aria-label="Feedback Assistant response"
-            className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
-          />
-          <button
-            type="button"
-            onClick={toggleMic}
-            title={listening ? 'Stop listening' : speechSupported ? 'Speak feedback answer' : 'Voice input unavailable'}
-            aria-label={listening ? 'Stop listening' : 'Speak feedback answer'}
-            className={`inline-flex shrink-0 items-center justify-center rounded-md border p-2 transition-colors ${
-              listening
-                ? 'border-rose-600 bg-rose-600 text-white animate-pulse'
-                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-            }`}
+            className="flex items-center gap-1.5"
           >
-            {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-          </button>
-          <button
-            type="submit"
-            aria-label="Send feedback answer"
-            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-indigo-700 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-800"
-          >
-            <Send className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Send</span>
-          </button>
-        </form>
+            <input
+              type="text"
+              data-floating-toolbar="ignore"
+              value={input}
+              onFocus={(e) => {
+                if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                  const target = e.currentTarget;
+                  window.setTimeout(() => target.scrollIntoView({ block: 'nearest' }), 150);
+                }
+              }}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder={
+                step.kind === 'confirm_date'
+                  ? 'Type Yes, No, or the correct date…'
+                  : step.kind === 'continue_row'
+                    ? 'Type Yes or No…'
+                    : currentFieldKey === 'healingNo'
+                      ? 'Healing number (e.g. 1)…'
+                      : currentFieldKey === 'healingDate'
+                        ? 'Date (e.g. 12 12 2026 or 12 December 2026)…'
+                        : isEmptySymptomStep
+                          ? 'Type Skip to leave blank…'
+                          : 'Rating from 0 to 10 (e.g. 6)…'
+              }
+              aria-label="Feedback Assistant response"
+              className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
+            />
+            <button
+              type="submit"
+              aria-label="Send feedback answer"
+              className="inline-flex shrink-0 items-center gap-1 rounded-md bg-indigo-700 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-800"
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Send</span>
+            </button>
+          </form>
+        </div>
       )}
 
-      {listening && (
-        <p className="text-[11px] italic text-indigo-700" role="status" aria-live="polite">
-          {interimTranscript ? `Hearing: “${interimTranscript}”…` : 'Listening… speak your answer once.'}
+      {mic.isSessionActive && mic.isSpeakingTts && (
+        <p className="text-[11px] italic text-slate-600" role="status" aria-live="polite">
+          AI speaking question — microphone paused to prevent echo…
         </p>
       )}
 
-      {micNote && <p className="text-[11px] text-amber-800">{micNote}</p>}
+      {mic.isSessionActive && !mic.isSpeakingTts && (
+        <p className="text-[11px] italic text-emerald-700" role="status" aria-live="polite">
+          {mic.interimTranscript
+            ? `Hearing: “${mic.interimTranscript}”…`
+            : 'Listening continuously… speak your answer when ready.'}
+        </p>
+      )}
+
+      {mic.errorMessage && (
+        <p className="rounded border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-800" role="alert">
+          {mic.errorMessage}
+        </p>
+      )}
 
       {/* Secondary step commands */}
       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
