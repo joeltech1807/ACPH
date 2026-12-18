@@ -1,13 +1,19 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Play } from 'lucide-react';
 import { FeedbackRatingEntry, FeedbackSheet } from '../../types/healingRecord';
 import { normalizeFeedbackSheet } from '../../utils/recordFactory';
+import { formatIsoToDmy } from '../../utils/feedbackAssistantEngine';
 import { useIsMobile } from '../../hooks/useMediaQuery';
+import { FeedbackAssistantPanel } from './FeedbackAssistantPanel';
 
 interface FeedbackSheetEditorProps {
   sheet: FeedbackSheet;
   pageLabel: string;
   subtitleTag?: string;
   patientMode?: boolean;
+  /** Parent record ID & server persistence flag (used for healer-only Feedback Assistant history). */
+  recordId?: string;
+  isPersistedOnServer?: boolean;
   /** Authoritative 4 symptom names synced from Page 1 Patient Details (single source of truth). */
   symptomNames?: readonly [string, string, string, string];
   onChange: (updated: FeedbackSheet) => void;
@@ -20,11 +26,24 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
   pageLabel,
   subtitleTag,
   patientMode = false,
+  recordId = '',
+  isPersistedOnServer = false,
   symptomNames,
   onChange,
 }) => {
   const isMobile = useIsMobile();
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [activeAssistantRowId, setActiveAssistantRowId] = useState<string | null>(null);
   const normalized = useMemo(() => normalizeFeedbackSheet(sheet), [sheet]);
+  const normalizedRef = useRef(normalized);
+  normalizedRef.current = normalized;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  useEffect(() => {
+    setActiveAssistantRowId(null);
+  }, [sheet.id]);
+
   const resolvedSymptoms = useMemo<[string, string, string, string]>(
     () => (symptomNames
       ? [symptomNames[0] ?? '', symptomNames[1] ?? '', symptomNames[2] ?? '', symptomNames[3] ?? '']
@@ -32,12 +51,15 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
     [symptomNames, normalized.symptomNames],
   );
 
-  const updateEntry = (entryId: string, updater: (entry: FeedbackRatingEntry) => FeedbackRatingEntry) => {
-    onChange({
-      ...normalized,
-      entries: normalized.entries.map((e) => (e.id === entryId ? updater(e) : e)),
-    });
-  };
+  const updateEntry = useCallback((entryId: string, updater: (entry: FeedbackRatingEntry) => FeedbackRatingEntry) => {
+    const cur = normalizedRef.current;
+    const next: FeedbackSheet = {
+      ...cur,
+      entries: cur.entries.map((e) => (e.id === entryId ? updater(e) : e)),
+    };
+    normalizedRef.current = next;
+    onChangeRef.current(next);
+  }, []);
 
   const updateEntryScale = (entryId: string, colIdx: 0 | 1 | 2 | 3, value: string) => {
     updateEntry(entryId, (entry) => {
@@ -114,6 +136,38 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
       {/* Quantitative Rating: exclusively healer-facing (completely omitted in patientMode) */}
       {!patientMode && (
       <div className="space-y-3">
+        <div className="no-print flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-medium text-slate-600">
+            12 fixed rows · dates displayed as DD-MM-YYYY
+          </p>
+          {!assistantOpen && (
+            <button
+              type="button"
+              onClick={() => setAssistantOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-md bg-indigo-700 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-800 transition-colors"
+            >
+              <Play className="h-3.5 w-3.5" />
+              Start Feedback Assistant
+            </button>
+          )}
+        </div>
+
+        {assistantOpen && (
+          <FeedbackAssistantPanel
+            recordId={recordId}
+            isPersistedOnServer={isPersistedOnServer}
+            sheet={normalized}
+            sheetLabel={subtitleTag || `Feedback Sheet ${normalized.sheetNo || '1'}`}
+            symptomNames={resolvedSymptoms}
+            onUpdateEntry={updateEntry}
+            onActiveRowChange={setActiveAssistantRowId}
+            onClose={() => {
+              setAssistantOpen(false);
+              setActiveAssistantRowId(null);
+            }}
+          />
+        )}
+
         {isMobile ? (
           <div className="space-y-4">
             <div className="rounded-lg border border-slate-300 bg-slate-50 p-3 space-y-2">
@@ -144,7 +198,14 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
             </div>
 
             {normalized.entries.map((entry, rowIdx) => (
-              <div key={entry.id} className="rounded-lg border border-slate-300 bg-white p-3 space-y-3 shadow-xs">
+              <div
+                key={entry.id}
+                className={`rounded-lg border p-3 space-y-3 shadow-xs transition-colors ${
+                  entry.id === activeAssistantRowId
+                    ? 'border-indigo-400 bg-indigo-50/60 ring-1 ring-indigo-300'
+                    : 'border-slate-300 bg-white'
+                }`}
+              >
                 <div className="flex items-center justify-between border-b border-slate-200 pb-2">
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-800">
                     Row {rowIdx + 1} of 12
@@ -179,6 +240,11 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
                       aria-label={`Row ${rowIdx + 1} Healing Date`}
                       className="w-full rounded border border-slate-300 px-2 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
                     />
+                    {entry.healingDate && (
+                      <span className="mt-0.5 block text-[10px] font-medium text-slate-500">
+                        {formatIsoToDmy(entry.healingDate)}
+                      </span>
+                    )}
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">
@@ -240,7 +306,10 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
             </thead>
             <tbody>
               {normalized.entries.map((entry, rowIdx) => (
-                <tr key={entry.id} className="hover:bg-slate-50/70">
+                <tr
+                  key={entry.id}
+                  className={entry.id === activeAssistantRowId ? 'bg-indigo-50/70' : 'hover:bg-slate-50/70'}
+                >
                   <td className="border border-slate-300 px-2 py-1.5">
                     <input
                       type="text"
@@ -266,6 +335,11 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
                       aria-label={`Row ${rowIdx + 1} Healing Date`}
                       className="w-full rounded border border-slate-300 px-2 py-1 text-xs text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
                     />
+                    {entry.healingDate && (
+                      <span className="mt-0.5 block text-[10px] font-medium text-slate-500">
+                        {formatIsoToDmy(entry.healingDate)}
+                      </span>
+                    )}
                   </td>
                   {([0, 1, 2, 3] as const).map((colIdx) => (
                     <td key={colIdx} className="border border-slate-300 px-2 py-1.5">

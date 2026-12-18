@@ -919,6 +919,8 @@ export function App() {
                     sheet={activeRecord.primaryFeedback}
                     pageLabel="ACPH Guidebook – Page 24 (PDF Page 3)"
                     subtitleTag="Feedback Sheet 1"
+                    recordId={activeRecord.id}
+                    isPersistedOnServer={isPersistedOnServer}
                     symptomNames={getPrimarySymptomNames(activeRecord)}
                     onChange={(updated) =>
                       updateActiveRecord((prev) => ({ ...prev, primaryFeedback: updated }))
@@ -929,6 +931,8 @@ export function App() {
                 {activeSection === 4 && (
                   <Section4ContinuationSheets
                     sheets={activeRecord.continuationSheets}
+                    recordId={activeRecord.id}
+                    isPersistedOnServer={isPersistedOnServer}
                     symptomNames={getPrimarySymptomNames(activeRecord)}
                     onChange={(updated) =>
                       updateActiveRecord((prev) => ({ ...prev, continuationSheets: updated }))

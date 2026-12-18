@@ -82,3 +82,14 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_audit_logs_record ON audit_logs(record_id);
+
+CREATE TABLE IF NOT EXISTS feedback_assistant_history (
+  record_id TEXT NOT NULL REFERENCES patient_records(id) ON DELETE CASCADE,
+  sheet_id TEXT NOT NULL,
+  history_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'idle',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (record_id, sheet_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_feedback_assistant_history_record ON feedback_assistant_history(record_id);

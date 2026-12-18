@@ -7,6 +7,8 @@ import { FeedbackSheetEditor } from './FeedbackSheetEditor';
 interface Section4ContinuationSheetsProps {
   sheets: FeedbackSheet[];
   patientMode?: boolean;
+  recordId?: string;
+  isPersistedOnServer?: boolean;
   symptomNames?: readonly [string, string, string, string];
   onChange: (updated: FeedbackSheet[]) => void;
 }
@@ -14,6 +16,8 @@ interface Section4ContinuationSheetsProps {
 export const Section4ContinuationSheets: React.FC<Section4ContinuationSheetsProps> = ({
   sheets,
   patientMode = false,
+  recordId,
+  isPersistedOnServer,
   symptomNames,
   onChange,
 }) => {
@@ -53,7 +57,7 @@ export const Section4ContinuationSheets: React.FC<Section4ContinuationSheetsProp
   };
 
   const handleUpdateCurrent = (updated: FeedbackSheet) => {
-    onChange(sheets.map((s, i) => (i === safeIdx ? updated : s)));
+    onChange(sheets.map((s) => (s.id === updated.id ? updated : s)));
   };
 
   if (!currentSheet) return null;
@@ -107,6 +111,8 @@ export const Section4ContinuationSheets: React.FC<Section4ContinuationSheetsProp
         pageLabel={`ACPH Guidebook – Page 25 (PDF Page 4${safeIdx > 0 ? ` · Extra Sheet ${safeIdx + 1}` : ''})`}
         subtitleTag={`Feedback Sheet ${safeIdx + 2}`}
         patientMode={patientMode}
+        recordId={recordId}
+        isPersistedOnServer={isPersistedOnServer}
         symptomNames={symptomNames}
         onChange={handleUpdateCurrent}
       />

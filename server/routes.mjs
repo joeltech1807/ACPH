@@ -800,6 +800,51 @@ export function createApiHandler(db) {
         }
       }
 
+      // ── Feedback Assistant Conversation History (Healer/Owner-only) ──────
+      const fbHistMatch = path.match(/^\/api\/records\/([^/]+)\/feedback-assistant\/([^/]+)$/);
+      if (fbHistMatch) {
+        const recordId = decodeURIComponent(fbHistMatch[1]);
+        const sheetId = decodeURIComponent(fbHistMatch[2]).slice(0, 120);
+        const user = await requireAuth(req, res);
+        if (!user) return;
+        const row = await db.get('SELECT * FROM patient_records WHERE id = ?', recordId);
+        // Strictly owner-only: patients, other healers, and Admin viewing healer-owned records are denied.
+        if (!row || !canOwnRecord(row, user)) {
+          return sendJson(res, 404, { error: 'Record not found.' });
+        }
+        if (method === 'GET') {
+          const hist = await db.get(
+            'SELECT history_json, status, updated_at FROM feedback_assistant_history WHERE record_id = ? AND sheet_id = ?',
+            recordId,
+            sheetId,
+          );
+          if (!hist) return sendJson(res, 200, { history: null });
+          let parsed = null;
+          try { parsed = JSON.parse(hist.history_json); } catch { parsed = null; }
+          return sendJson(res, 200, { history: parsed, status: hist.status, updatedAt: hist.updated_at });
+        }
+        if (method === 'PUT') {
+          const body = await readJson(req, 512 * 1024);
+          if (!body || typeof body.history !== 'object' || body.history === null) {
+            return sendJson(res, 400, { error: 'Missing history payload.' });
+          }
+          const status = ['active', 'paused', 'stopped', 'completed', 'idle'].includes(String(body.history.status))
+            ? String(body.history.status)
+            : 'idle';
+          const now = new Date().toISOString();
+          const historyJson = JSON.stringify({ ...body.history, sheetId, updatedAt: now });
+          await db.run(`
+            INSERT INTO feedback_assistant_history (record_id, sheet_id, history_json, status, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (record_id, sheet_id) DO UPDATE SET
+              history_json = excluded.history_json,
+              status = excluded.status,
+              updated_at = excluded.updated_at
+          `, recordId, sheetId, historyJson, status, now);
+          return sendJson(res, 200, { ok: true, status, updatedAt: now });
+        }
+      }
+
       // ── Attachments ───────────────────────────────────────────────────────
       const attListMatch = path.match(/^\/api\/records\/([^/]+)\/attachments$/);
       if (attListMatch && method === 'POST') {

@@ -241,6 +241,18 @@ export const recordsApi = {
     ),
   deleteAttachment: (recordId: string, attId: string) =>
     api(`/api/records/${encodeURIComponent(recordId)}/attachments/${encodeURIComponent(attId)}`, { method: 'DELETE' }),
+  getFeedbackAssistantHistory: <T = unknown>(recordId: string, sheetId: string) =>
+    api<{ history: T | null; status?: string; updatedAt?: string }>(
+      `/api/records/${encodeURIComponent(recordId)}/feedback-assistant/${encodeURIComponent(sheetId)}`,
+    ),
+  saveFeedbackAssistantHistory: (recordId: string, sheetId: string, history: unknown) =>
+    api<{ ok: boolean; status: string; updatedAt: string }>(
+      `/api/records/${encodeURIComponent(recordId)}/feedback-assistant/${encodeURIComponent(sheetId)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ history }),
+      },
+    ),
 };
 
 export const invitationsApi = {

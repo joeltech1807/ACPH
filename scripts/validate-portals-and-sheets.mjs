@@ -346,6 +346,26 @@ try {
   assert.equal((await hlrARe('DELETE', '/api/records/rec_a_2')).status, 200);
   console.log('5e. Global healer signature (upload, validation, persistence, multi-record sync, isolation, replace): PASS');
 
+  // 5f. Feedback Assistant History RBAC (Healer A owns rec_a_1; Patient, Healer B, and Admin are denied)
+  const sampleHist = {
+    sheetId: 'primary',
+    currentSessionId: 's1',
+    step: { kind: 'field', rowIdx: 0, fieldIdx: 0 },
+    status: 'active',
+    lastEnteredStep: null,
+    updatedAt: new Date().toISOString(),
+    sessions: [{ sessionId: 's1', startedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), status: 'active', messages: [], events: [] }],
+  };
+  assert.equal((await adminPt('GET', `/api/records/rec_a_1/feedback-assistant/rbac_test_sheet`)).status, 404);
+  assert.equal((await adminPt('PUT', `/api/records/rec_a_1/feedback-assistant/rbac_test_sheet`, { history: sampleHist })).status, 404);
+  assert.equal((await healerB('GET', `/api/records/rec_a_1/feedback-assistant/rbac_test_sheet`)).status, 404);
+  assert.equal((await admin('GET', `/api/records/rec_a_1/feedback-assistant/rbac_test_sheet`)).status, 404);
+  assert.equal((await healerA('PUT', `/api/records/rec_a_1/feedback-assistant/rbac_test_sheet`, { history: sampleHist })).status, 200);
+  const gotHist = await healerA('GET', `/api/records/rec_a_1/feedback-assistant/rbac_test_sheet`);
+  assert.equal(gotHist.status, 200);
+  assert.equal(gotHist.data.history.currentSessionId, 's1');
+  console.log('5f. Feedback Assistant conversation history owner-only RBAC & persistence: PASS');
+
   // 6. Admin disables Healer B -> login rejected
   assert.equal((await admin('PATCH', `/api/admin/healers/${healerBId}`, { active: false })).status, 200);
   assert.equal((await makeClient()('POST', '/api/auth/login', { username: 'healerB', password: 'HealerPassB#1', portalRole: 'healer' })).status, 403);
@@ -442,16 +462,115 @@ try {
   await page.getByRole('button', { name: /Add Another Scanning Sheet/i }).click();
   assert.equal(await page.getByRole('button', { name: /Scanning Sheet \d/i }).count(), 3);
 
-  // Go to Section 3 (Feedback 1) & Section 4 (Feedback Continuation), verify synced symptoms from Page 1, and add 2 extra sheets -> 3 continuation (4 total feedback)
+  // Go to Section 3 (Feedback 1) & test Guided Feedback Assistant end-to-end
   await page.getByRole('navigation', { name: 'ACPH Form Sections' }).getByRole('button').nth(2).click();
   await page.locator('[id^="symptom-col-"]').first().waitFor();
   assert.equal((await page.locator('[id^="symptom-col-"]').nth(0).textContent()).trim(), 'Back pain');
   assert.equal((await page.locator('[id^="symptom-col-"]').nth(1).textContent()).trim(), 'Fatigue');
   assert.equal(await page.locator('thead input').count(), 0);
+
+  // Start Feedback Assistant on Sheet 1 (Row 1 is already complete from step 2, so assistant lands directly on Row 2 Healing No)
+  await page.getByRole('button', { name: /Start Feedback Assistant/i }).click();
+  const fbPanel = page.getByRole('region', { name: 'Guided Feedback Assistant' });
+  const fbInput = fbPanel.getByLabel('Feedback Assistant response');
+  await fbInput.waitFor();
+  await fbPanel.getByText(/Row 2 of 12 · Healing Number/i).waitFor();
+  // Enter Healing No 2 via mock voice (with interim ignored)
+  await fbPanel.getByRole('button', { name: /Speak feedback answer/i }).click();
+  await page.evaluate(() => {
+    const rec = window.__mockRecs.at(-1);
+    rec.onresult?.({ resultIndex: 0, results: [{ isFinal: false, length: 1, 0: { transcript: 'tw' } }] });
+    rec.onresult?.({ resultIndex: 0, results: [{ isFinal: true, length: 1, 0: { transcript: '2' } }] });
+  });
+  assert.equal(await page.getByLabel('Row 1 Healing No').inputValue(), 'H1');
+  assert.equal(await page.getByLabel('Row 2 Healing No').inputValue(), '2');
+  // Test invalid date rejected
+  await fbInput.fill('32-13-2026');
+  await fbInput.press('Enter');
+  await fbPanel.getByText(/not a valid calendar date/i).waitFor();
+  // Speak "12 12 2026" -> must NOT collapse "12 12" -> interpreted as 12-12-2026 -> confirm Yes
+  await fbPanel.getByRole('button', { name: /Speak feedback answer/i }).click();
+  await page.evaluate(() => {
+    const rec = window.__mockRecs.at(-1);
+    rec.onresult?.({ resultIndex: 0, results: [{ isFinal: true, length: 1, 0: { transcript: '12 12 2026' } }] });
+  });
+  await fbPanel.getByText(/12 December 2026 \(12-12-2026\)/i).first().waitFor();
+  await fbInput.fill('Yes');
+  await fbInput.press('Enter');
+  assert.equal(await page.getByLabel('Row 2 Healing Date').inputValue(), '2026-12-12');
+  // Test invalid rating 11 rejected
+  await fbInput.fill('11');
+  await fbInput.press('Enter');
+  await fbPanel.getByText(/The rating must be between 0 and 10/i).first().waitFor();
+  // Enter Symptom 1 rating 10 via duplicate final voice events -> commits ONLY ONCE
+  await fbPanel.getByRole('button', { name: /Speak feedback answer/i }).click();
+  await page.evaluate(() => {
+    const rec = window.__mockRecs.at(-1);
+    const ev = { resultIndex: 0, results: [{ isFinal: true, length: 1, 0: { transcript: '10, 10, 10' } }] };
+    rec.onresult?.(ev);
+    rec.onresult?.(ev);
+  });
+  assert.equal(await page.getByLabel('Row 2 Symptom 1 Scale 0 to 10').inputValue(), '10');
+  assert.equal(await page.getByLabel('Row 2 Symptom 2 Scale 0 to 10').inputValue(), '');
+  // Enter Symptom 2 rating 6, then Symptoms 3 & 4 are empty on Page 1 -> Skip both
+  await fbInput.fill('6');
+  await fbInput.press('Enter');
+  assert.equal(await page.getByLabel('Row 2 Symptom 2 Scale 0 to 10').inputValue(), '6');
+  await fbInput.fill('Skip');
+  await fbInput.press('Enter');
+  await fbInput.fill('Skip');
+  await fbInput.press('Enter');
+  assert.equal(await page.getByLabel('Row 2 Symptom 3 Scale 0 to 10').inputValue(), '');
+  assert.equal(await page.getByLabel('Row 2 Symptom 4 Scale 0 to 10').inputValue(), '');
+  // Continue to Row 3
+  await fbInput.fill('Yes');
+  await fbInput.press('Enter');
+  // Enter Healing No 3 and stop midway
+  await fbInput.fill('3');
+  await fbInput.press('Enter');
+  assert.equal(await page.getByLabel('Row 3 Healing No').inputValue(), '3');
+  await fbPanel.getByRole('button', { name: /^Stop$/i }).click();
+  await fbPanel.getByText(/Assistant stopped/i).waitFor();
+  assert.equal(await page.getByLabel('Row 3 Healing Date').inputValue(), '');
+  // Close assistant, save draft, reopen, and verify conversation history & Resume
+  await fbPanel.getByRole('button', { name: /Close Feedback Assistant/i }).click();
+  await page.getByRole('button', { name: /Save Draft/i }).first().click();
+  await page.getByText('Saved successfully.').waitFor({ timeout: 10000 });
+  await page.getByRole('button', { name: /Start Feedback Assistant/i }).click();
+  await fbPanel.getByText(/Assistant stopped/i).waitFor();
+  await fbPanel.getByRole('button', { name: /View Previous History/i }).click();
+  await fbPanel.getByText(/Conversation History \(Feedback Sheet 1\)/i).waitFor();
+  await fbPanel.getByRole('button', { name: /Resume Previous Session/i }).click();
+  // Enter spoken date "12th December two thousand and twenty-six" on Row 3
+  await fbInput.fill('12th December two thousand and twenty-six');
+  await fbInput.press('Enter');
+  await fbPanel.getByRole('button', { name: /Yes, Correct \(12-12-2026\)/i }).click();
+  assert.equal(await page.getByLabel('Row 3 Healing Date').inputValue(), '2026-12-12');
+  // Test legitimate repeated identical rating (10) on Row 3 Symptom 1 & 2
+  await fbInput.fill('10');
+  await fbInput.press('Enter');
+  await fbInput.fill('10');
+  await fbInput.press('Enter');
+  assert.equal(await page.getByLabel('Row 3 Symptom 1 Scale 0 to 10').inputValue(), '10');
+  assert.equal(await page.getByLabel('Row 3 Symptom 2 Scale 0 to 10').inputValue(), '10');
+  // Start New Session preserves table data & adds session 2
+  await fbPanel.getByRole('button', { name: /Start New Session/i }).click();
+  assert.equal(await page.getByLabel('Row 2 Healing No').inputValue(), '2');
+  assert.equal(await page.getByLabel('Row 3 Healing No').inputValue(), '3');
+  // Verify DD-MM-YYYY caption is displayed in the table
+  await page.getByText('12-12-2026').first().waitFor();
+  // Verify patient's qualitative feedback Box 1 was NOT overwritten
+  assert.equal(await page.locator('textarea').first().inputValue(), 'Feeling much calmer after session 1.');
+  await fbPanel.getByRole('button', { name: /Close Feedback Assistant/i }).click();
+  console.log('7a-fb. Feedback Assistant (voice, dates, dedupe, validation, stop/resume, history): PASS');
+
+  // Go to Section 4 (Feedback Continuation), verify synced symptoms & independent assistant, and add 2 extra sheets -> 3 continuation (4 total feedback)
   await page.getByRole('navigation', { name: 'ACPH Form Sections' }).getByRole('button').nth(3).click();
   assert.equal((await page.locator('[id^="symptom-col-"]').nth(0).textContent()).trim(), 'Back pain');
+  assert.equal(await page.getByRole('button', { name: /Start Feedback Assistant/i }).count(), 1);
   await page.getByRole('button', { name: /Add Another Feedback Sheet/i }).click();
   assert.equal((await page.locator('[id^="symptom-col-"]').nth(0).textContent()).trim(), 'Back pain');
+  assert.equal(await page.getByRole('button', { name: /Start Feedback Assistant/i }).count(), 1);
   await page.getByRole('button', { name: /Add Another Feedback Sheet/i }).click();
 
   // Verify Section 6 displays Healer A's uploaded profile signature automatically
@@ -515,11 +634,13 @@ try {
   assert.equal(await ptPage.locator('textarea').count(), 3);
   assert.equal(await ptPage.getByText(/Improvement measurement from the start/i).count(), 0);
   assert.equal(await ptPage.locator('table').count(), 0);
+  assert.equal(await ptPage.getByRole('button', { name: /Start Feedback Assistant/i }).count(), 0);
   await ptPage.getByRole('button', { name: /^Feedback 2$/i }).click();
   await ptPage.getByText("Patient's Feedback – Box 1").waitFor();
   assert.equal(await ptPage.locator('textarea').count(), 3);
   assert.equal(await ptPage.getByText(/Improvement measurement from the start/i).count(), 0);
   assert.equal(await ptPage.locator('table').count(), 0);
+  assert.equal(await ptPage.getByRole('button', { name: /Start Feedback Assistant/i }).count(), 0);
   assert.equal(await ptPage.getByRole('button', { name: /Add Another Feedback Sheet/i }).count(), 0);
   console.log('7c. Real 3-tab browser test (Healer + Patient + Admin in same context) & feedback-only patient UI: PASS');
 
