@@ -143,8 +143,7 @@ function drawCheck(page: PdfPage, x: number, y: number, checked: boolean, scale 
 }
 
 function drawSelection(page: PdfPage, x: number, y: number, selected: boolean) {
-  if (!selected) return;
-  page.drawCircle({ x, y, size: 2.1, color: rgb(0.05, 0.05, 0.05) });
+  drawCheck(page, x, y, selected, 1.35);
 }
 
 // ─── Helper: draw a scanning code centered in a table cell ───────────────────
