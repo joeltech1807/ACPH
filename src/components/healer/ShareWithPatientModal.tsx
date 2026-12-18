@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
-import { Check, Copy, KeyRound, Link2, MessageCircle, ShieldCheck, X } from 'lucide-react';
-import { recordsApi, type RecordMeta } from '../../api/client';
+import { Check, Copy, History, KeyRound, Link2, MessageCircle, ShieldCheck, X } from 'lucide-react';
+import { recordsApi, type AuditLogEntry, type RecordMeta } from '../../api/client';
 
 interface ShareWithPatientModalProps {
   recordId: string;
   patientName: string;
   patientPhone?: string;
   meta: RecordMeta | null;
+  auditLogs?: AuditLogEntry[];
   onClose: () => void;
   onMetaUpdated: () => void;
 }
@@ -16,10 +17,11 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
   patientName,
   patientPhone = '',
   meta,
+  auditLogs = [],
   onClose,
   onMetaUpdated,
 }) => {
-  const [tab, setTab] = useState<'invite' | 'credentials'>(meta?.hasPatientAccount ? 'credentials' : 'invite');
+  const [tab, setTab] = useState<'invite' | 'credentials' | 'audit'>(meta?.hasPatientAccount ? 'credentials' : 'invite');
   const [invite, setInvite] = useState<{ code: string; expiresAt: string } | null>(null);
   const [copied, setCopied] = useState<'code' | 'link' | null>(null);
   const [busy, setBusy] = useState(false);
@@ -118,6 +120,14 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
             <KeyRound className="h-3.5 w-3.5" />
             Patient Login Credentials
           </button>
+          <button
+            type="button"
+            onClick={() => { setTab('audit'); setError(''); setNotice(''); }}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold ${tab === 'audit' ? 'bg-blue-50 text-blue-800 border border-blue-200' : 'text-slate-600 hover:bg-slate-50'}`}
+          >
+            <History className="h-3.5 w-3.5" />
+            History ({auditLogs.length})
+          </button>
         </div>
 
         {tab === 'invite' ? (
@@ -185,7 +195,7 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
               </>
             )}
           </div>
-        ) : (
+        ) : tab === 'credentials' ? (
           <form onSubmit={handleSaveCredentials} className="space-y-3">
             <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px] text-slate-600">
               <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-700 mt-0.5" />
@@ -211,6 +221,24 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
               {busy ? 'Saving…' : existingAccount ? 'Update Patient Credentials' : 'Create Patient Login'}
             </button>
           </form>
+        ) : (
+          <div className="space-y-2 max-h-72 overflow-y-auto">
+            {auditLogs.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4 text-center">No activity logged yet.</p>
+            ) : (
+              auditLogs.map((log) => (
+                <div key={log.id} className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs flex items-start justify-between gap-2">
+                  <div>
+                    <span className="font-semibold text-slate-800">{log.actor_name || log.actor_role}</span>{' '}
+                    <span className="text-slate-600">({log.actor_role})</span> ·{' '}
+                    <span className="font-mono text-[11px] text-blue-800">{log.action}</span>
+                    {log.details && <span className="text-slate-500"> · {log.details}</span>}
+                  </div>
+                  <span className="shrink-0 text-[10px] text-slate-500">{new Date(log.created_at).toLocaleString()}</span>
+                </div>
+              ))
+            )}
+          </div>
         )}
 
         {notice && <p role="status" className="rounded-md bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-900">{notice}</p>}

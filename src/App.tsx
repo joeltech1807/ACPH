@@ -32,6 +32,7 @@ import {
   ApiError,
   authApi,
   recordsApi,
+  type AuditLogEntry,
   type AuthUser,
   type RecordEnvelope,
   type RecordMeta,
@@ -89,6 +90,7 @@ export function App() {
   const [isLoading, setIsLoading] = useState(true);
   const [activeRecord, setActiveRecord] = useState<HealingRecord | null>(null);
   const [activeMeta, setActiveMeta] = useState<RecordMeta | null>(null);
+  const [activeAuditLogs, setActiveAuditLogs] = useState<AuditLogEntry[]>([]);
   const [isPersistedOnServer, setIsPersistedOnServer] = useState(false);
   const [sharePatientOpen, setSharePatientOpen] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
@@ -248,6 +250,7 @@ export function App() {
       void recordsApi.get(record.id).then((fresh) => {
         setActiveRecord(fresh.record);
         setActiveMeta(fresh.meta);
+        setActiveAuditLogs(fresh.auditLogs ?? []);
       }).catch(() => { /* keep list copy */ });
     }
   };
@@ -491,10 +494,14 @@ export function App() {
         ) : (
           <div>
             <div className="no-print border-b border-slate-200 bg-slate-900 text-white px-4 sm:px-6 py-2">
-              <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 text-xs">
-                <span className="truncate">
-                  <strong>Healer Portal</strong> · {authUser.displayName} (@{authUser.username}) · {records.length} assigned patient(s)
-                </span>
+              <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span><strong>Healer Portal</strong> · {authUser.displayName} (@{authUser.username})</span>
+                  <span className="text-slate-300">Total: <strong>{envelopes.length}</strong></span>
+                  <span className="text-emerald-300">Active Portals: <strong>{envelopes.filter((e) => e.meta.hasPatientAccount).length}</strong></span>
+                  <span className="text-amber-300">Pending Info: <strong>{envelopes.filter((e) => !getRecordProgress(e.record).sections[1].isSubstantiallyComplete).length}</strong></span>
+                  <span className="text-sky-300">Completed: <strong>{envelopes.filter((e) => e.meta.status === 'completed').length}</strong></span>
+                </div>
                 <button
                   type="button"
                   onClick={() => void handleLogout()}
@@ -946,10 +953,12 @@ export function App() {
           patientName={activeRecord.patientSection.patientName}
           patientPhone={activeRecord.patientSection.contactWhatsapp}
           meta={activeMeta}
+          auditLogs={activeAuditLogs}
           onClose={() => setSharePatientOpen(false)}
           onMetaUpdated={() => {
             void recordsApi.get(activeRecord.id).then((fresh) => {
               setActiveMeta(fresh.meta);
+              setActiveAuditLogs(fresh.auditLogs ?? []);
             }).catch(() => {});
           }}
         />

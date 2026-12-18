@@ -172,6 +172,31 @@ try {
   assert.equal(healerView.data.record.continuationSheets[0].entries[11].healingNo, 'H24');
   console.log('5. Patient field-level whitelist & automatic sync to Healer A: PASS');
 
+  // 5b. Attachment sync & RBAC: patient uploads medical_report, blocked from protocol; Healer A downloads; Admin/Healer B blocked
+  const sampleB64 = Buffer.from('%PDF-1.4 sample report').toString('base64');
+  assert.equal((await anon('POST', '/api/records/rec_a_1/attachments', { id: 'att_proto', name: 'p.pdf', mimeType: 'application/pdf', size: 10, category: 'protocol', dataBase64: sampleB64 })).status, 403);
+  assert.equal((await anon('POST', '/api/records/rec_a_1/attachments', { id: 'att_med_1', name: 'lab.pdf', mimeType: 'application/pdf', size: 22, category: 'medical_report', dataBase64: sampleB64 })).status, 201);
+  const attHealer = await healerA('GET', '/api/records/rec_a_1/attachments/att_med_1');
+  assert.equal(attHealer.status, 200);
+  assert.equal(attHealer.data.dataBase64, sampleB64);
+  assert.equal((await admin('GET', '/api/records/rec_a_1/attachments/att_med_1')).status, 404);
+  assert.equal((await healerB('GET', '/api/records/rec_a_1/attachments/att_med_1')).status, 404);
+  // Healer A resets own patient's password -> patient logs in with new password
+  assert.equal((await healerA('POST', '/api/records/rec_a_1/patient-account', { username: 'patient_alpha', password: 'ResetPass#2', active: true })).status, 200);
+  const ptRelogin = makeClient();
+  const relog = await ptRelogin('POST', '/api/auth/login', { username: 'patient_alpha', password: 'ResetPass#2', portalRole: 'patient' });
+  assert.equal(relog.status, 200);
+  assert.equal(relog.data.user.mustChangePassword, true);
+  // Audit log visible to owner
+  const withAudit = await healerA('GET', '/api/records/rec_a_1');
+  assert.ok(Array.isArray(withAudit.data.auditLogs) && withAudit.data.auditLogs.length >= 4);
+  // Expired invitation rejected (generate a new invite for rec_b_1, replace it with a second invite so the first expires)
+  const invB1 = await healerB('POST', '/api/records/rec_b_1/invitations');
+  const invB2 = await healerB('POST', '/api/records/rec_b_1/invitations');
+  assert.equal((await makeClient()('POST', '/api/invitations/verify', { patientName: 'Patient Beta', code: invB1.data.invitation.code })).status, 410);
+  assert.equal((await makeClient()('POST', '/api/invitations/verify', { patientName: 'Patient Beta', code: invB2.data.invitation.code })).status, 200);
+  console.log('5b. Attachments sync + RBAC, healer patient-password reset, audit logs, expired invite rejection: PASS');
+
   // 6. Admin disables Healer B -> login rejected
   assert.equal((await admin('PATCH', `/api/admin/healers/${healerBId}`, { active: false })).status, 200);
   assert.equal((await makeClient()('POST', '/api/auth/login', { username: 'healerB', password: 'HealerPassB#1', portalRole: 'healer' })).status, 403);

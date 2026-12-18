@@ -235,6 +235,16 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
               </button>
             </div>
 
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 space-y-2 text-xs text-indigo-950">
+              <p className="font-bold text-indigo-900">Quick Form &amp; Local AI Guidance</p>
+              <ul className="list-disc pl-4 space-y-1 text-indigo-900/90 leading-relaxed">
+                <li><strong>Voice Dictation &amp; Polish:</strong> Tap inside any text box to open the free, on-device <em>Dictate</em> and <em>Enhance with AI</em> toolbar. Nothing is changed without your approval.</li>
+                <li><strong>Feedback Scale (0–10):</strong> <code>0</code> means no discomfort; <code>10</code> means quite severe. Fill in up to 4 symptoms in the header and rate each healing session.</li>
+                <li><strong>Healer-Only Sections:</strong> Scanning Results (Page 2), Protocol Understanding (Page 5), and Additional Comments (Page 6) are completed by your healer and shown read-only in your PDF preview.</li>
+                <li><strong>Medical Notice:</strong> Local AI helps only with grammar and typing—it does not diagnose conditions, invent symptoms, or advise stopping conventional medical care.</li>
+              </ul>
+            </div>
+
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={() => setTab('preview')} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800">
                 <Eye className="h-4 w-4" /> Preview My Document

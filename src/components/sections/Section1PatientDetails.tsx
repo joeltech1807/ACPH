@@ -5,6 +5,7 @@ import { FileText, Paperclip, Trash2, Upload, Eye } from 'lucide-react';
 import { AttachmentMeta, PatientSectionData } from '../../types/healingRecord';
 import { createId, formatFileSize } from '../../utils/recordFactory';
 import { deleteAttachmentFile, getAttachmentFile, saveAttachmentFile } from '../../db/storage';
+import { recordsApi } from '../../api/client';
 
 interface Section1PatientDetailsProps {
   recordId: string;
@@ -116,11 +117,13 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
     const added: AttachmentMeta[] = [];
     for (const file of Array.from(files)) {
       const id = createId('att');
-      await saveAttachmentFile(recordId, file, id);
+      const mimeType = file.type || 'application/octet-stream';
+      await saveAttachmentFile(recordId, file, id).catch(() => {});
+      await recordsApi.uploadAttachment(recordId, { id, name: file.name, mimeType, size: file.size, category }, file).catch(() => {});
       added.push({
         id,
         name: file.name,
-        mimeType: file.type || 'application/octet-stream',
+        mimeType,
         size: file.size,
         uploadedAt: new Date().toISOString(),
         category,
@@ -133,7 +136,8 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
   };
 
   const handleRemoveAttachment = async (attachmentId: string) => {
-    await deleteAttachmentFile(attachmentId);
+    await deleteAttachmentFile(attachmentId).catch(() => {});
+    await recordsApi.deleteAttachment(recordId, attachmentId).catch(() => {});
     onChange({
       ...data,
       attachments: data.attachments.filter((a) => a.id !== attachmentId),
@@ -141,9 +145,20 @@ export const Section1PatientDetails: React.FC<Section1PatientDetailsProps> = ({
   };
 
   const handlePreviewAttachment = async (att: AttachmentMeta) => {
-    const stored = await getAttachmentFile(att.id);
-    if (!stored) return;
-    const blob = new Blob([stored.data], { type: stored.mimeType });
+    let blob: Blob | null = null;
+    const stored = await getAttachmentFile(att.id).catch(() => undefined);
+    if (stored) {
+      blob = new Blob([stored.data], { type: stored.mimeType });
+    } else {
+      const remote = await recordsApi.getAttachment(recordId, att.id).catch(() => null);
+      if (remote?.dataBase64) {
+        const bin = atob(remote.dataBase64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        blob = new Blob([bytes], { type: remote.mimeType });
+      }
+    }
+    if (!blob) return;
     const url = URL.createObjectURL(blob);
     window.open(url, '_blank', 'noopener,noreferrer');
     setTimeout(() => URL.revokeObjectURL(url), 60000);

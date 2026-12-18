@@ -174,6 +174,10 @@ export const recordsApi = {
       body: JSON.stringify({ ...meta, dataBase64 }),
     });
   },
+  getAttachment: (recordId: string, attId: string) =>
+    api<{ id: string; recordId: string; category: string; name: string; mimeType: string; size: number; dataBase64: string; uploadedAt: string }>(
+      `/api/records/${encodeURIComponent(recordId)}/attachments/${encodeURIComponent(attId)}`,
+    ),
   deleteAttachment: (recordId: string, attId: string) =>
     api(`/api/records/${encodeURIComponent(recordId)}/attachments/${encodeURIComponent(attId)}`, { method: 'DELETE' }),
 };
