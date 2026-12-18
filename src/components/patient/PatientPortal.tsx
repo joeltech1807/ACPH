@@ -9,6 +9,7 @@ import { Section4ContinuationSheets } from '../sections/Section4ContinuationShee
 import { FloatingTextToolbar } from '../FloatingTextToolbar';
 import { AcphLogo } from '../AcphLogo';
 import { LoadingScreen } from '../LoadingScreen';
+import { WellnessBannerAccent } from '../Illustrations';
 
 interface PatientPortalProps {
   user: AuthUser;
@@ -163,9 +164,9 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
   ];
 
   return (
-    <div className="min-h-[100dvh] bg-slate-50 flex flex-col pb-20">
+    <div className="acph-canvas min-h-[100dvh] flex flex-col pb-20">
       <FloatingTextToolbar />
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white safe-x py-2.5" style={{ paddingTop: 'max(0.625rem, env(safe-area-inset-top))' }}>
+      <header className="acph-header-glass sticky top-0 z-30 border-b border-slate-200/80 safe-x py-2.5 shadow-xs" style={{ paddingTop: 'max(0.625rem, env(safe-area-inset-top))' }}>
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2.5">
             <AcphLogo size="sm" />
@@ -233,11 +234,14 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
       <main className="mx-auto w-full max-w-5xl flex-1 safe-x py-4 sm:px-6">
         {tab === 'home' && progress && (
           <div className="space-y-4">
-            <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="acph-card relative overflow-hidden rounded-2xl p-6 space-y-3 acph-enter">
+              <div className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-teal-700 via-emerald-600 to-[#c7a96b]" aria-hidden="true" />
+              <WellnessBannerAccent className="absolute -right-6 -top-2 h-36 w-56 opacity-80" />
+              <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h1 className="text-base font-bold text-slate-900">Welcome, {record.patientSection.patientName || user.displayName}</h1>
-                  <p className="text-xs text-slate-600 mt-0.5">Assigned Healer: <strong>{envelope.meta.ownerDisplayName}</strong></p>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-teal-800/80">Patient Wellness Portal</p>
+                  <h1 className="acph-heading text-lg font-bold text-[#0c1b2e] mt-0.5">Welcome, {record.patientSection.patientName || user.displayName}</h1>
+                  <p className="text-xs text-slate-600 mt-0.5">Assigned Healer: <strong className="text-[#0c1b2e]">{envelope.meta.ownerDisplayName}</strong> · Overall profile completion: <strong className="text-teal-800 tabular-nums">{progress.percent}%</strong></p>
                 </div>
                 <span className={`rounded-full border px-2.5 py-1 text-xs font-semibold uppercase ${envelope.meta.status === 'completed' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>
                   {envelope.meta.status === 'completed' ? 'Completed' : 'Draft'}

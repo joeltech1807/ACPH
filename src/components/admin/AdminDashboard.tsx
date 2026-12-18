@@ -172,34 +172,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   return (
-    <div className="min-h-[100dvh] bg-slate-50 pb-16">
-      <header className="border-b border-slate-200 bg-white sticky top-0 z-30">
+    <div className="acph-canvas min-h-[100dvh] pb-16">
+      <header className="acph-header-glass border-b border-slate-200/80 sticky top-0 z-30 shadow-xs">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3">
           <div className="flex items-center gap-3">
-            <AcphLogo size="sm" />
+            <AcphLogo size="sm" className="ring-1 ring-amber-700/15" />
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-sm font-bold text-slate-900">ACPH Admin Portal</span>
-                <span className="rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[10px] font-bold uppercase text-indigo-800">Admin</span>
+                <span className="acph-heading text-sm font-bold text-[#0c1b2e]">ACPH Admin Portal</span>
+                <span className="rounded-full bg-[#0c1b2e] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-teal-200">Admin</span>
               </div>
               <p className="text-xs text-slate-500">{user.displayName} (@{user.username})</p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            <button type="button" onClick={() => setTab('healers')} className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold ${tab === 'healers' ? 'bg-slate-900 text-white' : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>
+            <button type="button" onClick={() => setTab('healers')} className={`acph-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${tab === 'healers' ? 'bg-[#0c1b2e] text-white shadow-xs' : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}>
               <Stethoscope className="h-3.5 w-3.5" /> Healers ({healers.length})
             </button>
-            <button type="button" onClick={() => setTab('patients')} className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold ${tab === 'patients' ? 'bg-slate-900 text-white' : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>
+            <button type="button" onClick={() => setTab('patients')} className={`acph-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${tab === 'patients' ? 'bg-[#0c1b2e] text-white shadow-xs' : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}>
               <Users className="h-3.5 w-3.5" /> My Patients ({envelopes.length})
             </button>
-            <button type="button" onClick={() => setTab('profile')} className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold ${tab === 'profile' ? 'bg-slate-900 text-white' : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>
+            <button type="button" onClick={() => setTab('profile')} className={`acph-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${tab === 'profile' ? 'bg-[#0c1b2e] text-white shadow-xs' : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}>
               <KeyRound className="h-3.5 w-3.5" /> Profile
             </button>
-            <button type="button" onClick={onOpenSignature} className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+            <button type="button" onClick={onOpenSignature} className="acph-btn inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
               {user.signatureImage ? 'My Signature ✓' : 'Upload Signature'}
             </button>
-            <button type="button" onClick={onLogout} className="inline-flex items-center gap-1.5 rounded-md border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100">
+            <button type="button" onClick={onLogout} className="acph-btn inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100">
               <LogOut className="h-3.5 w-3.5" /> Sign Out
             </button>
           </div>
@@ -234,9 +234,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
           {tab === 'healers' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              <div className="lg:col-span-4 rounded-xl border border-slate-200 bg-white p-5 space-y-4 self-start">
-                <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                  <UserPlus className="h-4 w-4 text-blue-700" /> Create Healer Account
+              <div className="lg:col-span-4 acph-card relative overflow-hidden rounded-2xl p-5 space-y-4 self-start">
+                <div className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-[#0c1b2e] to-teal-700" aria-hidden="true" />
+                <h2 className="acph-heading flex items-center gap-2 text-sm font-bold text-[#0c1b2e]">
+                  <UserPlus className="h-4 w-4 text-teal-700" /> Create Healer Account
                 </h2>
                 <form onSubmit={handleCreateHealer} className="space-y-3">
                   <div>
@@ -259,16 +260,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <label htmlFor="h-phone" className="block text-xs font-semibold text-slate-700 mb-1">Phone (optional)</label>
                     <input id="h-phone" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
                   </div>
-                  <button type="submit" disabled={creating} className="w-full rounded-md bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50">
+                  <button type="submit" disabled={creating} className="acph-btn w-full rounded-xl bg-[#0c1b2e] px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-[#152942] disabled:opacity-50">
                     {creating ? 'Creating…' : 'Create Healer'}
                   </button>
                 </form>
               </div>
 
-              <div className="lg:col-span-8 rounded-xl border border-slate-200 bg-white overflow-hidden">
-                <div className="border-b border-slate-200 bg-slate-50 px-5 py-3 flex items-center justify-between">
-                  <h2 className="text-sm font-bold text-slate-900">Registered Healers</h2>
-                  <span className="text-xs text-slate-500">{healers.filter((h) => h.active).length} active</span>
+              <div className="lg:col-span-8 acph-card rounded-2xl overflow-hidden">
+                <div className="border-b border-slate-200/80 bg-[#fbfaf7] px-5 py-3.5 flex items-center justify-between">
+                  <h2 className="acph-heading text-sm font-bold text-[#0c1b2e]">Registered Healers</h2>
+                  <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 tabular-nums">{healers.filter((h) => h.active).length} active</span>
                 </div>
                 {healersLoading ? (
                   <p className="p-8 text-center text-xs text-slate-500">Loading healers…</p>

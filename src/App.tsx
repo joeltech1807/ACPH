@@ -614,7 +614,7 @@ export function App() {
           />
         ) : (
           <div>
-            <div className="no-print border-b border-slate-200 bg-slate-900 text-white px-4 sm:px-6 py-2">
+            <div className="no-print border-b border-slate-800 bg-[#0c1b2e] text-white px-4 sm:px-6 py-2">
               <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <span className="inline-flex items-center gap-2">
@@ -666,8 +666,8 @@ export function App() {
       )}
 
       {view === 'preview' && activeRecord && (
-        <div className="min-h-[100dvh] bg-slate-100 flex flex-col">
-          <header className="sticky top-0 z-30 border-b border-slate-200 bg-white safe-x py-2.5 flex flex-wrap items-center gap-2 shadow-sm" style={{ paddingTop: 'max(0.625rem, env(safe-area-inset-top))' }}>
+        <div className="acph-canvas min-h-[100dvh] flex flex-col">
+          <header className="acph-header-glass sticky top-0 z-30 border-b border-slate-200/80 safe-x py-2.5 flex flex-wrap items-center gap-2 shadow-xs" style={{ paddingTop: 'max(0.625rem, env(safe-area-inset-top))' }}>
             <button
               type="button"
               onClick={() => setView('editor')}
@@ -712,7 +712,7 @@ export function App() {
             </div>
           </header>
           <div className="flex-1 p-2 sm:p-4 pb-20 flex justify-center overflow-x-auto">
-            <div className="w-full max-w-3xl">
+            <div className="w-full max-w-5xl">
               <PdfPreview
                 record={activeRecord}
                 activePage={previewPage}
@@ -725,10 +725,10 @@ export function App() {
       )}
 
       {view === 'editor' && activeRecord && progress && (
-        <div className="min-h-[100dvh] bg-slate-50 flex flex-col">
+        <div className="acph-canvas min-h-[100dvh] flex flex-col">
           <FloatingTextToolbar />
           {/* Top sticky action bar: full toolbar on wide screens, compact bar + More menu below xl */}
-          <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+          <header className="no-print acph-header-glass sticky top-0 z-30 border-b border-slate-200/80 shadow-xs" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
             <div className="safe-x mx-auto flex w-full max-w-[1600px] flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2 sm:px-6 md:py-2.5">
               <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3 2xl:min-w-[300px]">
                 <button
@@ -889,7 +889,7 @@ export function App() {
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+              <div className="acph-card rounded-2xl p-4 space-y-3">
                 <div>
                   <div className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1">
                     <span>Section Progress</span>
@@ -989,7 +989,7 @@ export function App() {
 
             {/* Main ACPH Document Column */}
             <section className="w-full min-w-0 max-w-5xl mx-auto space-y-3 md:space-y-5 md:col-start-2 md:row-start-1">
-              <div className="rounded-lg border border-slate-200 bg-white p-3 sm:p-6 shadow-xs">
+              <div key={activeSection} className="acph-card acph-enter rounded-2xl p-4 sm:p-6">
                 {activeSection === 1 && (
                   <Section1PatientDetails
                     recordId={activeRecord.id}

@@ -29,7 +29,7 @@ export const Section6AdditionalComments: React.FC<Section6AdditionalCommentsProp
       </div>
 
       {/* Large multiline text area */}
-      <div className="rounded-lg border border-slate-300 bg-white p-4">
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
         <label
           htmlFor="healers-additional-comments"
           className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-2"

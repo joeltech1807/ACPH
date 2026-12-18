@@ -45,6 +45,7 @@ import {
   useContinuousMicrophone,
   type MicrophoneStatus,
 } from '../../hooks/useContinuousMicrophone';
+import { VoiceWaveform } from '../VoiceWaveform';
 
 const MIC_BADGE_STYLE: Record<MicrophoneStatus, string> = {
   off: 'border-slate-300 bg-slate-100 text-slate-600',
@@ -838,7 +839,7 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
   return (
     <section
       aria-label="Guided Feedback Assistant"
-      className="no-print scroll-mb-28 rounded-xl border border-indigo-200 bg-gradient-to-b from-indigo-50/70 to-white p-3.5 sm:p-4 shadow-sm space-y-3"
+      className="no-print acph-card acph-enter scroll-mb-28 rounded-2xl border-indigo-200/80 bg-gradient-to-b from-indigo-50/50 to-white p-3.5 sm:p-4 space-y-3"
     >
       {/* Header & Controls */}
       <div className="flex flex-wrap items-start justify-between gap-2 border-b border-indigo-100 pb-2.5">
@@ -1040,7 +1041,7 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
         className="max-h-48 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2.5 space-y-2 text-xs"
       >
         {(currentSession?.messages ?? []).map((m) => (
-          <div key={m.id} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+          <div key={m.id} className={`acph-bubble-in flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
             <div
               className={`max-w-[90%] rounded-lg px-2.5 py-1.5 leading-relaxed ${
                 m.role === 'user'
@@ -1222,12 +1223,15 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
       )}
 
       {mic.isSessionActive && !mic.isSpeakingTts && (
-        <p className="text-[11px] italic text-emerald-700" role="status" aria-live="polite">
-          {mic.interimTranscript
-            ? `Hearing: “${mic.interimTranscript}”…`
-            : mic.lastTranscript
-              ? `Listening continuously… (Last heard: “${mic.lastTranscript}”)`
-              : 'Listening continuously… speak your answer when ready.'}
+        <p className="inline-flex items-center gap-2 text-[11px] italic text-teal-800" role="status" aria-live="polite">
+          <VoiceWaveform active tone="indigo" />
+          <span>
+            {mic.interimTranscript
+              ? `Hearing: “${mic.interimTranscript}”…`
+              : mic.lastTranscript
+                ? `Listening continuously… (Last heard: “${mic.lastTranscript}”)`
+                : 'Listening continuously… speak your answer when ready.'}
+          </span>
         </p>
       )}
 

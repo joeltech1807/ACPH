@@ -40,7 +40,7 @@ export const Section5ProtocolUnderstanding: React.FC<Section5ProtocolUnderstandi
       {/* Mobile stacked cards vs. Tablet/Desktop three-column table */}
       {isMobile ? (
         <div className="space-y-4">
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs italic text-slate-600 space-y-1 leading-relaxed">
+          <div className="rounded-xl border border-amber-200/80 bg-[#fbfaf7] p-3.5 text-xs italic text-slate-600 space-y-1 leading-relaxed">
             <span className="not-italic font-semibold text-slate-500 block text-[10px] uppercase">
               Instructional Example (Reference Only)
             </span>

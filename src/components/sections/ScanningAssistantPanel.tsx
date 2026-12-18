@@ -42,6 +42,7 @@ import {
   useContinuousMicrophone,
   type MicrophoneStatus,
 } from '../../hooks/useContinuousMicrophone';
+import { VoiceWaveform } from '../VoiceWaveform';
 
 const MIC_BADGE_STYLE: Record<MicrophoneStatus, string> = {
   off: 'border-slate-300 bg-slate-100 text-slate-600',
@@ -426,7 +427,7 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
   return (
     <section
       aria-label="Guided Scanning Assistant"
-      className="no-print rounded-xl border border-blue-200 bg-gradient-to-b from-sky-50/70 to-white p-3.5 sm:p-4 shadow-sm space-y-3"
+      className="no-print acph-card acph-enter rounded-2xl border-teal-200/80 bg-gradient-to-b from-teal-50/50 to-white p-3.5 sm:p-4 space-y-3"
     >
       {/* Top status bar */}
       <div className="flex flex-wrap items-start justify-between gap-2 border-b border-blue-100 pb-2.5">
@@ -531,7 +532,7 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
         {messages.map((m) => (
           <div
             key={m.id}
-            className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
+            className={`acph-bubble-in flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
           >
             <div
               className={`max-w-[90%] rounded-lg px-2.5 py-1.5 leading-relaxed ${
@@ -650,10 +651,13 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
       )}
 
       {mic.isSessionActive && !mic.isSpeakingTts && (
-        <p className="text-[11px] italic text-emerald-700" role="status" aria-live="polite">
-          {mic.interimTranscript
-            ? `Hearing: “${mic.interimTranscript}”…`
-            : 'Listening continuously… speak your answer when ready.'}
+        <p className="inline-flex items-center gap-2 text-[11px] italic text-teal-800" role="status" aria-live="polite">
+          <VoiceWaveform active tone="teal" />
+          <span>
+            {mic.interimTranscript
+              ? `Hearing: “${mic.interimTranscript}”…`
+              : 'Listening continuously… speak your answer when ready.'}
+          </span>
         </p>
       )}
 
