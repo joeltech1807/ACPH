@@ -166,7 +166,7 @@ export const Section6AdditionalComments: React.FC<Section6AdditionalCommentsProp
                 className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
               />
               <p className="text-[11px] text-slate-500">
-                Upload once via <strong>Upload Signature</strong> in the top bar to apply automatically.
+                Upload once via <strong>Upload Signature</strong> in the top bar in home dashboard page to apply automatically.
               </p>
             </div>
           )}
