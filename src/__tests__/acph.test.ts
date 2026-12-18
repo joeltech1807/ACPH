@@ -8,9 +8,12 @@ import {
   SCANNING_OPTIONS,
 } from '../types/healingRecord';
 import {
+  FIXED_FEEDBACK_ROWS,
+  createBlankFeedbackEntry,
   createBlankHealingRecord,
   extractAllHealingNumbers,
   matchesSearchQuery,
+  normalizeHealingRecord,
 } from '../utils/recordFactory';
 // Tests use mock-friendly wrappers that call the real overlay functions
 // but skip the fetch (the template fetch will fail in Node test env — that's expected)
@@ -54,6 +57,36 @@ describe('ACPH Healing Record Schema & Defaults', () => {
       'C – Congested',
       'D – Depleted',
     ]);
+  });
+
+  it('enforces exactly 12 fixed rows and 3 qualitative boxes per feedback sheet without losing legacy data', () => {
+    const rec = createBlankHealingRecord();
+    expect(rec.primaryFeedback.sheetNo).toBe('1');
+    expect(rec.primaryFeedback.entries).toHaveLength(FIXED_FEEDBACK_ROWS);
+    expect(rec.primaryFeedback.qualitativeBoxes).toHaveLength(3);
+    expect(rec.continuationSheets[0].sheetNo).toBe('2');
+    expect(rec.continuationSheets[0].entries).toHaveLength(FIXED_FEEDBACK_ROWS);
+    expect(rec.continuationSheets[0].qualitativeBoxes).toHaveLength(3);
+
+    // Legacy 5-row sheet is padded to 12 while keeping existing entry data
+    const legacyShort = createBlankHealingRecord();
+    legacyShort.primaryFeedback.entries = legacyShort.primaryFeedback.entries.slice(0, 5);
+    legacyShort.primaryFeedback.entries[2].healingNo = 'H-3';
+    const normShort = normalizeHealingRecord(legacyShort);
+    expect(normShort.primaryFeedback.entries).toHaveLength(12);
+    expect(normShort.primaryFeedback.entries[2].healingNo).toBe('H-3');
+
+    // Legacy 14-row sheet preserves non-empty rows 13-14 in a new 12-row continuation sheet
+    const legacyLong = createBlankHealingRecord();
+    const extra13 = { ...createBlankFeedbackEntry(), healingNo: 'H-13' };
+    const extra14 = { ...createBlankFeedbackEntry(), healingNo: 'H-14' };
+    legacyLong.primaryFeedback.entries.push(extra13, extra14);
+    const normLong = normalizeHealingRecord(legacyLong);
+    expect(normLong.primaryFeedback.entries).toHaveLength(12);
+    expect(normLong.continuationSheets.length).toBe(2);
+    expect(normLong.continuationSheets[1].entries).toHaveLength(12);
+    expect(normLong.continuationSheets[1].entries[0].healingNo).toBe('H-13');
+    expect(normLong.continuationSheets[1].entries[1].healingNo).toBe('H-14');
   });
 
   it('searches records by patient name and healing numbers across all sheets', () => {

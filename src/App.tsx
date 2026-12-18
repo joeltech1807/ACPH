@@ -628,7 +628,8 @@ export function App() {
                 {activeSection === 3 && (
                   <FeedbackSheetEditor
                     sheet={activeRecord.primaryFeedback}
-                    pageLabel="ACPH Guidebook – Page 24"
+                    pageLabel="ACPH Guidebook – Page 24 (PDF Page 3)"
+                    subtitleTag="Feedback Sheet 1"
                     onChange={(updated) =>
                       updateActiveRecord((prev) => ({ ...prev, primaryFeedback: updated }))
                     }

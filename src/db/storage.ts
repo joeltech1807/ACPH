@@ -1,5 +1,6 @@
 import { DBSchema, IDBPDatabase, openDB } from 'idb';
 import { HealingRecord } from '../types/healingRecord';
+import { normalizeHealingRecord } from '../utils/recordFactory';
 
 export interface StoredAttachment {
   id: string;
@@ -97,12 +98,15 @@ export async function importWhatsAppContacts(contacts: WhatsAppContact[]): Promi
 export async function listRecords(): Promise<HealingRecord[]> {
   const db = await getDb();
   const records = await db.getAll('records');
-  return records.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return records
+    .map(normalizeHealingRecord)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
 export async function getRecord(id: string): Promise<HealingRecord | undefined> {
   const db = await getDb();
-  return db.get('records', id);
+  const record = await db.get('records', id);
+  return record ? normalizeHealingRecord(record) : undefined;
 }
 
 export async function saveRecord(record: HealingRecord): Promise<HealingRecord> {

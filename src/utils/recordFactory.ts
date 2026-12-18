@@ -56,10 +56,13 @@ export function createBlankFeedbackEntry(): FeedbackRatingEntry {
   };
 }
 
-export function createBlankFeedbackSheet(initialEntryCount = 5): FeedbackSheet {
+/** Exact fixed row count of the Improvement Measurement Table on original ACPH PDF pages 3 & 4. */
+export const FIXED_FEEDBACK_ROWS = 12;
+
+export function createBlankFeedbackSheet(initialEntryCount = FIXED_FEEDBACK_ROWS, sheetNo = ''): FeedbackSheet {
   return {
     id: createId('fb_sheet'),
-    sheetNo: '',
+    sheetNo,
     symptomNames: ['', '', '', ''],
     entries: Array.from({ length: initialEntryCount }, () => createBlankFeedbackEntry()),
     qualitativeBoxes: [
@@ -68,6 +71,80 @@ export function createBlankFeedbackSheet(initialEntryCount = 5): FeedbackSheet {
       { feedback: '', healingNo: '', date: '' },
     ],
   };
+}
+
+function isFeedbackEntryNonEmpty(entry: FeedbackRatingEntry): boolean {
+  return Boolean(
+    entry.healingNo.trim() ||
+    entry.healingDate.trim() ||
+    entry.scales.some((s) => s.trim()),
+  );
+}
+
+/** Ensures a feedback sheet always has exactly 12 fixed rows and 3 qualitative boxes without losing existing data. */
+export function normalizeFeedbackSheet(sheet: FeedbackSheet, defaultSheetNo = ''): FeedbackSheet {
+  const existing = Array.isArray(sheet.entries) ? sheet.entries.slice(0, FIXED_FEEDBACK_ROWS) : [];
+  const entries = existing.length === FIXED_FEEDBACK_ROWS
+    ? existing
+    : [
+        ...existing,
+        ...Array.from({ length: FIXED_FEEDBACK_ROWS - existing.length }, (_, idx) => ({
+          ...createBlankFeedbackEntry(),
+          id: `${sheet.id}_row_${existing.length + idx + 1}`,
+        })),
+      ];
+  const rawBoxes = Array.isArray(sheet.qualitativeBoxes) ? sheet.qualitativeBoxes : [];
+  const qualitativeBoxes: FeedbackSheet['qualitativeBoxes'] = [
+    rawBoxes[0] ?? { feedback: '', healingNo: '', date: '' },
+    rawBoxes[1] ?? { feedback: '', healingNo: '', date: '' },
+    rawBoxes[2] ?? { feedback: '', healingNo: '', date: '' },
+  ];
+  const rawNames = Array.isArray(sheet.symptomNames) ? sheet.symptomNames : [];
+  const symptomNames: [string, string, string, string] = [
+    rawNames[0] ?? '',
+    rawNames[1] ?? '',
+    rawNames[2] ?? '',
+    rawNames[3] ?? '',
+  ];
+  return {
+    ...sheet,
+    sheetNo: sheet.sheetNo || defaultSheetNo,
+    symptomNames,
+    entries,
+    qualitativeBoxes,
+  };
+}
+
+/** Normalizes a loaded HealingRecord so every feedback sheet has exactly 12 rows & 3 boxes; any legacy overflow rows (>12) are preserved in continuation sheets. */
+export function normalizeHealingRecord(record: HealingRecord): HealingRecord {
+  const overflowSheets: FeedbackSheet[] = [];
+  const collectWithOverflow = (sheet: FeedbackSheet, defaultNo: string): FeedbackSheet => {
+    const rawEntries = Array.isArray(sheet.entries) ? sheet.entries : [];
+    if (rawEntries.length > FIXED_FEEDBACK_ROWS) {
+      const extra = rawEntries.slice(FIXED_FEEDBACK_ROWS);
+      for (let i = 0; i < extra.length; i += FIXED_FEEDBACK_ROWS) {
+        const chunk = extra.slice(i, i + FIXED_FEEDBACK_ROWS);
+        if (chunk.some(isFeedbackEntryNonEmpty)) {
+          overflowSheets.push(normalizeFeedbackSheet({
+            ...createBlankFeedbackSheet(FIXED_FEEDBACK_ROWS),
+            symptomNames: [...sheet.symptomNames] as [string, string, string, string],
+            entries: chunk,
+          }));
+        }
+      }
+    }
+    return normalizeFeedbackSheet(sheet, defaultNo);
+  };
+
+  const primaryFeedback = collectWithOverflow(record.primaryFeedback, '1');
+  const rawCont = Array.isArray(record.continuationSheets) && record.continuationSheets.length > 0
+    ? record.continuationSheets
+    : [createBlankFeedbackSheet(FIXED_FEEDBACK_ROWS, '2')];
+  const continuationSheets = [
+    ...rawCont.map((sh, idx) => collectWithOverflow(sh, String(idx + 2))),
+    ...overflowSheets,
+  ];
+  return { ...record, primaryFeedback, continuationSheets };
 }
 
 export function createBlankProtocolRow(): ProtocolRow {
@@ -117,8 +194,8 @@ export function createBlankHealingRecord(): HealingRecord {
       psychotherapyPgNo: '',
     },
     scanningSheets: [createBlankScanningSheet()],
-    primaryFeedback: createBlankFeedbackSheet(5),
-    continuationSheets: [createBlankFeedbackSheet(5)],
+    primaryFeedback: createBlankFeedbackSheet(FIXED_FEEDBACK_ROWS, '1'),
+    continuationSheets: [createBlankFeedbackSheet(FIXED_FEEDBACK_ROWS, '2')],
     protocolRows: Array.from({ length: 5 }, () => createBlankProtocolRow()),
     additionalComments: {
       healersAdditionalComments: '',

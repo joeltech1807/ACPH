@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { FeedbackSheet } from '../../types/healingRecord';
-import { createBlankFeedbackSheet } from '../../utils/recordFactory';
+import { FIXED_FEEDBACK_ROWS, createBlankFeedbackSheet } from '../../utils/recordFactory';
 import { FeedbackSheetEditor } from './FeedbackSheetEditor';
 
 interface Section4ContinuationSheetsProps {
@@ -18,7 +18,7 @@ export const Section4ContinuationSheets: React.FC<Section4ContinuationSheetsProp
   const currentSheet = sheets[safeIdx];
 
   const handleAddSheet = () => {
-    const next = [...sheets, createBlankFeedbackSheet(5)];
+    const next = [...sheets, createBlankFeedbackSheet(FIXED_FEEDBACK_ROWS, String(sheets.length + 2))];
     onChange(next);
     setActiveIdx(next.length - 1);
   };
@@ -51,8 +51,8 @@ export const Section4ContinuationSheets: React.FC<Section4ContinuationSheetsProp
                     : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-100'
                 }`}
               >
-                Continuation Sheet {idx + 1}
-                {s.sheetNo ? ` (Sheet #${s.sheetNo})` : ''}
+                Feedback Sheet {idx + 2}
+                {s.sheetNo && s.sheetNo !== String(idx + 2) ? ` (#${s.sheetNo})` : ''}
               </button>
               {sheets.length > 1 && idx === safeIdx && (
                 <button
@@ -80,8 +80,8 @@ export const Section4ContinuationSheets: React.FC<Section4ContinuationSheetsProp
 
       <FeedbackSheetEditor
         sheet={currentSheet}
-        pageLabel={`ACPH Guidebook – Page 25 (Continuation Sheet ${safeIdx + 1})`}
-        subtitleTag={`Continuation Sheet ${safeIdx + 1}`}
+        pageLabel={`ACPH Guidebook – Page 25 (PDF Page 4${safeIdx > 0 ? ` · Extra Sheet ${safeIdx + 1}` : ''})`}
+        subtitleTag={`Feedback Sheet ${safeIdx + 2}`}
         onChange={handleUpdateCurrent}
       />
     </div>

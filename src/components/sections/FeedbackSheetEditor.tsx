@@ -1,7 +1,6 @@
-import React from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import React, { useMemo } from 'react';
 import { FeedbackRatingEntry, FeedbackSheet } from '../../types/healingRecord';
-import { createBlankFeedbackEntry } from '../../utils/recordFactory';
+import { normalizeFeedbackSheet } from '../../utils/recordFactory';
 import { useIsMobile } from '../../hooks/useMediaQuery';
 
 interface FeedbackSheetEditorProps {
@@ -20,16 +19,18 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
   onChange,
 }) => {
   const isMobile = useIsMobile();
+  const normalized = useMemo(() => normalizeFeedbackSheet(sheet), [sheet]);
+
   const updateSymptomName = (idx: 0 | 1 | 2 | 3, value: string) => {
-    const nextNames = [...sheet.symptomNames] as [string, string, string, string];
+    const nextNames = [...normalized.symptomNames] as [string, string, string, string];
     nextNames[idx] = value;
-    onChange({ ...sheet, symptomNames: nextNames });
+    onChange({ ...normalized, symptomNames: nextNames });
   };
 
   const updateEntry = (entryId: string, updater: (entry: FeedbackRatingEntry) => FeedbackRatingEntry) => {
     onChange({
-      ...sheet,
-      entries: sheet.entries.map((e) => (e.id === entryId ? updater(e) : e)),
+      ...normalized,
+      entries: normalized.entries.map((e) => (e.id === entryId ? updater(e) : e)),
     });
   };
 
@@ -41,29 +42,14 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
     });
   };
 
-  const addEntry = () => {
-    onChange({
-      ...sheet,
-      entries: [...sheet.entries, createBlankFeedbackEntry()],
-    });
-  };
-
-  const deleteEntry = (entryId: string) => {
-    if (sheet.entries.length <= 1) return;
-    onChange({
-      ...sheet,
-      entries: sheet.entries.filter((e) => e.id !== entryId),
-    });
-  };
-
   const updateQualBox = (
     boxIdx: 0 | 1 | 2,
     field: 'feedback' | 'healingNo' | 'date',
     value: string
   ) => {
-    const nextBoxes = [...sheet.qualitativeBoxes] as FeedbackSheet['qualitativeBoxes'];
+    const nextBoxes = [...normalized.qualitativeBoxes] as FeedbackSheet['qualitativeBoxes'];
     nextBoxes[boxIdx] = { ...nextBoxes[boxIdx], [field]: value };
-    onChange({ ...sheet, qualitativeBoxes: nextBoxes });
+    onChange({ ...normalized, qualitativeBoxes: nextBoxes });
   };
 
   return (
@@ -102,8 +88,8 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
           <input
             id={`sheet-no-${sheet.id}`}
             type="text"
-            value={sheet.sheetNo}
-            onChange={(e) => onChange({ ...sheet, sheetNo: e.target.value })}
+            value={normalized.sheetNo}
+            onChange={(e) => onChange({ ...normalized, sheetNo: e.target.value })}
             placeholder="e.g. 1"
             className="w-24 rounded border border-slate-300 px-2.5 py-1 text-sm font-medium text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
           />
@@ -130,7 +116,7 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
                     <input
                       id={`symptom-col-${sheet.id}-${idx}`}
                       type="text"
-                      value={sheet.symptomNames[idx]}
+                      value={normalized.symptomNames[idx]}
                       onChange={(e) => updateSymptomName(idx, e.target.value)}
                       placeholder={`Enter symptom ${idx + 1}`}
                       className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
@@ -140,23 +126,12 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
               </div>
             </div>
 
-            {sheet.entries.map((entry, rowIdx) => (
+            {normalized.entries.map((entry, rowIdx) => (
               <div key={entry.id} className="rounded-lg border border-slate-300 bg-white p-3 space-y-3 shadow-xs">
                 <div className="flex items-center justify-between border-b border-slate-200 pb-2">
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-800">
-                    Healing Entry {rowIdx + 1}
+                    Row {rowIdx + 1} of 12
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => deleteEntry(entry.id)}
-                    disabled={sheet.entries.length <= 1}
-                    title="Delete healing entry"
-                    aria-label={`Delete healing entry ${rowIdx + 1}`}
-                    className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-30"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Remove
-                  </button>
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
@@ -193,7 +168,7 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
                   {([0, 1, 2, 3] as const).map((colIdx) => (
                     <div key={colIdx}>
                       <label className="block truncate text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">
-                        {sheet.symptomNames[colIdx]?.trim() || `Symptom ${colIdx + 1}`}
+                        {normalized.symptomNames[colIdx]?.trim() || `Symptom ${colIdx + 1}`}
                       </label>
                       <select
                         value={entry.scales[colIdx]}
@@ -236,7 +211,7 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
                     <input
                       id={`symptom-col-${sheet.id}-${idx}`}
                       type="text"
-                      value={sheet.symptomNames[idx]}
+                      value={normalized.symptomNames[idx]}
                       onChange={(e) => updateSymptomName(idx, e.target.value)}
                       placeholder={`Enter symptom ${idx + 1}`}
                       className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
@@ -246,13 +221,10 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
                     </div>
                   </th>
                 ))}
-                <th className="border border-slate-300 px-2 py-2 text-center font-bold uppercase tracking-wider w-14">
-                  Action
-                </th>
               </tr>
             </thead>
             <tbody>
-              {sheet.entries.map((entry, rowIdx) => (
+              {normalized.entries.map((entry, rowIdx) => (
                 <tr key={entry.id} className="hover:bg-slate-50/70">
                   <td className="border border-slate-300 px-2 py-1.5">
                     <input
@@ -297,32 +269,12 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
                       </select>
                     </td>
                   ))}
-                  <td className="border border-slate-300 px-2 py-1.5 text-center">
-                    <button
-                      type="button"
-                      onClick={() => deleteEntry(entry.id)}
-                      disabled={sheet.entries.length <= 1}
-                      title="Delete healing entry"
-                      className="rounded p-1 text-red-600 hover:bg-red-50 disabled:opacity-30 disabled:hover:bg-transparent"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
         )}
-
-        <button
-          type="button"
-          onClick={addEntry}
-          className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Add Healing Entry
-        </button>
       </div>
 
       {/* Qualitative Feedback */}
@@ -349,7 +301,7 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
                 <textarea
                   id={`qual-feedback-${sheet.id}-${boxIdx}`}
                   rows={5}
-                  value={sheet.qualitativeBoxes[boxIdx].feedback}
+                  value={normalized.qualitativeBoxes[boxIdx].feedback}
                   onChange={(e) => updateQualBox(boxIdx, 'feedback', e.target.value)}
                   placeholder="Record patient's qualitative feedback..."
                   className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
@@ -365,7 +317,7 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
                     <input
                       id={`qual-hno-${sheet.id}-${boxIdx}`}
                       type="text"
-                      value={sheet.qualitativeBoxes[boxIdx].healingNo}
+                      value={normalized.qualitativeBoxes[boxIdx].healingNo}
                       onChange={(e) => updateQualBox(boxIdx, 'healingNo', e.target.value)}
                       placeholder="e.g. 2"
                       className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
@@ -381,7 +333,7 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
                     <input
                       id={`qual-date-${sheet.id}-${boxIdx}`}
                       type="date"
-                      value={sheet.qualitativeBoxes[boxIdx].date}
+                      value={normalized.qualitativeBoxes[boxIdx].date}
                       onChange={(e) => updateQualBox(boxIdx, 'date', e.target.value)}
                       className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
                     />
@@ -404,7 +356,7 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
                 <textarea
                   id={`qual-feedback-${sheet.id}-2`}
                   rows={12}
-                  value={sheet.qualitativeBoxes[2].feedback}
+                  value={normalized.qualitativeBoxes[2].feedback}
                   onChange={(e) => updateQualBox(2, 'feedback', e.target.value)}
                   placeholder="Record detailed qualitative feedback from the patient..."
                   className="w-full flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
@@ -427,7 +379,7 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
                   <input
                     id={`qual-hno-${sheet.id}-2`}
                     type="text"
-                    value={sheet.qualitativeBoxes[2].healingNo}
+                    value={normalized.qualitativeBoxes[2].healingNo}
                     onChange={(e) => updateQualBox(2, 'healingNo', e.target.value)}
                     placeholder="e.g. 4"
                     className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
@@ -443,7 +395,7 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
                   <input
                     id={`qual-date-${sheet.id}-2`}
                     type="date"
-                    value={sheet.qualitativeBoxes[2].date}
+                    value={normalized.qualitativeBoxes[2].date}
                     onChange={(e) => updateQualBox(2, 'date', e.target.value)}
                     className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
                   />
