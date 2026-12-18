@@ -41,6 +41,11 @@ export function sendJson(res, status, body, extraHeaders = {}) {
 }
 
 async function readJson(req, limit = MAX_JSON_BYTES) {
+  if (req.body !== undefined) {
+    if (typeof req.body === 'string') return req.body ? JSON.parse(req.body) : {};
+    if (Buffer.isBuffer(req.body)) return req.body.length ? JSON.parse(req.body.toString('utf8')) : {};
+    if (req.body && typeof req.body === 'object') return req.body;
+  }
   const chunks = [];
   let total = 0;
   for await (const chunk of req) {
@@ -170,7 +175,16 @@ export function createApiHandler(db) {
         const portalRole = String(body.portalRole ?? '').trim().toLowerCase();
         if (!username || !password) return sendJson(res, 400, { error: 'Username and password are required.' });
         const user = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
-        if (!user || !verifyPassword(password, user.password_hash)) {
+        if (!user) {
+          const totalUsers = db.prepare('SELECT COUNT(*) AS cnt FROM users').get().cnt;
+          if (totalUsers === 0) {
+            return sendJson(res, 503, {
+              error: 'No Admin account is provisioned yet. Set INITIAL_ADMIN_USERNAME and INITIAL_ADMIN_PASSWORD in your Vercel/server environment variables and redeploy.',
+            });
+          }
+          return sendJson(res, 401, { error: 'Invalid username or password.' });
+        }
+        if (!verifyPassword(password, user.password_hash)) {
           return sendJson(res, 401, { error: 'Invalid username or password.' });
         }
         if (!user.active) {
