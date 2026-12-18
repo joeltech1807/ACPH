@@ -5,6 +5,7 @@ import {
   ENERGY_OPTIONS_TEXT,
   PREDEFINED_ROW_COUNT,
   computeScanningProgress,
+  dedupeConsecutiveWords,
   findFirstIncompleteStep,
   getNextStep,
   getPreviousStep,
@@ -84,5 +85,14 @@ describe('scanningAssistantEngine', () => {
     expect(prog.rowFilled).toBe(3);
     expect(prog.completedRows).toBe(0);
     expect(findFirstIncompleteStep(sheet)).toEqual({ kind: 'field', rowIdx: 0, fieldIdx: 1 });
+  });
+
+  it('deduplicates repeated words from a single speech utterance without breaking normal phrases', () => {
+    expect(dedupeConsecutiveWords('Normal, Normal, Normal')).toBe('Normal');
+    expect(dedupeConsecutiveWords('Congested congested')).toBe('Congested');
+    expect(dedupeConsecutiveWords('under active, under active')).toBe('under active');
+    expect(dedupeConsecutiveWords('What are the energy level options?')).toBe('What are the energy level options?');
+    expect(parseScanningResponse('Normal, Normal, Normal', { kind: 'field', rowIdx: 0, fieldIdx: 0 }))
+      .toEqual({ type: 'value', code: 'N', label: 'Normal' });
   });
 });

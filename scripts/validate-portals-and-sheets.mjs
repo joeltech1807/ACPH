@@ -391,6 +391,44 @@ try {
   await scanInput.press('Enter');
   await page.getByText(/Underactivated is an Activation Level option/i).waitFor();
   assert.equal(await page.getByLabel('Sex Energy Level Before Healing', { exact: true }).inputValue(), '');
+  // Simulate duplicate SpeechRecognition events (interim + 3x duplicate final) -> must commit ONLY ONCE, then accept "Normal" on 3 separate sessions
+  await page.evaluate(() => {
+    const instances = [];
+    window.__mockRecs = instances;
+    const MockRec = class {
+      constructor() { instances.push(this); }
+      start() {}
+      stop() { this.onend?.(); }
+      abort() { this.onend?.(); }
+    };
+    Object.defineProperty(window, 'SpeechRecognition', { value: MockRec, configurable: true, writable: true });
+    Object.defineProperty(window, 'webkitSpeechRecognition', { value: MockRec, configurable: true, writable: true });
+  });
+  await page.getByRole('button', { name: /Speak answer/i }).click();
+  await page.evaluate(() => {
+    const rec = window.__mockRecs.at(-1);
+    if (!rec) throw new Error('Expected SpeechRecognition instance on click');
+    // Interim only -> must not commit
+    rec.onresult?.({ resultIndex: 0, results: [{ isFinal: false, length: 1, 0: { transcript: 'Norm' } }] });
+    // Duplicate final events for same utterance -> must commit only once
+    const finalEv = { resultIndex: 0, results: [{ isFinal: true, length: 1, 0: { transcript: 'Normal, Normal, Normal' } }] };
+    rec.onresult?.(finalEv);
+    rec.onresult?.(finalEv);
+    rec.onresult?.(finalEv);
+  });
+  assert.equal(await page.getByLabel('Sex Energy Level Before Healing', { exact: true }).inputValue(), 'N');
+  assert.equal(await page.getByLabel('Sex Energy Level After Healing', { exact: true }).inputValue(), '');
+  // Legitimately say "Normal" on the next two separate questions -> both accepted independently
+  for (let i = 0; i < 2; i++) {
+    await page.getByRole('button', { name: /Speak answer/i }).click();
+    await page.evaluate(() => {
+      const rec = window.__mockRecs.at(-1);
+      rec.onresult?.({ resultIndex: 0, results: [{ isFinal: true, length: 1, 0: { transcript: 'Normal' } }] });
+    });
+  }
+  assert.equal(await page.getByLabel('Sex Energy Level After Healing', { exact: true }).inputValue(), 'N');
+  assert.equal(await page.getByLabel('Sex Activation Level Before Healing', { exact: true }).inputValue(), 'N');
+  assert.equal(await page.getByLabel('Sex Activation Level After Healing', { exact: true }).inputValue(), '');
   await page.getByRole('button', { name: /Stop Scanning/i }).click();
   const checkScanOptions = async () => {
     const energyVals = await page.getByLabel('Basic Energy Level Before Healing', { exact: true }).locator('option').evaluateAll((els) => els.map((e) => e.value));

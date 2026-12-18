@@ -24,6 +24,7 @@ import {
   SCAN_FIELDS,
   SCAN_FIELD_LABELS,
   computeScanningProgress,
+  dedupeConsecutiveWords,
   findFirstIncompleteStep,
   getNextStep,
   getPreviousStep,
@@ -94,12 +95,18 @@ export function hasSavedScanningPosition(sheetId: string): boolean {
   }
 }
 
+interface SpeechRecognitionResultLike {
+  readonly isFinal?: boolean;
+  readonly length: number;
+  readonly [index: number]: { readonly transcript: string };
+}
+
 type SpeechRecognitionCtor = new () => {
   lang: string;
   interimResults: boolean;
   maxAlternatives: number;
   continuous: boolean;
-  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onresult: ((ev: { resultIndex?: number; results: ArrayLike<SpeechRecognitionResultLike> }) => void) | null;
   onerror: ((ev: { error: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;
@@ -123,7 +130,10 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
   const msgIdRef = useRef(1);
   const nextId = () => msgIdRef.current++;
   const recognitionRef = useRef<InstanceType<SpeechRecognitionCtor> | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const sessionIdRef = useRef(0);
+  const committedSegmentsRef = useRef<Set<string>>(new Set());
+  const processingLockRef = useRef(false);
+  const messagesBoxRef = useRef<HTMLDivElement | null>(null);
   const sheetRef = useRef(sheet);
   sheetRef.current = sheet;
 
@@ -131,8 +141,11 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
     const saved = loadPersistedStep(sheet);
     return saved?.step ?? findFirstIncompleteStep(sheet);
   });
+  const stepRef = useRef<ScanStep>(step);
+  stepRef.current = step;
   const [paused, setPaused] = useState<boolean>(() => Boolean(loadPersistedStep(sheet)?.paused));
   const [input, setInput] = useState('');
+  const [interimTranscript, setInterimTranscript] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
     const saved = loadPersistedStep(sheet);
     const initial = saved?.step ?? findFirstIncompleteStep(sheet);
@@ -159,13 +172,21 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
   }, [voiceEnabled]);
 
   const stopListening = useCallback(() => {
-    try {
-      recognitionRef.current?.stop();
-    } catch {
-      // Ignore
-    }
+    sessionIdRef.current += 1;
+    const rec = recognitionRef.current;
     recognitionRef.current = null;
+    if (rec) {
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+      try {
+        rec.abort();
+      } catch {
+        try { rec.stop(); } catch { /* ignore */ }
+      }
+    }
     setListening(false);
+    setInterimTranscript('');
   }, []);
 
   // Switch independent session whenever the active scanning sheet changes
@@ -219,7 +240,8 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
   }, [activeRow?.id, paused, onActiveRowChange]);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    const el = messagesBoxRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
   }, [messages]);
 
   const appendMessages = useCallback((...items: Array<Omit<ChatMessage, 'id'>>) => {
@@ -230,6 +252,7 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
   const progress = useMemo(() => computeScanningProgress(sheet, activeRowIdx), [sheet, activeRowIdx]);
 
   const moveToStep = useCallback((next: ScanStep, promptText: string, userEcho?: string, warning?: string) => {
+    stepRef.current = next;
     setStep(next);
     const batch: Array<Omit<ChatMessage, 'id'>> = [];
     if (userEcho) batch.push({ role: 'user', text: userEcho });
@@ -290,133 +313,179 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
   }, [appendMessages, speak, stopListening]);
 
   const handleSubmit = useCallback((rawText: string) => {
-    const text = rawText.trim();
+    if (processingLockRef.current) return;
+    const text = dedupeConsecutiveWords(rawText);
     if (!text) return;
-    setInput('');
-    setMicNote('');
-    if (paused) setPaused(false);
-    const s = sheetRef.current;
-    const parsed = parseScanningResponse(text, step);
+    processingLockRef.current = true;
+    try {
+      setInput('');
+      setInterimTranscript('');
+      setMicNote('');
+      if (paused) setPaused(false);
+      const s = sheetRef.current;
+      const curStep = stepRef.current;
+      const parsed = parseScanningResponse(text, curStep);
 
-    if (parsed.type === 'explain_options') {
-      const q = getStepQuestion(s, step);
-      const reply = `${parsed.message} ${q}`;
-      appendMessages({ role: 'user', text }, { role: 'assistant', text: reply });
-      speak(reply);
-      return;
-    }
-    if (parsed.type === 'repeat') {
-      handleRepeat();
-      return;
-    }
-    if (parsed.type === 'previous') {
-      handlePrevious();
-      return;
-    }
-    if (parsed.type === 'skip') {
-      handleSkip(text);
-      return;
-    }
-    if (parsed.type === 'pause') {
-      stopListening();
-      setPaused(true);
-      appendMessages({ role: 'user', text }, { role: 'assistant', text: 'Scanning paused. Click Resume whenever you are ready.' });
-      return;
-    }
-    if (parsed.type === 'stop') {
-      stopListening();
-      onClose();
-      return;
-    }
-    if (parsed.type === 'wrong_category' || parsed.type === 'unclear') {
-      appendMessages({ role: 'user', text }, { role: 'warning', text: parsed.message });
-      speak(parsed.message);
-      return;
-    }
-    if (parsed.type === 'organ_decision' && step.kind === 'organ_prompt') {
-      if (parsed.add) {
-        const next: ScanStep = { kind: 'organ_name', organIdx: step.organIdx };
-        moveToStep(next, getStepQuestion(s, next), text);
-      } else {
-        const next: ScanStep = { kind: 'done' };
-        moveToStep(next, getStepQuestion(s, next), text);
+      if (parsed.type === 'explain_options') {
+        const q = getStepQuestion(s, curStep);
+        const reply = `${parsed.message} ${q}`;
+        appendMessages({ role: 'user', text }, { role: 'assistant', text: reply });
+        speak(reply);
+        return;
       }
-      return;
-    }
-    if (parsed.type === 'organ_name' && step.kind === 'organ_name') {
-      const rowIdx = PREDEFINED_ROW_COUNT + step.organIdx;
-      const targetRow = s.rows[rowIdx];
-      if (targetRow) {
-        onUpdateRow(targetRow.id, 'name', parsed.name);
+      if (parsed.type === 'repeat') {
+        handleRepeat();
+        return;
+      }
+      if (parsed.type === 'previous') {
+        handlePrevious();
+        return;
+      }
+      if (parsed.type === 'skip') {
+        handleSkip(text);
+        return;
+      }
+      if (parsed.type === 'pause') {
+        stopListening();
+        setPaused(true);
+        appendMessages({ role: 'user', text }, { role: 'assistant', text: 'Scanning paused. Click Resume whenever you are ready.' });
+        return;
+      }
+      if (parsed.type === 'stop') {
+        stopListening();
+        onClose();
+        return;
+      }
+      if (parsed.type === 'wrong_category' || parsed.type === 'unclear') {
+        appendMessages({ role: 'user', text }, { role: 'warning', text: parsed.message });
+        speak(parsed.message);
+        return;
+      }
+      if (parsed.type === 'organ_decision' && curStep.kind === 'organ_prompt') {
+        if (parsed.add) {
+          const next: ScanStep = { kind: 'organ_name', organIdx: curStep.organIdx };
+          moveToStep(next, getStepQuestion(s, next), text);
+        } else {
+          const next: ScanStep = { kind: 'done' };
+          moveToStep(next, getStepQuestion(s, next), text);
+        }
+        return;
+      }
+      if (parsed.type === 'organ_name' && curStep.kind === 'organ_name') {
+        const rowIdx = PREDEFINED_ROW_COUNT + curStep.organIdx;
+        const targetRow = s.rows[rowIdx];
+        if (targetRow) {
+          onUpdateRow(targetRow.id, 'name', parsed.name);
+          const virtualSheet: ScanningSheet = {
+            ...s,
+            rows: s.rows.map((r, i) => (i === rowIdx ? { ...r, name: parsed.name } : r)),
+          };
+          const next: ScanStep = { kind: 'field', rowIdx, fieldIdx: 0 };
+          moveToStep(next, getStepQuestion(virtualSheet, next), parsed.name);
+        }
+        return;
+      }
+      if (parsed.type === 'value' && curStep.kind === 'field') {
+        const targetRow = s.rows[curStep.rowIdx];
+        const fieldKey = SCAN_FIELDS[curStep.fieldIdx];
+        if (!targetRow || !fieldKey) return;
+        onUpdateRow(targetRow.id, fieldKey, parsed.code);
         const virtualSheet: ScanningSheet = {
           ...s,
-          rows: s.rows.map((r, i) => (i === rowIdx ? { ...r, name: parsed.name } : r)),
+          rows: s.rows.map((r, i) => (i === curStep.rowIdx ? { ...r, [fieldKey]: parsed.code } : r)),
         };
-        const next: ScanStep = { kind: 'field', rowIdx, fieldIdx: 0 };
-        moveToStep(next, getStepQuestion(virtualSheet, next), parsed.name);
+        const next = getNextStep(virtualSheet, curStep);
+        const sameRow = next.kind === 'field' && next.rowIdx === curStep.rowIdx;
+        const completedName = !sameRow ? getRowDisplayName(virtualSheet.rows[curStep.rowIdx], curStep.rowIdx) : undefined;
+        const nextQ = getStepQuestion(virtualSheet, next, { transitionFrom: completedName });
+        const reply = sameRow ? `Good. ${nextQ}` : nextQ;
+        moveToStep(next, reply, `${parsed.label} (${parsed.code})`);
       }
-      return;
+    } finally {
+      queueMicrotask(() => {
+        processingLockRef.current = false;
+      });
     }
-    if (parsed.type === 'value' && step.kind === 'field') {
-      const targetRow = s.rows[step.rowIdx];
-      const fieldKey = SCAN_FIELDS[step.fieldIdx];
-      if (!targetRow || !fieldKey) return;
-      onUpdateRow(targetRow.id, fieldKey, parsed.code);
-      const virtualSheet: ScanningSheet = {
-        ...s,
-        rows: s.rows.map((r, i) => (i === step.rowIdx ? { ...r, [fieldKey]: parsed.code } : r)),
-      };
-      const next = getNextStep(virtualSheet, step);
-      const sameRow = next.kind === 'field' && next.rowIdx === step.rowIdx;
-      const completedName = !sameRow ? getRowDisplayName(virtualSheet.rows[step.rowIdx], step.rowIdx) : undefined;
-      const nextQ = getStepQuestion(virtualSheet, next, { transitionFrom: completedName });
-      const reply = sameRow ? `Good. ${nextQ}` : nextQ;
-      moveToStep(next, reply, `${parsed.label} (${parsed.code})`);
-    }
-  }, [paused, step, appendMessages, speak, handleRepeat, handlePrevious, handleSkip, stopListening, onClose, moveToStep, onUpdateRow]);
+  }, [paused, appendMessages, speak, handleRepeat, handlePrevious, handleSkip, stopListening, onClose, moveToStep, onUpdateRow]);
 
   const handleSubmitRef = useRef(handleSubmit);
   handleSubmitRef.current = handleSubmit;
 
   const toggleMic = () => {
-    if (listening) {
+    if (listening || recognitionRef.current) {
       stopListening();
       return;
     }
+    if (processingLockRef.current) return;
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
       setMicNote('Voice input is not supported in this browser. Tap the text box to use Whisper Dictate.');
       return;
     }
     setMicNote('');
+    setInterimTranscript('');
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
+    const mySessionId = ++sessionIdRef.current;
+    let sessionCommitted = false;
+    // Keep committed-segment set bounded
+    if (committedSegmentsRef.current.size > 200) {
+      committedSegmentsRef.current.clear();
+    }
     const rec = new Ctor();
     rec.lang = 'en-IN';
-    rec.interimResults = false;
+    rec.interimResults = true;
     rec.maxAlternatives = 1;
     rec.continuous = false;
     rec.onresult = (ev) => {
-      const transcript = ev.results?.[0]?.[0]?.transcript?.trim() ?? '';
-      if (transcript) handleSubmitRef.current(transcript);
+      if (sessionIdRef.current !== mySessionId || sessionCommitted) return;
+      const startIdx = typeof ev.resultIndex === 'number' && ev.resultIndex >= 0 ? ev.resultIndex : 0;
+      let interim = '';
+      let finalText = '';
+      let finalIdx = -1;
+      for (let i = startIdx; i < ev.results.length; i++) {
+        const res = ev.results[i];
+        const part = res?.[0]?.transcript?.trim() ?? '';
+        if (!part) continue;
+        if (res.isFinal) {
+          finalText = finalText ? `${finalText} ${part}` : part;
+          finalIdx = i;
+        } else {
+          interim = interim ? `${interim} ${part}` : part;
+        }
+      }
+      if (finalText && finalIdx >= 0) {
+        const segKey = `${mySessionId}:${finalIdx}`;
+        if (committedSegmentsRef.current.has(segKey)) return;
+        committedSegmentsRef.current.add(segKey);
+        sessionCommitted = true;
+        // Stop and detach immediately so duplicate/trailing onresult events for this utterance cannot fire
+        stopListening();
+        handleSubmitRef.current(finalText);
+      } else {
+        setInterimTranscript(interim);
+      }
     };
     rec.onerror = (ev) => {
+      if (sessionIdRef.current !== mySessionId) return;
       if (ev.error !== 'aborted' && ev.error !== 'no-speech') {
         setMicNote(`Microphone error: ${ev.error}. You can type or tap a quick option below.`);
       }
-      setListening(false);
+      stopListening();
     };
     rec.onend = () => {
-      setListening(false);
+      if (sessionIdRef.current !== mySessionId) return;
       recognitionRef.current = null;
+      setListening(false);
+      setInterimTranscript('');
     };
     recognitionRef.current = rec;
     setListening(true);
     try {
       rec.start();
     } catch {
-      setListening(false);
+      stopListening();
       setMicNote('Could not start microphone. Check browser permissions.');
     }
   };
@@ -548,7 +617,7 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
       </div>
 
       {/* Compact conversation transcript */}
-      <div className="max-h-40 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2.5 space-y-2 text-xs">
+      <div ref={messagesBoxRef} className="max-h-40 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2.5 space-y-2 text-xs">
         {messages.map((m) => (
           <div
             key={m.id}
@@ -567,7 +636,6 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
             </div>
           </div>
         ))}
-        <div ref={messagesEndRef} />
       </div>
 
       {/* Quick-select option buttons */}
@@ -603,7 +671,11 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
         >
           <input
             type="text"
+            data-floating-toolbar="ignore"
             value={input}
+            onFocus={() => {
+              if (listening) stopListening();
+            }}
             onChange={(e) => setInput(e.target.value)}
             placeholder={
               step.kind === 'organ_name'
@@ -639,6 +711,12 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
             <span className="hidden sm:inline">Send</span>
           </button>
         </form>
+      )}
+
+      {listening && (
+        <p className="text-[11px] italic text-blue-700" role="status" aria-live="polite">
+          {interimTranscript ? `Hearing: “${interimTranscript}”…` : 'Listening… speak your answer once.'}
+        </p>
       )}
 
       {micNote && <p className="text-[11px] text-amber-800">{micNote}</p>}

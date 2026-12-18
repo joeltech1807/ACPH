@@ -38,6 +38,7 @@ import {
   loadAssistantModel,
   type AssistantModelProgress,
 } from '../utils/assistantModels';
+import { dedupeConsecutiveWords } from '../utils/scanningAssistantEngine';
 import {
   CHAT_MODEL_PROFILES,
   COMBINED_PROFILES,
@@ -424,7 +425,15 @@ export function FloatingTextToolbar() {
         if (!targetEl.isConnected || activeSessionRef.current?.target !== targetEl) return;
         const insertion = insertionRef.current;
         const value = targetEl.value;
-        const fragment = result.text.trim().replace(/\s+/g, ' ');
+        const fragment = dedupeConsecutiveWords(result.text.trim().replace(/\s+/g, ' '));
+        if (!fragment) return;
+        const confirmedTrim = insertion.confirmed.trim().toLowerCase();
+        const fragLower = fragment.toLowerCase();
+        // Avoid appending an identical duplicate trailing chunk inside the same dictation session
+        if (confirmedTrim && (confirmedTrim === fragLower || confirmedTrim.endsWith(` ${fragLower}`))) {
+          setEngineStatus('ready'); setEngineMessage(`Live • ${result.device.toUpperCase()}`);
+          return;
+        }
         const lead = insertion.confirmed ? ' ' : '';
         const next = value.slice(0, insertion.end) + lead + fragment + value.slice(insertion.end);
         syntheticInputRef.current = true;
@@ -466,6 +475,7 @@ export function FloatingTextToolbar() {
   };
 
   const handleDictateClick = async () => {
+    if (recPhaseRef.current !== 'idle') return;
     const active = targetRef.current;
     if (!active) return;
     if (!navigator.mediaDevices?.getUserMedia || !(window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)) {

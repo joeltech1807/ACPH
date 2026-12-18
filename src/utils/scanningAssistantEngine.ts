@@ -236,9 +236,43 @@ export function findFirstIncompleteStep(sheet: ScanningSheet): ScanStep {
   return { kind: 'done' };
 }
 
+/** Collapses consecutive identical 1- or 2-word repetitions produced by buggy speech-recognition engines (e.g. "Normal, Normal, Normal" -> "Normal"). */
+export function dedupeConsecutiveWords(raw: string): string {
+  const cleaned = raw.trim().replace(/\s+/g, ' ');
+  if (!cleaned) return '';
+  const tokens = cleaned.split(' ');
+  const normToken = (t: string) => t.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '');
+
+  // Pass 1: collapse consecutive identical 2-word phrases (e.g. "under active, under active")
+  const pass1: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    if (
+      pass1.length >= 2 &&
+      i + 1 < tokens.length &&
+      normToken(pass1[pass1.length - 2]) === normToken(tokens[i]) &&
+      normToken(pass1[pass1.length - 1]) === normToken(tokens[i + 1]) &&
+      normToken(tokens[i]).length > 0
+    ) {
+      i += 1;
+      continue;
+    }
+    pass1.push(tokens[i]);
+  }
+
+  // Pass 2: collapse consecutive identical single words (e.g. "Normal, Normal, Normal")
+  const pass2: string[] = [];
+  for (const tok of pass1) {
+    const nt = normToken(tok);
+    if (pass2.length > 0 && nt.length > 0 && normToken(pass2[pass2.length - 1]) === nt) {
+      continue;
+    }
+    pass2.push(tok);
+  }
+  return pass2.join(' ').replace(/[,;:\s]+$/, '').trim();
+}
+
 function cleanText(raw: string): string {
-  return raw
-    .trim()
+  return dedupeConsecutiveWords(raw)
     .toLowerCase()
     .replace(/[.,!?;:'"()[\]]+/g, ' ')
     .replace(/\s+/g, ' ')
@@ -258,7 +292,7 @@ const ACTIVATION_PATTERNS: Array<{ code: 'U' | 'O' | 'N'; label: string; regex: 
 ];
 
 export function parseScanningResponse(rawInput: string, step: ScanStep): ParsedResponse {
-  const trimmed = rawInput.trim();
+  const trimmed = dedupeConsecutiveWords(rawInput);
   const norm = cleanText(trimmed);
 
   // 1. Options / help questions (check BEFORE value matching so "what are the activation options?" is never treated as an answer)
