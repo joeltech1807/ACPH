@@ -552,9 +552,57 @@ try {
     window.__mockRecs.at(-1).onresult?.({ resultIndex: 0, results: [{ isFinal: true, length: 1, 0: { transcript: 'Underactivated' } }] });
   });
   assert.equal(await page.getByLabel('Navel Activation Level Before Healing', { exact: true }).inputValue(), 'U');
+
+  // Test Voice-Controlled Organ / Mini Chakra entry (1st row = Liver, 2nd row = Spleen Mini Chakra, 3rd refused)
+  const speakScan = async (word) => {
+    const prev = await page.evaluate(() => window.__mockRecs.length);
+    await waitForNextRec(prev - 1);
+    const cur = await page.evaluate(() => window.__mockRecs.length);
+    await page.evaluate((w) => {
+      window.__mockRecs.at(-1).onresult?.({ resultIndex: 0, results: [{ isFinal: true, length: 1, 0: { transcript: w } }] });
+    }, word);
+    return cur;
+  };
+  await waitForNextRec(recCount + 1);
+  recCount = await speakScan('Add Organ');
+  await scanPanel.getByText(/What is the name of the Organ or Mini Chakra/i).waitFor();
+  await waitForNextRec(recCount);
+  recCount = await speakScan('Liver');
+  await scanPanel.getByText(/Liver added\. Let's record its scanning results/i).waitFor();
+  assert.equal(await page.getByLabel('Organ or Mini Chakra 1 Name').inputValue(), 'Liver');
+  for (const ans of ['Congested', 'Normal', 'Overactivated', 'Normal']) {
+    await waitForNextRec(recCount);
+    recCount = await speakScan(ans);
+  }
+  assert.equal(await page.getByLabel('Liver Energy Level Before Healing', { exact: true }).inputValue(), 'C');
+  assert.equal(await page.getByLabel('Liver Energy Level After Healing', { exact: true }).inputValue(), 'N');
+  assert.equal(await page.getByLabel('Liver Activation Level Before Healing', { exact: true }).inputValue(), 'O');
+  assert.equal(await page.getByLabel('Liver Activation Level After Healing', { exact: true }).inputValue(), 'N');
+  await scanPanel.getByText(/Liver scanning completed successfully/i).waitFor();
+  // Add 2nd organ via "Add Mini Chakra"
+  await waitForNextRec(recCount);
+  recCount = await speakScan('Add Mini Chakra');
+  await waitForNextRec(recCount);
+  recCount = await speakScan('Spleen Mini Chakra');
+  assert.equal(await page.getByLabel('Organ or Mini Chakra 2 Name').inputValue(), 'Spleen Mini Chakra');
+  for (const ans of ['Depleted', 'Normal', 'Underactivated', 'Normal']) {
+    await waitForNextRec(recCount);
+    recCount = await speakScan(ans);
+  }
+  assert.equal(await page.getByLabel('Spleen Mini Chakra Energy Level Before Healing', { exact: true }).inputValue(), 'D');
+  assert.equal(await page.getByLabel('Spleen Mini Chakra Activation Level Before Healing', { exact: true }).inputValue(), 'U');
+  // Attempting a 3rd organ (after stepping back so input is visible) must be refused without overwriting either row
+  await scanPanel.getByRole('button', { name: /Previous Question/i }).click();
+  await scanInput.fill('Add Organ');
+  await scanInput.press('Enter');
+  await scanPanel.getByText(/Both available Organ \/ Mini Chakra rows have already been used/i).waitFor();
+  assert.equal(await page.getByLabel('Organ or Mini Chakra 1 Name').inputValue(), 'Liver');
+  assert.equal(await page.getByLabel('Organ or Mini Chakra 2 Name').inputValue(), 'Spleen Mini Chakra');
+  assert.equal(await page.locator('input[aria-label^="Organ or Mini Chakra "]').count(), 2);
+
   await scanPanel.getByRole('button', { name: /Stop Scanning/i }).click();
   assert.equal(await page.evaluate(() => window.__trackStops), 2);
-  console.log('7a-scan-mic. Page 2 Continuous Microphone (1-click, 5+ answers, TTS echo pause, auto-recovery, stop/resume): PASS');
+  console.log('7a-scan-mic. Page 2 Continuous Mic + Voice Organ/Mini Chakra Entry (1st, 2nd, 3rd refused): PASS');
   const checkScanOptions = async () => {
     const energyVals = await page.getByLabel('Basic Energy Level Before Healing', { exact: true }).locator('option').evaluateAll((els) => els.map((e) => e.value));
     const actVals = await page.getByLabel('Basic Activation Level Before Healing', { exact: true }).locator('option').evaluateAll((els) => els.map((e) => e.value));

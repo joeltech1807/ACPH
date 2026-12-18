@@ -34,6 +34,7 @@ export type ScanStep =
 
 export type ParsedResponse =
   | { type: 'value'; code: Exclude<ScanningCode, ''>; label: string }
+  | { type: 'add_organ' }
   | { type: 'organ_decision'; add: boolean }
   | { type: 'organ_name'; name: string }
   | { type: 'explain_options'; message: string }
@@ -43,6 +44,8 @@ export type ParsedResponse =
   | { type: 'repeat' }
   | { type: 'previous' }
   | { type: 'pause' }
+  | { type: 'resume' }
+  | { type: 'stop_mic' }
   | { type: 'stop' };
 
 export const ENERGY_OPTIONS_TEXT = 'The available options are Congested, Depleted and Normal.';
@@ -106,19 +109,30 @@ export function getStepFieldKey(step: ScanStep): ScanFieldKey | null {
   return SCAN_FIELDS[step.fieldIdx] ?? null;
 }
 
-export function getStepQuestion(sheet: ScanningSheet, step: ScanStep, { isFirstStart = false, transitionFrom }: { isFirstStart?: boolean; transitionFrom?: string } = {}): string {
+/** Returns the index (0 or 1) of the first unoccupied Organ / Mini Chakra row, or null if both are used. */
+export function findFirstBlankOrganIdx(sheet: ScanningSheet): 0 | 1 | null {
+  for (const organIdx of [0, 1] as const) {
+    const row = sheet.rows[PREDEFINED_ROW_COUNT + organIdx];
+    if (row && !row.name.trim()) return organIdx;
+  }
+  return null;
+}
+
+export function getStepQuestion(sheet: ScanningSheet, step: ScanStep, { isFirstStart = false, transitionFrom, isOrganTransition = false }: { isFirstStart?: boolean; transitionFrom?: string; isOrganTransition?: boolean } = {}): string {
+  const completionPrefix = transitionFrom
+    ? (isOrganTransition ? `${transitionFrom} scanning completed successfully. ` : `${transitionFrom} completed. `)
+    : '';
   if (step.kind === 'done') {
     const prog = computeScanningProgress(sheet, null);
-    return `Scanning sheet completed. ${prog.completedRows} of ${prog.totalRows} rows are fully completed. You can close the assistant or manually edit any dropdown.`;
+    return `${completionPrefix}Scanning sheet completed. ${prog.completedRows} of ${prog.totalRows} rows are fully completed. You can close the assistant or manually edit any dropdown.`;
   }
   if (step.kind === 'organ_prompt') {
-    const prefix = transitionFrom ? `${transitionFrom} completed. ` : '';
     return step.organIdx === 0
-      ? `${prefix}Would you like to add any Organs or Mini Chakras for scanning?`
-      : `${prefix}Would you like to add another Organ or Mini Chakra?`;
+      ? `${completionPrefix}Would you like to add an Organ or Mini Chakra for scanning?`
+      : `${completionPrefix}Would you like to add another Organ or Mini Chakra?`;
   }
   if (step.kind === 'organ_name') {
-    return 'Enter the name of the Organ or Mini Chakra.';
+    return 'What is the name of the Organ or Mini Chakra?';
   }
   const row = sheet.rows[step.rowIdx];
   const name = getRowDisplayName(row, step.rowIdx);
@@ -128,20 +142,20 @@ export function getStepQuestion(sheet: ScanningSheet, step: ScanStep, { isFirstS
       return `Let's start with the ${name}. What is its Energy Level Before Healing? The options are Congested, Depleted or Normal.`;
     }
     if (row?.category === 'organ_mini') {
-      return `What is the Energy Level Before Healing for ${name}? The options are Congested, Depleted or Normal.`;
+      return `What is the Energy Level Before Healing for ${name}? Congested, Depleted or Normal?`;
     }
     if (transitionFrom) {
-      return `${transitionFrom} completed. Let's move to the ${name}. What is its Energy Level Before Healing? The options are Congested, Depleted or Normal.`;
+      return `${completionPrefix}Let's move to the ${name}. What is its Energy Level Before Healing? The options are Congested, Depleted or Normal.`;
     }
     return `What is the ${name}'s Energy Level Before Healing? The options are Congested, Depleted or Normal.`;
   }
   if (field === 'energyAfter') {
-    return 'Energy Level After Healing?';
+    return 'What is the Energy Level After Healing?';
   }
   if (field === 'activationBefore') {
-    return 'Activation Level Before Healing? The options are Underactivated, Overactivated or Normal.';
+    return 'What is the Activation Level Before Healing? Underactivated, Overactivated or Normal?';
   }
-  return 'Activation Level After Healing?';
+  return 'What is the Activation Level After Healing?';
 }
 
 export function getNextStep(sheet: ScanningSheet, current: ScanStep): ScanStep {
@@ -319,25 +333,44 @@ export function parseScanningResponse(rawInput: string, step: ScanStep): ParsedR
   if (/^(?:repeat|repeat question|say again|again|pardon)$/.test(norm)) return { type: 'repeat' };
   if (/^(?:back|previous|previous question|go back)$/.test(norm)) return { type: 'previous' };
   if (/^(?:pause|wait|hold on)$/.test(norm)) return { type: 'pause' };
-  if (/^(?:stop|stop scanning|exit|close|quit)$/.test(norm)) return { type: 'stop' };
+  if (/^(?:resume|continue)$/.test(norm)) return { type: 'resume' };
+  if (/^(?:stop|stop recording|stop microphone|stop mic|stop listening)$/.test(norm)) return { type: 'stop_mic' };
+  if (/^(?:stop scanning|exit|close|quit)$/.test(norm)) return { type: 'stop' };
+
+  // 2b. Global "Add Organ" / "Add Mini Chakra" command (must NOT be treated as a scanning value)
+  if (
+    step.kind !== 'organ_name' &&
+    /^(?:yes\s+)?(?:please\s+)?add(?:\s+(?:an|a|one|another|new))?\s*(?:organ|organs|mini\s*chakra|mini\s*chakras|organ\s+or\s+mini\s*chakra|one)$/.test(norm)
+  ) {
+    return { type: 'add_organ' };
+  }
 
   // 3. Organ prompt (Yes / No)
   if (step.kind === 'organ_prompt') {
     if (/^(?:yes|yeah|yep|yup|sure|add|add organ|yes add.*)$/.test(norm)) {
       return { type: 'organ_decision', add: true };
     }
-    if (/^(?:no|nope|nah|none|done|finish|no skip.*)$/.test(norm)) {
+    if (/^(?:no|nope|nah|none|done|finish|no skip.*|no thanks.*|no thank you.*)$/.test(norm)) {
       return { type: 'organ_decision', add: false };
     }
-    return { type: 'unclear', message: 'Please say Yes to add an Organ or Mini Chakra, or No to skip.' };
+    return { type: 'unclear', message: 'Please say "Add Organ", "Add Mini Chakra", or "Yes" to add a row, or "No" to skip.' };
   }
 
-  // 4. Organ name
+  // 4. Organ name (never treated as a scanning dropdown value)
   if (step.kind === 'organ_name') {
-    if (!trimmed) {
-      return { type: 'unclear', message: 'Please enter the name of the Organ or Mini Chakra, or click Skip.' };
+    const cleanedName = trimmed
+      .replace(/^(?:the\s+)?(?:name\s+is|organ\s+is|mini\s*chakra\s+is|it\s+is|it's)\s+/i, '')
+      .replace(/[.!?;:]+$/, '')
+      .trim();
+    if (!cleanedName) {
+      return { type: 'unclear', message: 'Please say or type the name of the Organ or Mini Chakra, or click Skip.' };
     }
-    return { type: 'organ_name', name: trimmed.slice(0, 80) };
+    // Capitalise first character when speech recognition emits all-lowercase (e.g. "liver" -> "Liver")
+    const formattedName =
+      cleanedName === cleanedName.toLowerCase()
+        ? cleanedName.replace(/\b[a-z]/g, (ch) => ch.toUpperCase())
+        : cleanedName;
+    return { type: 'organ_name', name: formattedName.slice(0, 80) };
   }
 
   if (step.kind === 'done') {

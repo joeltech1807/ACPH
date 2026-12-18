@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Play, Plus, Trash2, X } from 'lucide-react';
 import {
   ACTIVATION_OPTIONS,
@@ -110,9 +110,17 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
   const safeIdx = Math.min(activeSheetIdx, Math.max(0, sheets.length - 1));
   const rawSheet = sheets[safeIdx];
   const currentSheet = useMemo(() => (rawSheet ? normalizeScanningSheet(rawSheet) : undefined), [rawSheet]);
+  const sheetsRef = useRef(sheets);
+  sheetsRef.current = sheets;
+  const currentSheetRef = useRef(currentSheet);
+  currentSheetRef.current = currentSheet;
+  const safeIdxRef = useRef(safeIdx);
+  safeIdxRef.current = safeIdx;
 
   const updateSheet = (idx: number, updated: ScanningSheet) => {
-    onChange(sheets.map((s, i) => (i === idx ? updated : s)));
+    const next = sheetsRef.current.map((s, i) => (i === idx ? updated : s));
+    sheetsRef.current = next;
+    onChange(next);
   };
 
   const updateRowField = <K extends keyof ScanningRow>(
@@ -120,11 +128,14 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
     field: K,
     value: ScanningRow[K]
   ) => {
-    if (!currentSheet) return;
-    updateSheet(safeIdx, {
-      ...currentSheet,
-      rows: currentSheet.rows.map((r) => (r.id === rowId ? { ...r, [field]: value } : r)),
-    });
+    const cur = currentSheetRef.current;
+    if (!cur) return;
+    const updated: ScanningSheet = {
+      ...cur,
+      rows: cur.rows.map((r) => (r.id === rowId ? { ...r, [field]: value } : r)),
+    };
+    currentSheetRef.current = updated;
+    updateSheet(safeIdxRef.current, updated);
   };
 
   const addScanningSheet = () => {

@@ -25,6 +25,7 @@ import {
   SCAN_FIELD_LABELS,
   computeScanningProgress,
   dedupeConsecutiveWords,
+  findFirstBlankOrganIdx,
   findFirstIncompleteStep,
   getNextStep,
   getPreviousStep,
@@ -301,10 +302,35 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
         appendMessages({ role: 'user', text }, { role: 'assistant', text: 'Scanning paused. Click Resume whenever you are ready.' });
         return;
       }
+      if (parsed.type === 'resume') {
+        setPaused(false);
+        const q = getStepQuestion(s, curStep);
+        appendMessages({ role: 'user', text }, { role: 'assistant', text: `Resuming. ${q}` });
+        speak(`Resuming. ${q}`);
+        return;
+      }
+      if (parsed.type === 'stop_mic') {
+        stopMicrophone();
+        cancelSpeech();
+        appendMessages({ role: 'user', text }, { role: 'assistant', text: 'Microphone stopped. Your progress is preserved. Click Start Microphone or type to continue.' });
+        return;
+      }
       if (parsed.type === 'stop') {
         stopMicrophone();
         cancelSpeech();
         onClose();
+        return;
+      }
+      if (parsed.type === 'add_organ') {
+        const blankIdx = findFirstBlankOrganIdx(s);
+        if (blankIdx === null) {
+          const msg = 'Both available Organ / Mini Chakra rows have already been used on this scanning sheet. I cannot overwrite them or add a third row.';
+          appendMessages({ role: 'user', text }, { role: 'warning', text: msg });
+          speak(msg);
+          return;
+        }
+        const next: ScanStep = { kind: 'organ_name', organIdx: blankIdx };
+        moveToStep(next, getStepQuestion(s, next), text);
         return;
       }
       if (parsed.type === 'wrong_category' || parsed.type === 'unclear') {
@@ -314,10 +340,18 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
       }
       if (parsed.type === 'organ_decision' && curStep.kind === 'organ_prompt') {
         if (parsed.add) {
-          const next: ScanStep = { kind: 'organ_name', organIdx: curStep.organIdx };
+          const blankIdx = findFirstBlankOrganIdx(s);
+          if (blankIdx === null) {
+            const msg = 'Both available Organ / Mini Chakra rows have already been used on this scanning sheet. I cannot overwrite them or add a third row.';
+            appendMessages({ role: 'user', text }, { role: 'warning', text: msg });
+            speak(msg);
+            return;
+          }
+          const next: ScanStep = { kind: 'organ_name', organIdx: blankIdx };
           moveToStep(next, getStepQuestion(s, next), text);
         } else {
           const next: ScanStep = { kind: 'done' };
+          stopMicrophone();
           moveToStep(next, getStepQuestion(s, next), text);
         }
         return;
@@ -331,8 +365,10 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
             ...s,
             rows: s.rows.map((r, i) => (i === rowIdx ? { ...r, name: parsed.name } : r)),
           };
+          sheetRef.current = virtualSheet;
           const next: ScanStep = { kind: 'field', rowIdx, fieldIdx: 0 };
-          moveToStep(next, getStepQuestion(virtualSheet, next), parsed.name);
+          const q = getStepQuestion(virtualSheet, next);
+          moveToStep(next, `${parsed.name} added. Let's record its scanning results. ${q}`, parsed.name);
         }
         return;
       }
@@ -345,11 +381,13 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
           ...s,
           rows: s.rows.map((r, i) => (i === curStep.rowIdx ? { ...r, [fieldKey]: parsed.code } : r)),
         };
+        sheetRef.current = virtualSheet;
         const next = getNextStep(virtualSheet, curStep);
         if (next.kind === 'done') stopMicrophone();
         const sameRow = next.kind === 'field' && next.rowIdx === curStep.rowIdx;
         const completedName = !sameRow ? getRowDisplayName(virtualSheet.rows[curStep.rowIdx], curStep.rowIdx) : undefined;
-        const nextQ = getStepQuestion(virtualSheet, next, { transitionFrom: completedName });
+        const isOrganRow = targetRow.category === 'organ_mini';
+        const nextQ = getStepQuestion(virtualSheet, next, { transitionFrom: completedName, isOrganTransition: isOrganRow });
         const reply = sameRow ? `Good. ${nextQ}` : nextQ;
         moveToStep(next, reply, `${parsed.label} (${parsed.code})`);
       }
