@@ -160,7 +160,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search by Patient Name, Medical Condition, or Healing Number..."
                 aria-label="Search Patient"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/70 !pl-10 pr-3 py-2 text-sm text-slate-900 transition-colors focus:border-teal-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-600/15"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-10! pr-3 py-2 text-sm text-slate-900 transition-colors focus:border-teal-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-600/15"
               />
             </div>
 
@@ -267,13 +267,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <div className="overflow-x-auto">
               <table className="w-full min-w-[1080px] border-collapse text-left text-sm">
                 <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold uppercase tracking-wider text-slate-600">
-                    <th className="px-4 py-3">Patient</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3">Healing No(s)</th>
-                    <th className="px-4 py-3">Sections</th>
-                    <th className="px-4 py-3">Last Updated</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
+                  <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold uppercase tracking-wider text-slate-600 [&_th]:whitespace-nowrap">
+                    <th className="px-3 py-3">Patient</th>
+                    <th className="px-3 py-3">Status</th>
+                    <th className="px-3 py-3">Healing #</th>
+                    <th className="px-3 py-3">Progress</th>
+                    <th className="px-3 py-3">Last Updated</th>
+                    <th className="px-3 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
@@ -328,8 +328,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           {new Date(record.updatedAt).toLocaleString()}
                         </td>
 
-                        <td className="px-4 py-3 whitespace-nowrap">
-                          <div className="flex items-center justify-end gap-1.5 whitespace-nowrap [&_button]:whitespace-nowrap [&_button]:shrink-0">
+                        <td className="px-3 py-3 whitespace-nowrap">
+                          <div className="flex items-center justify-end gap-1 whitespace-nowrap [&_button]:whitespace-nowrap [&_button]:shrink-0 [&_button]:px-2 [&_button]:py-1 [&_button]:text-[11px]">
                             <button
                               type="button"
                               onClick={() => onEditRecord(record)}
