@@ -10,7 +10,7 @@ if (existsSync(join(root, '.env')) && typeof process.loadEnvFile === 'function')
   try { process.loadEnvFile(join(root, '.env')); } catch { /* provider-supplied environment still works */ }
 }
 
-const db = openStore();
+const db = await openStore();
 const handleApi = createApiHandler(db);
 
 const server = createServer(async (req, res) => {

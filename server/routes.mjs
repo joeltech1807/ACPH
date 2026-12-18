@@ -58,47 +58,46 @@ async function readJson(req, limit = MAX_JSON_BYTES) {
 }
 
 export function createApiHandler(db) {
-  const getSessionUser = (req) => {
+  const getSessionUser = async (req) => {
     const cookies = parseCookies(req);
     const token = cookies[SESSION_COOKIE];
     if (!token) return null;
     const tokenHash = sha256(token);
     const now = new Date().toISOString();
-    const row = db.prepare(`
+    const row = await db.get(`
       SELECT u.* FROM sessions s
       JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1
-    `).get(tokenHash, now);
+    `, tokenHash, now);
     return row ?? null;
   };
 
-  const createSession = (userId, req) => {
+  const createSession = async (userId, req) => {
     const token = generateSessionToken();
     const now = new Date().toISOString();
     const expires = new Date(Date.now() + SESSION_TTL_MS).toISOString();
-    db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
-      .run(sha256(token), userId, expires, now);
+    await db.run('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)', sha256(token), userId, expires, now);
     return sessionCookieHeader(token, req, Math.floor(SESSION_TTL_MS / 1000));
   };
 
-  const logAudit = (recordId, actor, action, details = '') => {
-    db.prepare(`
+  const logAudit = async (recordId, actor, action, details = '') => {
+    await db.run(`
       INSERT INTO audit_logs (record_id, actor_id, actor_role, action, details, created_at)
       VALUES (?, ?, ?, ?, ?, ?)
-    `).run(recordId ?? null, actor?.id ?? null, actor?.role ?? 'system', action, String(details).slice(0, 500), new Date().toISOString());
+    `, recordId ?? null, actor?.id ?? null, actor?.role ?? 'system', action, String(details).slice(0, 500), new Date().toISOString());
   };
 
-  const serializeRecord = (row, viewer) => {
+  const serializeRecord = async (row, viewer) => {
     const data = JSON.parse(row.data_json);
-    const owner = db.prepare('SELECT id, display_name, role, email, phone FROM users WHERE id = ?').get(row.owner_id);
+    const owner = await db.get('SELECT id, display_name, role, email, phone FROM users WHERE id = ?', row.owner_id);
     if (owner && data.patientSection) {
       data.patientSection.nameOfHealer = owner.display_name;
     }
     const isOwner = viewer && row.owner_id === viewer.id;
     let patientAccount = null;
     if (isOwner && row.patient_user_id) {
-      const pu = db.prepare('SELECT id, username, display_name, active, updated_at FROM users WHERE id = ?').get(row.patient_user_id);
-      if (pu) patientAccount = { id: pu.id, username: pu.username, displayName: pu.display_name, active: Boolean(pu.active), updatedAt: pu.updated_at };
+      const pu = await db.get('SELECT id, username, display_name, active, updated_at FROM users WHERE id = ?', row.patient_user_id);
+      if (pu) patientAccount = { id: pu.id, username: pu.username, displayName: pu.display_name, active: Boolean(Number(pu.active)), updatedAt: pu.updated_at };
     }
     return {
       record: data,
@@ -135,8 +134,8 @@ export function createApiHandler(db) {
     return (user.role === 'admin' || user.role === 'healer') && row.owner_id === user.id && row.owner_type === user.role;
   };
 
-  const requireAuth = (req, res, { allowMustChangePassword = false } = {}) => {
-    const user = getSessionUser(req);
+  const requireAuth = async (req, res, { allowMustChangePassword = false } = {}) => {
+    const user = await getSessionUser(req);
     if (!user) {
       sendJson(res, 401, { error: 'Authentication required.' });
       return null;
@@ -156,12 +155,12 @@ export function createApiHandler(db) {
     try {
       // ── Health ────────────────────────────────────────────────────────────
       if (path === '/api/health' && method === 'GET') {
-        return sendJson(res, 200, { ready: true, mode: 'local-browser-ai', externalAiDisabled: true, multiUser: true });
+        return sendJson(res, 200, { ready: true, mode: 'local-browser-ai', externalAiDisabled: true, multiUser: true, storage: db.isPostgres ? 'postgres' : 'sqlite' });
       }
 
       // ── Auth ──────────────────────────────────────────────────────────────
       if (path === '/api/auth/me' && method === 'GET') {
-        const user = getSessionUser(req);
+        const user = await getSessionUser(req);
         return sendJson(res, 200, { user: publicUser(user) });
       }
 
@@ -174,9 +173,9 @@ export function createApiHandler(db) {
         const password = String(body.password ?? '');
         const portalRole = String(body.portalRole ?? '').trim().toLowerCase();
         if (!username || !password) return sendJson(res, 400, { error: 'Username and password are required.' });
-        const user = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
+        const user = await db.get('SELECT * FROM users WHERE LOWER(username) = LOWER(?)', username);
         if (!user) {
-          const totalUsers = db.prepare('SELECT COUNT(*) AS cnt FROM users').get().cnt;
+          const totalUsers = await db.get('SELECT COUNT(*) AS cnt FROM users', ).cnt;
           if (totalUsers === 0) {
             return sendJson(res, 503, {
               error: 'No Admin account is provisioned yet. Set INITIAL_ADMIN_USERNAME and INITIAL_ADMIN_PASSWORD in your Vercel/server environment variables and redeploy.',
@@ -193,20 +192,20 @@ export function createApiHandler(db) {
         if (portalRole && ['admin', 'healer', 'patient'].includes(portalRole) && user.role !== portalRole) {
           return sendJson(res, 403, { error: `Please sign in through the ${user.role.charAt(0).toUpperCase() + user.role.slice(1)} Login portal.` });
         }
-        const cookie = createSession(user.id, req);
-        logAudit(null, user, 'auth.login', `portal=${portalRole || user.role}`);
+        const cookie = await createSession(user.id, req);
+        await logAudit(null, user, 'auth.login', `portal=${portalRole || user.role}`);
         return sendJson(res, 200, { user: publicUser(user) }, { 'set-cookie': cookie });
       }
 
       if (path === '/api/auth/logout' && method === 'POST') {
         const cookies = parseCookies(req);
         const token = cookies[SESSION_COOKIE];
-        if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(token));
+        if (token) await db.run('DELETE FROM sessions WHERE token_hash = ?', sha256(token));
         return sendJson(res, 200, { ok: true }, { 'set-cookie': sessionCookieHeader('', req, 0) });
       }
 
       if (path === '/api/auth/change-password' && method === 'POST') {
-        const user = requireAuth(req, res, { allowMustChangePassword: true });
+        const user = await requireAuth(req, res, { allowMustChangePassword: true });
         if (!user) return;
         const body = await readJson(req, 16 * 1024);
         const currentPassword = String(body.currentPassword ?? '');
@@ -221,15 +220,14 @@ export function createApiHandler(db) {
           return sendJson(res, 400, { error: 'Please choose a new password different from the temporary/current password.' });
         }
         const now = new Date().toISOString();
-        db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?')
-          .run(hashPassword(newPassword), now, user.id);
-        const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
-        logAudit(null, user, 'auth.change_password');
+        await db.run('UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?', hashPassword(newPassword), now, user.id);
+        const updated = await db.get('SELECT * FROM users WHERE id = ?', user.id);
+        await logAudit(null, user, 'auth.change_password');
         return sendJson(res, 200, { user: publicUser(updated) });
       }
 
       if (path === '/api/auth/profile' && method === 'PATCH') {
-        const user = requireAuth(req, res);
+        const user = await requireAuth(req, res);
         if (!user) return;
         const body = await readJson(req, 16 * 1024);
         const displayName = String(body.displayName ?? user.display_name).trim();
@@ -237,31 +235,30 @@ export function createApiHandler(db) {
         const phone = String(body.phone ?? user.phone).trim();
         if (!displayName || displayName.length > 120) return sendJson(res, 400, { error: 'Display name is required (max 120 chars).' });
         const now = new Date().toISOString();
-        db.prepare('UPDATE users SET display_name = ?, email = ?, phone = ?, updated_at = ? WHERE id = ?')
-          .run(displayName, email, phone, now, user.id);
-        const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+        await db.run('UPDATE users SET display_name = ?, email = ?, phone = ?, updated_at = ? WHERE id = ?', displayName, email, phone, now, user.id);
+        const updated = await db.get('SELECT * FROM users WHERE id = ?', user.id);
         return sendJson(res, 200, { user: publicUser(updated) });
       }
 
       // ── Admin: Healer Management (NEVER exposes healer patient records) ──
       if (path === '/api/admin/healers' && method === 'GET') {
-        const user = requireAuth(req, res);
+        const user = await requireAuth(req, res);
         if (!user) return;
         if (user.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required.' });
-        const healers = db.prepare(`
+        const healers = await db.all(`
           SELECT u.*,
             (SELECT COUNT(*) FROM patient_records pr WHERE pr.owner_type = 'healer' AND pr.owner_id = u.id) AS patient_count
           FROM users u
           WHERE u.role = 'healer'
           ORDER BY u.created_at DESC
-        `).all();
+        `, );
         return sendJson(res, 200, {
-          healers: healers.map((h) => ({ ...publicUser(h), patientCount: h.patient_count })),
+          healers: healers.map((h) => ({ ...publicUser(h), patientCount: Number(h.patient_count ?? 0) })),
         });
       }
 
       if (path === '/api/admin/healers' && method === 'POST') {
-        const user = requireAuth(req, res);
+        const user = await requireAuth(req, res);
         if (!user) return;
         if (user.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required.' });
         const body = await readJson(req, 16 * 1024);
@@ -276,27 +273,27 @@ export function createApiHandler(db) {
         }
         if (password.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters.' });
         if (!displayName) return sendJson(res, 400, { error: 'Healer full name is required.' });
-        if (db.prepare('SELECT id FROM users WHERE username = ?').get(username)) {
+        if (await db.get('SELECT id FROM users WHERE LOWER(username) = LOWER(?)', username)) {
           return sendJson(res, 409, { error: 'That username is already taken.' });
         }
         const now = new Date().toISOString();
         const id = `usr_${randomUUID()}`;
-        db.prepare(`
+        await db.run(`
           INSERT INTO users (id, username, password_hash, role, display_name, email, phone, active, must_change_password, created_by, created_at, updated_at)
           VALUES (?, ?, ?, 'healer', ?, ?, ?, 1, ?, ?, ?, ?)
-        `).run(id, username, hashPassword(password), displayName, email, phone, mustChange ? 1 : 0, user.id, now, now);
-        const created = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
-        logAudit(null, user, 'admin.create_healer', `healer=${username}`);
+        `, id, username, hashPassword(password), displayName, email, phone, mustChange ? 1 : 0, user.id, now, now);
+        const created = await db.get('SELECT * FROM users WHERE id = ?', id);
+        await logAudit(null, user, 'admin.create_healer', `healer=${username}`);
         return sendJson(res, 201, { healer: { ...publicUser(created), patientCount: 0 } });
       }
 
       const healerMatch = path.match(/^\/api\/admin\/healers\/([^/]+)$/);
       if (healerMatch && method === 'PATCH') {
-        const user = requireAuth(req, res);
+        const user = await requireAuth(req, res);
         if (!user) return;
         if (user.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required.' });
         const healerId = decodeURIComponent(healerMatch[1]);
-        const target = db.prepare("SELECT * FROM users WHERE id = ? AND role = 'healer'").get(healerId);
+        const target = await db.get("SELECT * FROM users WHERE id = ? AND role = 'healer'", healerId);
         if (!target) return sendJson(res, 404, { error: 'Healer not found.' });
         const body = await readJson(req, 16 * 1024);
         const displayName = body.displayName !== undefined ? String(body.displayName).trim() : target.display_name;
@@ -308,17 +305,15 @@ export function createApiHandler(db) {
         if (newPassword && newPassword.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters.' });
         const now = new Date().toISOString();
         if (newPassword) {
-          db.prepare('UPDATE users SET display_name = ?, email = ?, phone = ?, active = ?, password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?')
-            .run(displayName, email, phone, active, hashPassword(newPassword), now, healerId);
-          db.prepare('DELETE FROM sessions WHERE user_id = ?').run(healerId);
+          await db.run('UPDATE users SET display_name = ?, email = ?, phone = ?, active = ?, password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?', displayName, email, phone, active, hashPassword(newPassword), now, healerId);
+          await db.run('DELETE FROM sessions WHERE user_id = ?', healerId);
         } else {
-          db.prepare('UPDATE users SET display_name = ?, email = ?, phone = ?, active = ?, updated_at = ? WHERE id = ?')
-            .run(displayName, email, phone, active, now, healerId);
-          if (!active) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(healerId);
+          await db.run('UPDATE users SET display_name = ?, email = ?, phone = ?, active = ?, updated_at = ? WHERE id = ?', displayName, email, phone, active, now, healerId);
+          if (!active) await db.run('DELETE FROM sessions WHERE user_id = ?', healerId);
         }
-        const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(healerId);
-        const cnt = db.prepare("SELECT COUNT(*) AS cnt FROM patient_records WHERE owner_type = 'healer' AND owner_id = ?").get(healerId).cnt;
-        logAudit(null, user, 'admin.update_healer', `healer=${updated.username},active=${active},pwReset=${Boolean(newPassword)}`);
+        const updated = await db.get('SELECT * FROM users WHERE id = ?', healerId);
+        const cnt = Number((await db.get("SELECT COUNT(*) AS cnt FROM patient_records WHERE owner_type = 'healer' AND owner_id = ?", healerId))?.cnt ?? 0);
+        await logAudit(null, user, 'admin.update_healer', `healer=${updated.username},active=${active},pwReset=${Boolean(newPassword)}`);
         return sendJson(res, 200, { healer: { ...publicUser(updated), patientCount: cnt } });
       }
 
@@ -331,19 +326,19 @@ export function createApiHandler(db) {
         const code = normalizeInviteCode(body.code);
         const patientName = normalizeName(body.patientName);
         if (!code || !patientName) return sendJson(res, 400, { error: 'Please enter both your full name and invitation code.' });
-        const inv = db.prepare('SELECT * FROM invitations WHERE code_hash = ?').get(sha256(code));
+        const inv = await db.get('SELECT * FROM invitations WHERE code_hash = ?', sha256(code));
         if (!inv) return sendJson(res, 404, { error: 'Invalid invitation code or patient name.' });
         if (inv.used_at) return sendJson(res, 410, { error: 'This invitation code has already been used.' });
         if (inv.expires_at <= new Date().toISOString()) return sendJson(res, 410, { error: 'This invitation code has expired. Please ask your healer for a new one.' });
         if (inv.failed_attempts >= MAX_INVITE_ATTEMPTS) return sendJson(res, 429, { error: 'This invitation has been locked after too many failed attempts. Please ask your healer for a new one.' });
         if (inv.expected_name_norm !== patientName) {
-          db.prepare('UPDATE invitations SET failed_attempts = failed_attempts + 1 WHERE id = ?').run(inv.id);
+          await db.run('UPDATE invitations SET failed_attempts = failed_attempts + 1 WHERE id = ?', inv.id);
           return sendJson(res, 400, { error: 'Invalid invitation code or patient name.' });
         }
-        const rec = db.prepare('SELECT id, owner_id, patient_user_id FROM patient_records WHERE id = ?').get(inv.record_id);
+        const rec = await db.get('SELECT id, owner_id, patient_user_id FROM patient_records WHERE id = ?', inv.record_id);
         if (!rec) return sendJson(res, 404, { error: 'Associated patient record no longer exists.' });
         if (rec.patient_user_id) return sendJson(res, 409, { error: 'This patient record is already linked to a patient account.' });
-        const owner = db.prepare('SELECT display_name FROM users WHERE id = ?').get(rec.owner_id);
+        const owner = await db.get('SELECT display_name FROM users WHERE id = ?', rec.owner_id);
         return sendJson(res, 200, { valid: true, healerName: owner?.display_name ?? 'Your Healer' });
       }
 
@@ -365,63 +360,57 @@ export function createApiHandler(db) {
         if (normalizeName(password) === patientName) {
           return sendJson(res, 400, { error: 'Please do not use your name as your password.' });
         }
-        const inv = db.prepare('SELECT * FROM invitations WHERE code_hash = ?').get(sha256(code));
+        const inv = await db.get('SELECT * FROM invitations WHERE code_hash = ?', sha256(code));
         if (!inv) return sendJson(res, 404, { error: 'Invalid invitation code or patient name.' });
         if (inv.used_at) return sendJson(res, 410, { error: 'This invitation code has already been used.' });
         if (inv.expires_at <= new Date().toISOString()) return sendJson(res, 410, { error: 'This invitation code has expired.' });
         if (inv.failed_attempts >= MAX_INVITE_ATTEMPTS) return sendJson(res, 429, { error: 'This invitation is locked after too many failed attempts.' });
         if (inv.expected_name_norm !== patientName) {
-          db.prepare('UPDATE invitations SET failed_attempts = failed_attempts + 1 WHERE id = ?').run(inv.id);
+          await db.run('UPDATE invitations SET failed_attempts = failed_attempts + 1 WHERE id = ?', inv.id);
           return sendJson(res, 400, { error: 'Invalid invitation code or patient name.' });
         }
-        const rec = db.prepare('SELECT * FROM patient_records WHERE id = ?').get(inv.record_id);
+        const rec = await db.get('SELECT * FROM patient_records WHERE id = ?', inv.record_id);
         if (!rec) return sendJson(res, 404, { error: 'Associated patient record no longer exists.' });
         if (rec.patient_user_id) return sendJson(res, 409, { error: 'This patient record is already linked to a patient account.' });
-        if (db.prepare('SELECT id FROM users WHERE username = ?').get(username)) {
+        if (await db.get('SELECT id FROM users WHERE LOWER(username) = LOWER(?)', username)) {
           return sendJson(res, 409, { error: 'That username is already taken. Please choose another.' });
         }
         const now = new Date().toISOString();
         const userId = `usr_${randomUUID()}`;
-        db.exec('BEGIN');
-        try {
-          db.prepare(`
+        await db.transaction(async (tx) => {
+          await tx.run(`
             INSERT INTO users (id, username, password_hash, role, display_name, email, phone, active, must_change_password, created_by, created_at, updated_at)
             VALUES (?, ?, ?, 'patient', ?, '', '', 1, 0, ?, ?, ?)
-          `).run(userId, username, hashPassword(password), rawName, inv.owner_id, now, now);
-          db.prepare('UPDATE patient_records SET patient_user_id = ?, updated_at = ? WHERE id = ? AND patient_user_id IS NULL')
-            .run(userId, now, rec.id);
-          db.prepare('UPDATE invitations SET used_at = ?, used_by = ? WHERE id = ?').run(now, userId, inv.id);
-          db.exec('COMMIT');
-        } catch (err) {
-          db.exec('ROLLBACK');
-          throw err;
-        }
-        const created = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
-        logAudit(rec.id, created, 'invitation.activated', `username=${username}`);
-        const cookie = createSession(userId, req);
+          `, userId, username, hashPassword(password), rawName, inv.owner_id, now, now);
+          await tx.run('UPDATE patient_records SET patient_user_id = ?, updated_at = ? WHERE id = ? AND patient_user_id IS NULL', userId, now, rec.id);
+          await tx.run('UPDATE invitations SET used_at = ?, used_by = ? WHERE id = ?', now, userId, inv.id);
+        });
+        const created = await db.get('SELECT * FROM users WHERE id = ?', userId);
+        await logAudit(rec.id, created, 'invitation.activated', `username=${username}`);
+        const cookie = await createSession(userId, req);
         return sendJson(res, 201, { user: publicUser(created), recordId: rec.id }, { 'set-cookie': cookie });
       }
 
       // ── Patient Records (Strict Ownership & Role Isolation) ───────────────
       if (path === '/api/records' && method === 'GET') {
-        const user = requireAuth(req, res);
+        const user = await requireAuth(req, res);
         if (!user) return;
         let rows;
         if (user.role === 'admin' || user.role === 'healer') {
           // CRITICAL: Admin ONLY sees Admin-owned patients; Healer ONLY sees their own patients!
-          rows = db.prepare(`
+          rows = await db.all(`
             SELECT * FROM patient_records
             WHERE owner_type = ? AND owner_id = ?
             ORDER BY updated_at DESC
-          `).all(user.role, user.id);
+          `, user.role, user.id);
         } else {
-          rows = db.prepare('SELECT * FROM patient_records WHERE patient_user_id = ? ORDER BY updated_at DESC').all(user.id);
+          rows = await db.all('SELECT * FROM patient_records WHERE patient_user_id = ? ORDER BY updated_at DESC', user.id);
         }
-        return sendJson(res, 200, { items: rows.map((r) => serializeRecord(r, user)) });
+        return sendJson(res, 200, { items: await Promise.all(rows.map((r) => serializeRecord(r, user))) });
       }
 
       if (path === '/api/records' && method === 'POST') {
-        const user = requireAuth(req, res);
+        const user = await requireAuth(req, res);
         if (!user) return;
         if (user.role !== 'admin' && user.role !== 'healer') {
           return sendJson(res, 403, { error: 'Only Admin or Healer accounts can create patient records.' });
@@ -438,33 +427,33 @@ export function createApiHandler(db) {
         data.createdAt = now;
         data.updatedAt = now;
         if (data.patientSection) data.patientSection.nameOfHealer = user.display_name;
-        db.prepare(`
+        await db.run(`
           INSERT INTO patient_records (id, owner_type, owner_id, patient_user_id, status, data_json, version, updated_by, created_at, updated_at)
           VALUES (?, ?, ?, NULL, ?, ?, 1, ?, ?, ?)
-        `).run(data.id, user.role, user.id, status, JSON.stringify(data), user.id, now, now);
-        logAudit(data.id, user, 'record.created');
-        const created = db.prepare('SELECT * FROM patient_records WHERE id = ?').get(data.id);
-        return sendJson(res, 201, serializeRecord(created, user));
+        `, data.id, user.role, user.id, status, JSON.stringify(data), user.id, now, now);
+        await logAudit(data.id, user, 'record.created');
+        const created = await db.get('SELECT * FROM patient_records WHERE id = ?', data.id);
+        return sendJson(res, 201, await serializeRecord(created, user));
       }
 
       const recMatch = path.match(/^\/api\/records\/([^/]+)$/);
       if (recMatch) {
         const recordId = decodeURIComponent(recMatch[1]);
-        const user = requireAuth(req, res);
+        const user = await requireAuth(req, res);
         if (!user) return;
-        const row = db.prepare('SELECT * FROM patient_records WHERE id = ?').get(recordId);
+        const row = await db.get('SELECT * FROM patient_records WHERE id = ?', recordId);
         if (!row || !canReadRecord(row, user)) {
           return sendJson(res, 404, { error: 'Record not found or access denied.' });
         }
 
         if (method === 'GET') {
-          const payload = serializeRecord(row, user);
+          const payload = await serializeRecord(row, user);
           if (canOwnRecord(row, user)) {
-            payload.auditLogs = db.prepare(`
+            payload.auditLogs = await db.all(`
               SELECT a.id, a.actor_role, a.action, a.details, a.created_at, u.display_name AS actor_name
               FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id
               WHERE a.record_id = ? ORDER BY a.id DESC LIMIT 20
-            `).all(recordId);
+            `, recordId);
           }
           return sendJson(res, 200, payload);
         }
@@ -489,7 +478,7 @@ export function createApiHandler(db) {
             nextData.status = row.status;
             nextData.updatedAt = now;
             // Keep assigned healer's display name authoritative
-            const owner = db.prepare('SELECT display_name FROM users WHERE id = ?').get(row.owner_id);
+            const owner = await db.get('SELECT display_name FROM users WHERE id = ?', row.owner_id);
             if (owner && nextData.patientSection) nextData.patientSection.nameOfHealer = owner.display_name;
           } else {
             if (!canOwnRecord(row, user)) return sendJson(res, 403, { error: 'Access denied.' });
@@ -498,7 +487,7 @@ export function createApiHandler(db) {
               return sendJson(res, 409, {
                 code: 'VERSION_CONFLICT',
                 error: 'This record was updated by another user. Latest version has been returned.',
-                latest: serializeRecord(row, user),
+                latest: await serializeRecord(row, user),
               });
             }
             nextData = structuredClone(incoming);
@@ -513,24 +502,24 @@ export function createApiHandler(db) {
           }
 
           const nextVersion = row.version + 1;
-          db.prepare(`
+          await db.run(`
             UPDATE patient_records
             SET status = ?, data_json = ?, version = ?, updated_by = ?, updated_at = ?
             WHERE id = ?
-          `).run(nextStatus, JSON.stringify(nextData), nextVersion, user.id, now, row.id);
-          logAudit(row.id, user, user.role === 'patient' ? 'record.patient_updated' : 'record.updated', `v${nextVersion}`);
-          const updated = db.prepare('SELECT * FROM patient_records WHERE id = ?').get(row.id);
-          return sendJson(res, 200, serializeRecord(updated, user));
+          `, nextStatus, JSON.stringify(nextData), nextVersion, user.id, now, row.id);
+          await logAudit(row.id, user, user.role === 'patient' ? 'record.patient_updated' : 'record.updated', `v${nextVersion}`);
+          const updated = await db.get('SELECT * FROM patient_records WHERE id = ?', row.id);
+          return sendJson(res, 200, await serializeRecord(updated, user));
         }
 
         if (method === 'DELETE') {
           if (!canOwnRecord(row, user)) return sendJson(res, 403, { error: 'Only the record owner can delete this record.' });
           if (row.patient_user_id) {
-            db.prepare('DELETE FROM sessions WHERE user_id = ?').run(row.patient_user_id);
-            db.prepare('UPDATE users SET active = 0 WHERE id = ?').run(row.patient_user_id);
+            await db.run('DELETE FROM sessions WHERE user_id = ?', row.patient_user_id);
+            await db.run('UPDATE users SET active = 0 WHERE id = ?', row.patient_user_id);
           }
-          db.prepare('DELETE FROM patient_records WHERE id = ?').run(row.id);
-          logAudit(null, user, 'record.deleted', `recordId=${row.id}`);
+          await db.run('DELETE FROM patient_records WHERE id = ?', row.id);
+          await logAudit(null, user, 'record.deleted', `recordId=${row.id}`);
           return sendJson(res, 200, { ok: true });
         }
       }
@@ -539,16 +528,16 @@ export function createApiHandler(db) {
       const invRecMatch = path.match(/^\/api\/records\/([^/]+)\/invitations$/);
       if (invRecMatch) {
         const recordId = decodeURIComponent(invRecMatch[1]);
-        const user = requireAuth(req, res);
+        const user = await requireAuth(req, res);
         if (!user) return;
-        const row = db.prepare('SELECT * FROM patient_records WHERE id = ?').get(recordId);
+        const row = await db.get('SELECT * FROM patient_records WHERE id = ?', recordId);
         if (!row || !canOwnRecord(row, user)) return sendJson(res, 403, { error: 'Only the record owner can manage invitations.' });
 
         if (method === 'GET') {
-          const list = db.prepare(`
+          const list = await db.all(`
             SELECT id, expires_at, used_at, failed_attempts, created_at
             FROM invitations WHERE record_id = ? ORDER BY created_at DESC LIMIT 10
-          `).all(recordId);
+          `, recordId);
           return sendJson(res, 200, { invitations: list });
         }
 
@@ -565,13 +554,13 @@ export function createApiHandler(db) {
           const now = new Date().toISOString();
           const expires = new Date(Date.now() + INVITE_TTL_MS).toISOString();
           // Expire any previous unused invitations for this record
-          db.prepare('UPDATE invitations SET expires_at = ? WHERE record_id = ? AND used_at IS NULL').run(now, recordId);
+          await db.run('UPDATE invitations SET expires_at = ? WHERE record_id = ? AND used_at IS NULL', now, recordId);
           const id = `inv_${randomUUID()}`;
-          db.prepare(`
+          await db.run(`
             INSERT INTO invitations (id, record_id, owner_id, code_hash, expected_name_norm, expires_at, failed_attempts, created_at)
             VALUES (?, ?, ?, ?, ?, ?, 0, ?)
-          `).run(id, recordId, user.id, sha256(normalizeInviteCode(code)), normalizeName(patientName), expires, now);
-          logAudit(recordId, user, 'invitation.created');
+          `, id, recordId, user.id, sha256(normalizeInviteCode(code)), normalizeName(patientName), expires, now);
+          await logAudit(recordId, user, 'invitation.created');
           return sendJson(res, 201, {
             invitation: { id, code, patientName, expiresAt: expires },
           });
@@ -582,9 +571,9 @@ export function createApiHandler(db) {
       const acctMatch = path.match(/^\/api\/records\/([^/]+)\/patient-account$/);
       if (acctMatch && method === 'POST') {
         const recordId = decodeURIComponent(acctMatch[1]);
-        const user = requireAuth(req, res);
+        const user = await requireAuth(req, res);
         if (!user) return;
-        const row = db.prepare('SELECT * FROM patient_records WHERE id = ?').get(recordId);
+        const row = await db.get('SELECT * FROM patient_records WHERE id = ?', recordId);
         // CRITICAL: Admin CANNOT modify a Healer's patient credentials!
         if (!row || !canOwnRecord(row, user)) {
           return sendJson(res, 403, { error: 'Only the responsible owner can manage this patient’s login credentials.' });
@@ -592,7 +581,7 @@ export function createApiHandler(db) {
         const body = await readJson(req, 16 * 1024);
         const now = new Date().toISOString();
         if (row.patient_user_id) {
-          const pu = db.prepare('SELECT * FROM users WHERE id = ?').get(row.patient_user_id);
+          const pu = await db.get('SELECT * FROM users WHERE id = ?', row.patient_user_id);
           if (!pu) return sendJson(res, 404, { error: 'Linked patient account not found.' });
           const newUsername = body.username !== undefined ? String(body.username).trim() : pu.username;
           const newPassword = body.password !== undefined ? String(body.password) : '';
@@ -600,20 +589,18 @@ export function createApiHandler(db) {
           if (!/^[A-Za-z0-9._-]{3,40}$/.test(newUsername)) {
             return sendJson(res, 400, { error: 'Username must be 3–40 characters.' });
           }
-          const dup = db.prepare('SELECT id FROM users WHERE username = ? AND id != ?').get(newUsername, pu.id);
+          const dup = await db.get('SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND id != ?', newUsername, pu.id);
           if (dup) return sendJson(res, 409, { error: 'That username is already taken.' });
           if (newPassword && newPassword.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters.' });
           if (newPassword) {
-            db.prepare('UPDATE users SET username = ?, password_hash = ?, active = ?, must_change_password = 1, updated_at = ? WHERE id = ?')
-              .run(newUsername, hashPassword(newPassword), active, now, pu.id);
-            db.prepare('DELETE FROM sessions WHERE user_id = ?').run(pu.id);
+            await db.run('UPDATE users SET username = ?, password_hash = ?, active = ?, must_change_password = 1, updated_at = ? WHERE id = ?', newUsername, hashPassword(newPassword), active, now, pu.id);
+            await db.run('DELETE FROM sessions WHERE user_id = ?', pu.id);
           } else {
-            db.prepare('UPDATE users SET username = ?, active = ?, updated_at = ? WHERE id = ?')
-              .run(newUsername, active, now, pu.id);
-            if (!active) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(pu.id);
+            await db.run('UPDATE users SET username = ?, active = ?, updated_at = ? WHERE id = ?', newUsername, active, now, pu.id);
+            if (!active) await db.run('DELETE FROM sessions WHERE user_id = ?', pu.id);
           }
-          const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(pu.id);
-          logAudit(recordId, user, 'patient_account.updated', `active=${active},pwReset=${Boolean(newPassword)}`);
+          const updated = await db.get('SELECT * FROM users WHERE id = ?', pu.id);
+          await logAudit(recordId, user, 'patient_account.updated', `active=${active},pwReset=${Boolean(newPassword)}`);
           return sendJson(res, 200, { patientAccount: publicUser(updated) });
         } else {
           // Only healers create direct patient accounts; Admin-owned patients use invitation flow (or owner-managed activation)
@@ -623,19 +610,19 @@ export function createApiHandler(db) {
             return sendJson(res, 400, { error: 'Username must be 3–40 characters.' });
           }
           if (password.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters.' });
-          if (db.prepare('SELECT id FROM users WHERE username = ?').get(username)) {
+          if (await db.get('SELECT id FROM users WHERE LOWER(username) = LOWER(?)', username)) {
             return sendJson(res, 409, { error: 'That username is already taken.' });
           }
           const data = JSON.parse(row.data_json);
           const displayName = String(data.patientSection?.patientName ?? username).trim() || username;
           const puId = `usr_${randomUUID()}`;
-          db.prepare(`
+          await db.run(`
             INSERT INTO users (id, username, password_hash, role, display_name, email, phone, active, must_change_password, created_by, created_at, updated_at)
             VALUES (?, ?, ?, 'patient', ?, '', '', 1, 1, ?, ?, ?)
-          `).run(puId, username, hashPassword(password), displayName, user.id, now, now);
-          db.prepare('UPDATE patient_records SET patient_user_id = ?, updated_at = ? WHERE id = ?').run(puId, now, recordId);
-          const created = db.prepare('SELECT * FROM users WHERE id = ?').get(puId);
-          logAudit(recordId, user, 'patient_account.created', `username=${username}`);
+          `, puId, username, hashPassword(password), displayName, user.id, now, now);
+          await db.run('UPDATE patient_records SET patient_user_id = ?, updated_at = ? WHERE id = ?', puId, now, recordId);
+          const created = await db.get('SELECT * FROM users WHERE id = ?', puId);
+          await logAudit(recordId, user, 'patient_account.created', `username=${username}`);
           return sendJson(res, 201, { patientAccount: publicUser(created) });
         }
       }
@@ -644,9 +631,9 @@ export function createApiHandler(db) {
       const attListMatch = path.match(/^\/api\/records\/([^/]+)\/attachments$/);
       if (attListMatch && method === 'POST') {
         const recordId = decodeURIComponent(attListMatch[1]);
-        const user = requireAuth(req, res);
+        const user = await requireAuth(req, res);
         if (!user) return;
-        const row = db.prepare('SELECT * FROM patient_records WHERE id = ?').get(recordId);
+        const row = await db.get('SELECT * FROM patient_records WHERE id = ?', recordId);
         if (!row || !canReadRecord(row, user)) return sendJson(res, 404, { error: 'Record not found.' });
         const body = await readJson(req, MAX_JSON_BYTES);
         const category = body.category === 'protocol' ? 'protocol' : 'medical_report';
@@ -661,10 +648,17 @@ export function createApiHandler(db) {
         const id = String(body.id || `att_${randomUUID()}`);
         const name = String(body.name || 'attachment').slice(0, 200);
         const now = new Date().toISOString();
-        db.prepare(`
-          INSERT OR REPLACE INTO attachments (id, record_id, category, name, mime_type, size, data_base64, uploaded_by, uploaded_at)
+        await db.run(`
+          INSERT INTO attachments (id, record_id, category, name, mime_type, size, data_base64, uploaded_by, uploaded_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(id, recordId, category, name, mimeType, size, dataBase64, user.id, now);
+          ON CONFLICT (id) DO UPDATE SET
+            name = excluded.name,
+            mime_type = excluded.mime_type,
+            size = excluded.size,
+            data_base64 = excluded.data_base64,
+            uploaded_by = excluded.uploaded_by,
+            uploaded_at = excluded.uploaded_at
+        `, id, recordId, category, name, mimeType, size, dataBase64, user.id, now);
         return sendJson(res, 201, { id, recordId, category, name, mimeType, size, uploadedAt: now });
       }
 
@@ -672,11 +666,11 @@ export function createApiHandler(db) {
       if (attItemMatch) {
         const recordId = decodeURIComponent(attItemMatch[1]);
         const attId = decodeURIComponent(attItemMatch[2]);
-        const user = requireAuth(req, res);
+        const user = await requireAuth(req, res);
         if (!user) return;
-        const row = db.prepare('SELECT * FROM patient_records WHERE id = ?').get(recordId);
+        const row = await db.get('SELECT * FROM patient_records WHERE id = ?', recordId);
         if (!row || !canReadRecord(row, user)) return sendJson(res, 404, { error: 'Record not found.' });
-        const att = db.prepare('SELECT * FROM attachments WHERE id = ? AND record_id = ?').get(attId, recordId);
+        const att = await db.get('SELECT * FROM attachments WHERE id = ? AND record_id = ?', attId, recordId);
         if (!att) return sendJson(res, 404, { error: 'Attachment not found.' });
         if (method === 'GET') {
           return sendJson(res, 200, {
@@ -689,7 +683,7 @@ export function createApiHandler(db) {
           if (user.role === 'patient' && att.category !== 'medical_report') {
             return sendJson(res, 403, { error: 'Patients cannot delete protocol attachments.' });
           }
-          db.prepare('DELETE FROM attachments WHERE id = ?').run(attId);
+          await db.run('DELETE FROM attachments WHERE id = ?', attId);
           return sendJson(res, 200, { ok: true });
         }
       }

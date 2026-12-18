@@ -1,15 +1,17 @@
 import { openStore } from '../server/db.mjs';
 import { createApiHandler } from '../server/routes.mjs';
 
-let cachedHandler = null;
+let initPromise = null;
 
 function getHandler() {
-  if (!cachedHandler) {
+  if (!initPromise) {
     const dbPath = process.env.ACPH_DB_PATH || (process.env.VERCEL ? '/tmp/acph.sqlite' : undefined);
-    const db = openStore(dbPath);
-    cachedHandler = createApiHandler(db);
+    initPromise = openStore(dbPath).then((db) => createApiHandler(db)).catch((err) => {
+      initPromise = null;
+      throw err;
+    });
   }
-  return cachedHandler;
+  return initPromise;
 }
 
 export default async function handler(req, res) {
@@ -19,5 +21,6 @@ export default async function handler(req, res) {
     url.pathname = `/api/${rewritten.replace(/^\/+/, '')}`;
     url.searchParams.delete('__p');
   }
-  return getHandler()(req, res, url);
+  const handleApi = await getHandler();
+  return handleApi(req, res, url);
 }
