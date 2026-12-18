@@ -92,7 +92,8 @@ function getWorker() {
       }
     });
     worker.addEventListener('error', (event) => {
-      for (const item of pending.values()) item.reject(new Error(event.message || 'Assistant worker stopped unexpectedly.'));
+      const detail = event.message || (event.filename ? `Failed to load worker (${event.filename}:${event.lineno})` : 'Assistant worker stopped unexpectedly.');
+      for (const item of pending.values()) item.reject(new Error(detail));
       pending.clear();
       worker = null;
     });

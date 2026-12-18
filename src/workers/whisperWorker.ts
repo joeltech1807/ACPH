@@ -8,6 +8,15 @@ if (typeof caches !== 'undefined') {
   env.useBrowserCache = true;
 }
 
+// Enable multi-threaded WASM SIMD when cross-origin isolation (SharedArrayBuffer) is active
+try {
+  const wasm = (env.backends as any)?.onnx?.wasm;
+  if (wasm) {
+    wasm.simd = true;
+    wasm.numThreads = self.crossOriginIsolated ? Math.min(navigator.hardwareConcurrency || 4, 8) : 1;
+  }
+} catch { /* ignore if backend config differs */ }
+
 type DeviceType = 'webgpu' | 'wasm';
 
 interface LoadRequest {
