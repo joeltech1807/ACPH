@@ -204,10 +204,29 @@ function normalizeFeedbackSheet(sheet, fallbackSheetNo) {
   };
 }
 
+function mergePatientQualitativeBoxes(existingSheet, incomingSheet, fallbackSheetNo) {
+  const base = normalizeFeedbackSheet(existingSheet, fallbackSheetNo);
+  const inc = incomingSheet && typeof incomingSheet === 'object' ? incomingSheet : null;
+  if (!inc || !Array.isArray(inc.qualitativeBoxes)) return base;
+  const qualitativeBoxes = [0, 1, 2].map((i) => {
+    const b = inc.qualitativeBoxes[i] && typeof inc.qualitativeBoxes[i] === 'object' ? inc.qualitativeBoxes[i] : base.qualitativeBoxes[i];
+    return {
+      feedback: String(b?.feedback ?? ''),
+      healingNo: String(b?.healingNo ?? ''),
+      date: String(b?.date ?? ''),
+    };
+  });
+  return {
+    ...base,
+    qualitativeBoxes,
+  };
+}
+
 /**
  * Strictly merges ONLY patient-editable fields onto the authoritative DB record.
  * All healer-only fields (healingDetails, book page numbers, nameOfHealer, protocol attachments,
- * scanningSheets, protocolRows, additionalComments, status) are preserved untouched from `existing`.
+ * scanningSheets, feedback 0-10 measurement table / symptomNames / sheetNo, protocolRows,
+ * additionalComments, status) are preserved untouched from `existing`.
  */
 export function mergePatientEditableFields(existing, incoming) {
   const next = structuredClone(existing && typeof existing === 'object' ? existing : {});
@@ -234,14 +253,20 @@ export function mergePatientEditableFields(existing, incoming) {
     next.patientSection.attachments = [...incomingReports, ...existingProtocols];
   }
 
+  // Patients may ONLY update the 3 qualitative feedback boxes on existing sheets;
+  // healer's 0-10 improvement measurement table (symptomNames + 12 entries), sheetNo, id, and sheet count are strictly preserved.
   if (inc.primaryFeedback) {
-    next.primaryFeedback = normalizeFeedbackSheet(inc.primaryFeedback, '1');
+    next.primaryFeedback = mergePatientQualitativeBoxes(existing.primaryFeedback, inc.primaryFeedback, '1');
   }
-  if (Array.isArray(inc.continuationSheets) && inc.continuationSheets.length > 0) {
-    // Allow updating existing sheets and keep exact 12-row, 3-box structure; cap at 20 sheets
-    next.continuationSheets = inc.continuationSheets.slice(0, 20).map((sh, idx) =>
-      normalizeFeedbackSheet(sh, String(idx + 2)),
-    );
+  if (Array.isArray(inc.continuationSheets)) {
+    const existingCont = Array.isArray(existing.continuationSheets) && existing.continuationSheets.length > 0
+      ? existing.continuationSheets
+      : [normalizeFeedbackSheet(null, '2')];
+    next.continuationSheets = existingCont.map((exSheet, idx) => {
+      const matched = inc.continuationSheets.find((s) => s && typeof s === 'object' && s.id && s.id === exSheet.id)
+        ?? inc.continuationSheets[idx];
+      return mergePatientQualitativeBoxes(exSheet, matched, String(idx + 2));
+    });
   }
 
   return next;

@@ -120,6 +120,11 @@ try {
 
   const recA = blankRecord('rec_a_1', 'Patient Alpha');
   recA.patientSection.healingDetails = 'Secret healer protocol';
+  recA.primaryFeedback.symptomNames = ['Back pain', 'Fatigue', '', ''];
+  recA.primaryFeedback.entries = [{ id: 'r1', healingNo: 'H1', healingDate: '2026-12-18', scales: ['7', '5', '', ''] }];
+  recA.continuationSheets[0].entries = Array.from({ length: 12 }, (_, i) => ({
+    id: `c_${i}`, healingNo: i === 11 ? 'H24' : '', healingDate: '', scales: [i === 11 ? '2' : '', '', '', ''],
+  }));
   assert.equal((await healerA('POST', '/api/records', { record: recA })).status, 201);
 
   const healerB = makeClient();
@@ -175,10 +180,16 @@ try {
   tampered.patientSection.healingDetails = 'HACKED BY PATIENT';
   tampered.patientSection.nameOfHealer = 'Fake Healer';
   tampered.status = 'completed';
-  tampered.primaryFeedback.entries = [{ id: 'r1', healingNo: 'H1', healingDate: '2026-12-18', scales: ['7', '', '', ''] }];
+  // Attempt to tamper with healer's 0-10 measurement table, sheetNo, and add an extra continuation sheet
+  tampered.primaryFeedback.sheetNo = '99';
+  tampered.primaryFeedback.symptomNames = ['HACKED', '', '', ''];
+  tampered.primaryFeedback.entries = [{ id: 'r1', healingNo: 'H99', healingDate: '2026-12-19', scales: ['10', '', '', ''] }];
+  tampered.primaryFeedback.qualitativeBoxes[0] = { feedback: 'Feeling much calmer after session 1.', healingNo: '1', date: '2026-12-18' };
   tampered.continuationSheets[0].entries = Array.from({ length: 12 }, (_, i) => ({
-    id: `c_${i}`, healingNo: i === 11 ? 'H24' : '', healingDate: '', scales: ['', '', '', ''],
+    id: `c_${i}`, healingNo: 'BAD', healingDate: '', scales: ['9', '', '', ''],
   }));
+  tampered.continuationSheets[0].qualitativeBoxes[2] = { feedback: 'Walked outside peacefully today.', healingNo: '4', date: '2026-12-19' };
+  tampered.continuationSheets.push({ id: 'fb_extra_hack', sheetNo: '3', symptomNames: ['', '', '', ''], entries: [], qualitativeBoxes: [] });
   const ptPut = await anon('PUT', '/api/records/rec_a_1', { record: tampered, expectedVersion: 1 });
   assert.equal(ptPut.status, 200);
 
@@ -187,9 +198,18 @@ try {
   assert.equal(healerView.data.record.patientSection.healingDetails, 'Secret healer protocol');
   assert.equal(healerView.data.record.patientSection.nameOfHealer, 'Dr. Healer Alpha');
   assert.equal(healerView.data.record.status, 'draft');
+  // Healer's 0-10 measurement table & sheet count must remain completely intact
+  assert.equal(healerView.data.record.primaryFeedback.sheetNo, '1');
+  assert.equal(healerView.data.record.primaryFeedback.symptomNames[0], 'Back pain');
   assert.equal(healerView.data.record.primaryFeedback.entries[0].healingNo, 'H1');
+  assert.equal(healerView.data.record.primaryFeedback.entries[0].scales[0], '7');
+  assert.equal(healerView.data.record.continuationSheets.length, 1);
   assert.equal(healerView.data.record.continuationSheets[0].entries[11].healingNo, 'H24');
-  console.log('5. Patient field-level whitelist & automatic sync to Healer A: PASS');
+  assert.equal(healerView.data.record.continuationSheets[0].entries[11].scales[0], '2');
+  // Patient's qualitative feedback boxes must sync
+  assert.equal(healerView.data.record.primaryFeedback.qualitativeBoxes[0].feedback, 'Feeling much calmer after session 1.');
+  assert.equal(healerView.data.record.continuationSheets[0].qualitativeBoxes[2].feedback, 'Walked outside peacefully today.');
+  console.log('5. Patient field-level whitelist (incl. 0-10 table protection & qualitative box sync) to Healer A: PASS');
 
   // 5b. Attachment sync & RBAC: patient uploads medical_report, blocked from protocol; Healer A downloads; Admin/Healer B blocked
   const sampleB64 = Buffer.from('%PDF-1.4 sample report').toString('base64');
@@ -358,7 +378,21 @@ try {
   await ptPage.locator('#patient-age').fill('35');
   await ptPage.getByRole('button', { name: /^Save$/i }).click();
   await ptPage.getByText('Saved successfully.').waitFor({ timeout: 10000 });
-  console.log('7c. Real 3-tab browser test (Healer + Patient + Admin in same context): Patient saved successfully: PASS');
+  // Verify Patient Feedback 1 & 2 show ONLY the 3 qualitative feedback boxes (no 0-10 table, no Add Sheet button)
+  await ptPage.getByRole('button', { name: /^Feedback 1$/i }).click();
+  await ptPage.getByText("Patient's Feedback – Box 1").waitFor();
+  assert.equal(await ptPage.getByText("Patient's Feedback – Box 2").count(), 1);
+  assert.equal(await ptPage.getByText("Patient's Feedback – Box 3").count(), 1);
+  assert.equal(await ptPage.locator('textarea').count(), 3);
+  assert.equal(await ptPage.getByText(/Improvement measurement from the start/i).count(), 0);
+  assert.equal(await ptPage.locator('table').count(), 0);
+  await ptPage.getByRole('button', { name: /^Feedback 2$/i }).click();
+  await ptPage.getByText("Patient's Feedback – Box 1").waitFor();
+  assert.equal(await ptPage.locator('textarea').count(), 3);
+  assert.equal(await ptPage.getByText(/Improvement measurement from the start/i).count(), 0);
+  assert.equal(await ptPage.locator('table').count(), 0);
+  assert.equal(await ptPage.getByRole('button', { name: /Add Another Feedback Sheet/i }).count(), 0);
+  console.log('7c. Real 3-tab browser test (Healer + Patient + Admin in same context) & feedback-only patient UI: PASS');
 
   await browser.close();
   console.log('\nALL PORTAL SECURITY, SYNC, AND DYNAMIC MULTI-SHEET PDF TESTS PASSED!');

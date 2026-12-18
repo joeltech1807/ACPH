@@ -7,6 +7,7 @@ interface FeedbackSheetEditorProps {
   sheet: FeedbackSheet;
   pageLabel: string;
   subtitleTag?: string;
+  patientMode?: boolean;
   onChange: (updated: FeedbackSheet) => void;
 }
 
@@ -16,6 +17,7 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
   sheet,
   pageLabel,
   subtitleTag,
+  patientMode = false,
   onChange,
 }) => {
   const isMobile = useIsMobile();
@@ -67,14 +69,18 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
               </span>
             )}
           </div>
-          <p className="text-sm font-medium text-slate-800">
-            Improvement measurement from the start on a scale of 0-10
-          </p>
-          <p className="text-xs italic text-slate-600">
-            0 means no-discomfort, 10 being quite severe
-          </p>
+          {!patientMode && (
+            <>
+              <p className="text-sm font-medium text-slate-800">
+                Improvement measurement from the start on a scale of 0-10
+              </p>
+              <p className="text-xs italic text-slate-600">
+                0 means no-discomfort, 10 being quite severe
+              </p>
+            </>
+          )}
           <p className="text-xs italic text-slate-500">
-            Use more sheets if necessary for taking more feedback · {pageLabel}
+            {patientMode ? pageLabel : `Use more sheets if necessary for taking more feedback · ${pageLabel}`}
           </p>
         </div>
 
@@ -85,18 +91,25 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
           >
             Sheet No.
           </label>
-          <input
-            id={`sheet-no-${sheet.id}`}
-            type="text"
-            value={normalized.sheetNo}
-            onChange={(e) => onChange({ ...normalized, sheetNo: e.target.value })}
-            placeholder="e.g. 1"
-            className="w-24 rounded border border-slate-300 px-2.5 py-1 text-sm font-medium text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
-          />
+          {patientMode ? (
+            <div id={`sheet-no-${sheet.id}`} className="w-24 rounded border border-slate-200 bg-slate-50 px-2.5 py-1 text-sm font-medium text-slate-700">
+              {normalized.sheetNo || '—'}
+            </div>
+          ) : (
+            <input
+              id={`sheet-no-${sheet.id}`}
+              type="text"
+              value={normalized.sheetNo}
+              onChange={(e) => onChange({ ...normalized, sheetNo: e.target.value })}
+              placeholder="e.g. 1"
+              className="w-24 rounded border border-slate-300 px-2.5 py-1 text-sm font-medium text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+            />
+          )}
         </div>
       </div>
 
-      {/* Quantitative Rating: stacked cards on mobile, table on tablet/desktop */}
+      {/* Quantitative Rating: exclusively healer-facing (completely omitted in patientMode) */}
+      {!patientMode && (
       <div className="space-y-3">
         {isMobile ? (
           <div className="space-y-4">
@@ -276,10 +289,11 @@ export const FeedbackSheetEditor: React.FC<FeedbackSheetEditorProps> = ({
         </div>
         )}
       </div>
+      )}
 
       {/* Qualitative Feedback */}
       <div className="space-y-4">
-        <h3 className="text-sm font-semibold text-slate-800 text-center border-t border-slate-200 pt-5">
+        <h3 className={`text-sm font-semibold text-slate-800 text-center ${patientMode ? '' : 'border-t border-slate-200 pt-5'}`}>
           Qualitative Feedback from patients on important and relevant changes in condition to be
           recorded
         </h3>

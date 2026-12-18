@@ -6,11 +6,13 @@ import { FeedbackSheetEditor } from './FeedbackSheetEditor';
 
 interface Section4ContinuationSheetsProps {
   sheets: FeedbackSheet[];
+  patientMode?: boolean;
   onChange: (updated: FeedbackSheet[]) => void;
 }
 
 export const Section4ContinuationSheets: React.FC<Section4ContinuationSheetsProps> = ({
   sheets,
+  patientMode = false,
   onChange,
 }) => {
   const [activeIdx, setActiveIdx] = useState(0);
@@ -69,7 +71,7 @@ export const Section4ContinuationSheets: React.FC<Section4ContinuationSheetsProp
                 Feedback Sheet {idx + 2}
                 {s.sheetNo && s.sheetNo !== String(idx + 2) ? ` (#${s.sheetNo})` : ''}
               </button>
-              {idx > 0 && idx === safeIdx && (
+              {!patientMode && idx > 0 && idx === safeIdx && (
                 <button
                   type="button"
                   onClick={() => handleRemoveSheet(idx)}
@@ -83,20 +85,23 @@ export const Section4ContinuationSheets: React.FC<Section4ContinuationSheetsProp
           ))}
         </div>
 
-        <button
-          type="button"
-          onClick={handleAddSheet}
-          className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Add Another Feedback Sheet
-        </button>
+        {!patientMode && (
+          <button
+            type="button"
+            onClick={handleAddSheet}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add Another Feedback Sheet
+          </button>
+        )}
       </div>
 
       <FeedbackSheetEditor
         sheet={currentSheet}
         pageLabel={`ACPH Guidebook – Page 25 (PDF Page 4${safeIdx > 0 ? ` · Extra Sheet ${safeIdx + 1}` : ''})`}
         subtitleTag={`Feedback Sheet ${safeIdx + 2}`}
+        patientMode={patientMode}
         onChange={handleUpdateCurrent}
       />
     </div>

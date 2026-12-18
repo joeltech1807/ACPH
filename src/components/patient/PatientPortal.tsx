@@ -275,7 +275,7 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
                   <span className="text-xs font-bold uppercase text-slate-700">2. Feedback Sheet 1</span>
                   {progress.sections[3].hasAnyData ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <Clock className="h-4 w-4 text-amber-500" />}
                 </div>
-                <p className="text-xs text-slate-500">12-row 0–10 rating table &amp; 3 feedback boxes (Page 3)</p>
+                <p className="text-xs text-slate-500">3 qualitative feedback boxes (Page 3)</p>
               </button>
 
               <button type="button" onClick={() => setTab('feedback2')} className="rounded-xl border border-slate-200 bg-white p-4 text-left hover:border-blue-300 space-y-1.5">
@@ -283,7 +283,7 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
                   <span className="text-xs font-bold uppercase text-slate-700">3. Feedback Sheet 2</span>
                   {progress.sections[4].hasAnyData ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <Clock className="h-4 w-4 text-amber-500" />}
                 </div>
-                <p className="text-xs text-slate-500">Continuation 12-row table &amp; 3 feedback boxes (Page 4)</p>
+                <p className="text-xs text-slate-500">Continuation qualitative feedback boxes (Page 4)</p>
               </button>
             </div>
 
@@ -291,8 +291,8 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
               <p className="font-bold text-indigo-900">Quick Form &amp; Local AI Guidance</p>
               <ul className="list-disc pl-4 space-y-1 text-indigo-900/90 leading-relaxed">
                 <li><strong>Voice Dictation &amp; Polish:</strong> Tap inside any text box to open the free, on-device <em>Dictate</em> and <em>Enhance with AI</em> toolbar. Nothing is changed without your approval.</li>
-                <li><strong>Feedback Scale (0–10):</strong> <code>0</code> means no discomfort; <code>10</code> means quite severe. Fill in up to 4 symptoms in the header and rate each healing session.</li>
-                <li><strong>Healer-Only Sections:</strong> Scanning Results (Page 2), Protocol Understanding (Page 5), and Additional Comments (Page 6) are completed by your healer and are not editable here.</li>
+                <li><strong>Patient Feedback:</strong> Share your qualitative feedback in the three feedback boxes on each feedback sheet, along with the Healing No. and Date.</li>
+                <li><strong>Healer-Only Sections:</strong> Scanning Results (Page 2), the 0–10 improvement measurement table, Protocol Understanding (Page 5), and Additional Comments (Page 6) are completed by your healer and are not editable here.</li>
                 <li><strong>Medical Notice:</strong> Local AI helps only with grammar and typing—it does not diagnose conditions, invent symptoms, or advise stopping conventional medical care.</li>
               </ul>
             </div>
@@ -322,6 +322,7 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
               sheet={record.primaryFeedback}
               pageLabel="ACPH Guidebook – Page 24 (PDF Page 3)"
               subtitleTag="Feedback Sheet 1"
+              patientMode
               onChange={(updated) => updateRecord((prev) => ({ ...prev, primaryFeedback: updated }))}
             />
           </div>
@@ -331,6 +332,7 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
           <div className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-6">
             <Section4ContinuationSheets
               sheets={record.continuationSheets}
+              patientMode
               onChange={(updated) => updateRecord((prev) => ({ ...prev, continuationSheets: updated }))}
             />
           </div>
