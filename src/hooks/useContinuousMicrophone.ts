@@ -2,7 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_POST_SPEECH_DELAY_MS,
   DEFAULT_VAD_CONFIG,
+  normalizeSpeechPcm,
+  resampleFloat32,
 } from '../utils/voiceActivityDetection';
+import {
+  isMoonshineSupported,
+  loadMoonshineTranscriber,
+  transcribeShortDigitPcm,
+} from '../utils/moonshineStt';
 
 export type MicrophoneStatus =
   | 'off'
@@ -60,6 +67,12 @@ interface UseContinuousMicrophoneOptions {
   silenceThresholdMs?: number;
   /** Recognition language (default 'en-IN'). */
   lang?: string;
+  /**
+   * When true (e.g. Healing Number or 0–10 Symptom Rating), optimizes for short
+   * single-digit recognition: uses 'en-US' Web Speech API + automatic local
+   * Moonshine PCM burst fallback whenever Chrome silently drops a 1-syllable digit.
+   */
+  numericMode?: boolean;
 }
 
 export function useContinuousMicrophone({
@@ -67,6 +80,7 @@ export function useContinuousMicrophone({
   voiceEnabled,
   silenceThresholdMs = DEFAULT_VAD_CONFIG.silenceThresholdMs,
   lang = 'en-IN',
+  numericMode = false,
 }: UseContinuousMicrophoneOptions) {
   const [status, setStatus] = useState<MicrophoneStatus>('off');
   const [interimTranscript, setInterimTranscript] = useState('');
@@ -106,6 +120,22 @@ export function useContinuousMicrophone({
   silenceMsRef.current = silenceThresholdMs;
   const langRef = useRef(lang);
   langRef.current = lang;
+  const numericModeRef = useRef(numericMode);
+  numericModeRef.current = numericMode;
+
+  // Short-digit local PCM burst fallback refs (only used when numericMode is true and Chrome drops a 1-syllable digit)
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const burstNodeRef = useRef<ScriptProcessorNode | null>(null);
+  const lastWebSpeechResultAtRef = useRef(0);
+  const burstFallbackTimerRef = useRef<number | null>(null);
+  const burstTranscribingRef = useRef(false);
+
+  // Pre-warm local Moonshine tiny model silently in the background when numericMode is active
+  useEffect(() => {
+    if (!numericMode || !isMoonshineSupported()) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    void loadMoonshineTranscriber('tiny').catch(() => { /* fallback stays optional */ });
+  }, [numericMode]);
 
   const clearTimers = useCallback(() => {
     if (silenceTimerRef.current !== null) {
@@ -115,6 +145,10 @@ export function useContinuousMicrophone({
     if (restartTimerRef.current !== null) {
       window.clearTimeout(restartTimerRef.current);
       restartTimerRef.current = null;
+    }
+    if (burstFallbackTimerRef.current !== null) {
+      window.clearTimeout(burstFallbackTimerRef.current);
+      burstFallbackTimerRef.current = null;
     }
   }, []);
 
@@ -151,6 +185,14 @@ export function useContinuousMicrophone({
 
   /** Releases the persistent MediaStream and all its audio tracks. */
   const releaseStream = useCallback(() => {
+    if (burstNodeRef.current) {
+      try { burstNodeRef.current.disconnect(); burstNodeRef.current.onaudioprocess = null; } catch { /* ignore */ }
+      burstNodeRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
     const stream = streamRef.current;
     streamRef.current = null;
     if (stream) {
@@ -239,7 +281,7 @@ export function useContinuousMicrophone({
     }
 
     const rec = new Ctor();
-    rec.lang = langRef.current;
+    rec.lang = numericModeRef.current ? 'en-US' : langRef.current;
     rec.interimResults = true;
     rec.maxAlternatives = 5;
     // Use single-utterance mode (continuous=false) with automatic instant restart on onend:
@@ -252,6 +294,11 @@ export function useContinuousMicrophone({
       if (!sessionActiveRef.current || ttsSpeakingRef.current || processingLockRef.current) return;
       consecutiveErrorsRef.current = 0;
       noSpeechStreakRef.current = 0;
+      lastWebSpeechResultAtRef.current = Date.now();
+      if (burstFallbackTimerRef.current !== null) {
+        window.clearTimeout(burstFallbackTimerRef.current);
+        burstFallbackTimerRef.current = null;
+      }
 
       const startIdx = 0;
       let interim = '';
@@ -457,6 +504,106 @@ export function useContinuousMicrophone({
           };
         }
         streamRef.current = stream;
+
+        // Attach lightweight local PCM burst monitor on real MediaStreams so if Chrome's
+        // Web Speech API silently drops a 1-syllable digit ("one", "3"), Moonshine transcribes it.
+        if (
+          typeof MediaStream !== 'undefined' &&
+          stream instanceof MediaStream &&
+          isMoonshineSupported() &&
+          typeof window !== 'undefined'
+        ) {
+          const AudioCtx = window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+          if (AudioCtx) {
+            try {
+              const ctx = new AudioCtx();
+              audioCtxRef.current = ctx;
+              const src = ctx.createMediaStreamSource(stream);
+              const proc = ctx.createScriptProcessor(4096, 1, 1);
+              burstNodeRef.current = proc;
+              const sampleRate = ctx.sampleRate || 48000;
+              const preRollFrames: Float32Array[] = [];
+              const maxPreRoll = Math.max(2, Math.ceil((0.35 * sampleRate) / 4096));
+              let burstFrames: Float32Array[] = [];
+              let inBurst = false;
+              let silentFrames = 0;
+              const silenceLimitFrames = Math.max(2, Math.ceil((0.32 * sampleRate) / 4096));
+
+              proc.onaudioprocess = (ev) => {
+                if (!sessionActiveRef.current || !numericModeRef.current || ttsSpeakingRef.current || processingLockRef.current || burstTranscribingRef.current) {
+                  inBurst = false;
+                  burstFrames = [];
+                  silentFrames = 0;
+                  return;
+                }
+                const ch = ev.inputBuffer.getChannelData(0);
+                let sumSq = 0;
+                for (let i = 0; i < ch.length; i++) sumSq += ch[i] * ch[i];
+                const rms = Math.sqrt(sumSq / ch.length);
+                const copy = new Float32Array(ch);
+
+                if (!inBurst) {
+                  preRollFrames.push(copy);
+                  if (preRollFrames.length > maxPreRoll) preRollFrames.shift();
+                  if (rms > 0.015) {
+                    inBurst = true;
+                    silentFrames = 0;
+                    burstFrames = [...preRollFrames];
+                  }
+                } else {
+                  burstFrames.push(copy);
+                  if (rms > 0.012) {
+                    silentFrames = 0;
+                  } else {
+                    silentFrames += 1;
+                  }
+                  const totalSec = (burstFrames.length * 4096) / sampleRate;
+                  if (silentFrames >= silenceLimitFrames || totalSec >= 2.2) {
+                    const captured = burstFrames;
+                    const burstEndedAt = Date.now();
+                    inBurst = false;
+                    burstFrames = [];
+                    silentFrames = 0;
+                    if (totalSec < 0.15) return;
+
+                    // Wait 450ms to let Chrome Web Speech API handle it first; if Chrome stayed silent, run local Moonshine!
+                    if (burstFallbackTimerRef.current !== null) {
+                      window.clearTimeout(burstFallbackTimerRef.current);
+                    }
+                    burstFallbackTimerRef.current = window.setTimeout(() => {
+                      burstFallbackTimerRef.current = null;
+                      if (!sessionActiveRef.current || !numericModeRef.current || ttsSpeakingRef.current || processingLockRef.current) return;
+                      if (lastWebSpeechResultAtRef.current >= burstEndedAt - 900) return;
+
+                      const totalLen = captured.reduce((acc, f) => acc + f.length, 0);
+                      const merged = new Float32Array(totalLen);
+                      let off = 0;
+                      for (const f of captured) { merged.set(f, off); off += f.length; }
+                      // Pad 300ms silence before & after so Moonshine never clips a 1-syllable digit
+                      const resampled = normalizeSpeechPcm(resampleFloat32(merged, sampleRate, 16000));
+                      const pad = 4800; // 300ms @ 16kHz
+                      const padded = new Float32Array(resampled.length + pad * 2);
+                      padded.set(resampled, pad);
+
+                      burstTranscribingRef.current = true;
+                      void transcribeShortDigitPcm(padded)
+                        .then((txt) => {
+                          if (!txt) return;
+                          if (!sessionActiveRef.current || ttsSpeakingRef.current || processingLockRef.current) return;
+                          if (lastWebSpeechResultAtRef.current >= burstEndedAt - 900) return;
+                          commitTranscriptOnce(txt, [txt]);
+                        })
+                        .catch(() => { /* ignore fallback error */ })
+                        .finally(() => { burstTranscribingRef.current = false; });
+                    }, 450);
+                  }
+                }
+              };
+              src.connect(proc);
+              proc.connect(ctx.destination);
+            } catch { /* ignore AudioContext failures */ }
+          }
+        }
       } catch (err) {
         const name = err instanceof Error ? err.name : '';
         if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {

@@ -330,6 +330,24 @@ export async function startMoonshineMicSession(
   };
 }
 
+const DIGIT_KEYTERMS = [
+  'zero', 'one', 'two', 'three', 'four', 'five',
+  'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve',
+];
+
+/**
+ * Transcribes a short 16 kHz mono PCM burst biased toward spoken digits 0–12.
+ * Used as an automatic local safety net when Chrome's Web Speech API silently drops
+ * a 1-syllable digit (e.g. "one", "two", "three").
+ */
+export async function transcribeShortDigitPcm(pcm16k: Float32Array): Promise<string> {
+  if (!isMoonshineSupported() || pcm16k.length < 1600) return '';
+  const transcriber = await loadMoonshineTranscriber('tiny');
+  try { transcriber.setKeyterms(DIGIT_KEYTERMS); } catch { /* ignore */ }
+  const res = transcriber.transcribe(pcm16k, { sampleRate: 16000 });
+  return (res.lines ?? []).map((l) => l.text).join(' ').trim();
+}
+
 export async function clearMoonshineCache(): Promise<void> {
   try { localStorage.removeItem(DOWNLOADED_MODELS_KEY); } catch { /* ignore */ }
   if (activeTranscriber) {

@@ -597,7 +597,7 @@ export function parseRatingResponse(rawInput: string): { ok: true; value: string
     fine: 5,
     sex: 6, sicks: 6,
     heaven: 7,
-    ate: 8,
+    ate: 8, eat: 8,
     nigh: 9,
     tin: 10, then: 10,
   };
@@ -696,7 +696,7 @@ export function parseHealingNumber(rawInput: string): { ok: true; value: string 
     fine: '5',
     sex: '6', sicks: '6',
     heaven: '7',
-    ate: '8',
+    ate: '8', eat: '8',
     nigh: '9',
     tin: '10', then: '10',
   };
