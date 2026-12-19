@@ -4,6 +4,7 @@ import { AmbientBlobs } from '../AmbientBlobs';
 import { AmbientLotusBackdrop, LuxuryChakraMedallion } from '../Illustrations';
 import { ArrowRight, CheckCircle2, Eye, EyeOff, KeyRound, Lock, Mic, ShieldCheck, Sparkles, Stethoscope, User, UserPlus } from 'lucide-react';
 import { authApi, invitationsApi, type AuthUser, type UserRole } from '../../api/client';
+import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface LoginPortalProps {
   initialInviteCode?: string;
@@ -44,6 +45,39 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({ initialInviteCode = ''
       onAuthenticated(user);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign-in failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGoogleLogin = async (credential: string) => {
+    setError('');
+    setBusy(true);
+    try {
+      const { user } = await authApi.googleLogin(credential, role);
+      onAuthenticated(user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Google Sign-In failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleActivateGoogle = async (credential: string) => {
+    setError('');
+    setBusy(true);
+    try {
+      const { user } = await invitationsApi.activateGoogle({
+        patientName: inviteName.trim(),
+        code: inviteCode.trim(),
+        credential,
+      });
+      if (window.location.search.includes('invite=')) {
+        window.history.replaceState({}, '', window.location.pathname);
+      }
+      onAuthenticated(user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not activate account with Google.');
     } finally {
       setBusy(false);
     }
@@ -226,6 +260,29 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({ initialInviteCode = ''
                     </span>
                   </div>
 
+                  <div className="space-y-2.5">
+                    <GoogleSignInButton
+                      portalLabel={PORTALS.find((p) => p.role === role)?.title ?? role}
+                      disabled={busy}
+                      onCredential={handleGoogleLogin}
+                    />
+                    <p className="text-[11px] text-center text-[#786E5C]">
+                      {role === 'admin'
+                        ? 'Admin Google Sign-In is restricted exclusively to the authorised ACPH Admin account.'
+                        : role === 'healer'
+                          ? 'Only Healer Google accounts pre-authorised by the Admin can sign in.'
+                          : 'Only Patient Google accounts pre-authorised by your Healer or Admin can sign in.'}
+                    </p>
+                  </div>
+
+                  <div className="relative flex items-center py-0.5">
+                    <div className="flex-grow border-t border-[#E5DCC8]" />
+                    <span className="mx-3 shrink-0 text-[10px] font-bold uppercase tracking-wider text-[#8E6E1B]">
+                      Or sign in with ACPH username
+                    </span>
+                    <div className="flex-grow border-t border-[#E5DCC8]" />
+                  </div>
+
                   <form onSubmit={handleLogin} className="space-y-3.5">
                     <div>
                       <label htmlFor="login-username" className="block text-xs font-semibold text-[#4A4335] mb-1">
@@ -366,6 +423,26 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({ initialInviteCode = ''
                       <span>Invitation verified for <strong>{inviteName}</strong> (Healer: {healerName}).</span>
                     </p>
                   </div>
+
+                  <div className="space-y-2 rounded-xl border border-[#E5DCC8] bg-[#FCF9F0] p-3">
+                    <p className="text-[11px] font-semibold text-[#5E5544] text-center">
+                      Link &amp; activate instantly with your Google account
+                    </p>
+                    <GoogleSignInButton
+                      portalLabel="Activate Patient Portal"
+                      disabled={busy}
+                      onCredential={handleActivateGoogle}
+                    />
+                  </div>
+
+                  <div className="relative flex items-center py-0.5">
+                    <div className="flex-grow border-t border-[#E5DCC8]" />
+                    <span className="mx-3 shrink-0 text-[10px] font-bold uppercase tracking-wider text-[#8E6E1B]">
+                      Or create a username &amp; password
+                    </span>
+                    <div className="flex-grow border-t border-[#E5DCC8]" />
+                  </div>
+
                   <form onSubmit={handleActivate} className="space-y-3.5">
                     <div>
                       <label htmlFor="act-username" className="block text-xs font-semibold text-[#4A4335] mb-1">

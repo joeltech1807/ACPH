@@ -9,6 +9,11 @@ CREATE TABLE IF NOT EXISTS users (
   display_name TEXT NOT NULL,
   email TEXT NOT NULL DEFAULT '',
   phone TEXT NOT NULL DEFAULT '',
+  google_sub TEXT,
+  google_email_norm TEXT,
+  google_linked_at TEXT,
+  last_login_at TEXT,
+  session_version INTEGER NOT NULL DEFAULT 1,
   signature_image TEXT,
   active INTEGER NOT NULL DEFAULT 1,
   must_change_password INTEGER NOT NULL DEFAULT 0,
@@ -18,6 +23,8 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users (LOWER(username));
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users (google_sub) WHERE google_sub IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_email_norm ON users (google_email_norm) WHERE google_email_norm IS NOT NULL AND google_email_norm != '';
 
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
@@ -93,3 +100,13 @@ CREATE TABLE IF NOT EXISTS feedback_assistant_history (
 );
 
 CREATE INDEX IF NOT EXISTS idx_feedback_assistant_history_record ON feedback_assistant_history(record_id);
+
+CREATE TABLE IF NOT EXISTS google_identities (
+  email_norm TEXT PRIMARY KEY,
+  google_sub TEXT UNIQUE,
+  user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('admin', 'healer', 'patient')),
+  record_id TEXT REFERENCES patient_records(id) ON DELETE CASCADE,
+  linked_at TEXT,
+  updated_at TEXT NOT NULL
+);

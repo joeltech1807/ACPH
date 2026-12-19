@@ -64,21 +64,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [newUser, setNewUser] = useState('');
   const [newPass, setNewPass] = useState('');
   const [newName, setNewName] = useState('');
-  const [newEmail, setNewEmail] = useState('');
+  const [newGoogleEmail, setNewGoogleEmail] = useState('');
   const [newPhone, setNewPhone] = useState('');
   const [creating, setCreating] = useState(false);
 
-  // Reset password modal inline
+  // Edit / Reset password modal inline
   const [editingHealer, setEditingHealer] = useState<HealerSummary | null>(null);
   const [editName, setEditName] = useState('');
-  const [editEmail, setEditEmail] = useState('');
+  const [editGoogleEmail, setEditGoogleEmail] = useState('');
   const [editPhone, setEditPhone] = useState('');
   const [editPassword, setEditPassword] = useState('');
 
-  // Admin profile & password
+  // Admin profile & security
   const [profileName, setProfileName] = useState(user.displayName);
-  const [profileEmail, setProfileEmail] = useState(user.email);
+  const [profileUsername, setProfileUsername] = useState(user.username);
   const [profilePhone, setProfilePhone] = useState(user.phone);
+  const [profileReauthPw, setProfileReauthPw] = useState('');
   const [curPw, setCurPw] = useState('');
   const [nxtPw, setNxtPw] = useState('');
 
@@ -117,12 +118,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         username: newUser.trim(),
         password: newPass,
         displayName: newName.trim(),
-        email: newEmail.trim(),
+        googleEmail: newGoogleEmail.trim(),
+        email: newGoogleEmail.trim(),
         phone: newPhone.trim(),
       });
       setHealers((prev) => [healer, ...prev]);
-      setNewUser(''); setNewPass(''); setNewName(''); setNewEmail(''); setNewPhone('');
-      setNotice(`Healer "${healer.displayName}" created (password change required on first login).`);
+      setNewUser(''); setNewPass(''); setNewName(''); setNewGoogleEmail(''); setNewPhone('');
+      setNotice(`Healer "${healer.displayName}" created.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create healer.');
     } finally {
@@ -141,14 +143,47 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const handleReauthoriseHealerGoogle = async (h: HealerSummary) => {
+    if (!window.confirm(`Require "${h.displayName}" to re-verify their Google account (${h.googleEmail}) on next sign-in?`)) return;
+    setError(''); setNotice('');
+    try {
+      const { healer } = await adminApi.reauthoriseHealerGoogle(h.id);
+      setHealers((prev) => prev.map((x) => (x.id === h.id ? healer : x)));
+      setNotice(`Google link reset for "${healer.displayName}". They must sign in with ${healer.googleEmail} to re-link.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to reset Google link.');
+    }
+  };
+
+  const handleRevokeHealerGoogle = async (h: HealerSummary) => {
+    if (!window.confirm(`Revoke access and sign out all active sessions for "${h.displayName}"?`)) return;
+    setError(''); setNotice('');
+    try {
+      const { healer } = await adminApi.revokeHealerGoogle(h.id, false);
+      setHealers((prev) => prev.map((x) => (x.id === h.id ? healer : x)));
+      setNotice(`Access revoked for "${healer.displayName}".`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to revoke healer access.');
+    }
+  };
+
   const handleSaveHealerEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingHealer) return;
+    const prevGoogle = (editingHealer.googleEmail ?? '').trim().toLowerCase();
+    const nextGoogle = editGoogleEmail.trim().toLowerCase();
+    if (prevGoogle && prevGoogle !== nextGoogle) {
+      const ok = window.confirm(
+        `Change authorised Google email from "${prevGoogle}" to "${nextGoogle || '(none)'}"? The old Google account will be unlinked immediately.`,
+      );
+      if (!ok) return;
+    }
     setError(''); setNotice('');
     try {
       const { healer } = await adminApi.updateHealer(editingHealer.id, {
         displayName: editName.trim(),
-        email: editEmail.trim(),
+        googleEmail: editGoogleEmail.trim(),
+        email: editGoogleEmail.trim() || editingHealer.email,
         phone: editPhone.trim(),
         ...(editPassword ? { password: editPassword } : {}),
       });
@@ -165,11 +200,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     e.preventDefault();
     setError(''); setNotice('');
     try {
-      const { user: updated } = await authApi.updateProfile({ displayName: profileName, email: profileEmail, phone: profilePhone });
+      const { user: updated } = await authApi.updateAdminAccount({
+        displayName: profileName.trim(),
+        username: profileUsername.trim(),
+        phone: profilePhone.trim(),
+        currentPassword: profileReauthPw,
+      });
       onUserUpdated(updated);
-      setNotice('Admin profile updated.');
+      setProfileReauthPw('');
+      setNotice('Admin ACPH account updated. Your authorised Google email remains unchanged.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update profile.');
+      setError(err instanceof Error ? err.message : 'Failed to update Admin account.');
+    }
+  };
+
+  const handleLogoutAllSessions = async () => {
+    if (!window.confirm('Sign out of all active Admin sessions across all devices?')) return;
+    setError(''); setNotice('');
+    try {
+      await authApi.logoutAll();
+      onLogout();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to sign out of all sessions.');
     }
   };
 
@@ -417,20 +469,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </h2>
                 <form onSubmit={handleCreateHealer} className="space-y-3">
                   <div>
-                    <label htmlFor="h-name" className="block text-xs font-semibold text-[#4A4335] mb-1">Full Name</label>
+                    <label htmlFor="h-name" className="block text-xs font-semibold text-[#4A4335] mb-1">Healer&apos;s Full Name</label>
                     <input id="h-name" required value={newName} onChange={(e) => setNewName(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
                   </div>
                   <div>
-                    <label htmlFor="h-user" className="block text-xs font-semibold text-[#4A4335] mb-1">Username</label>
+                    <label htmlFor="h-google-email" className="block text-xs font-semibold text-[#4A4335] mb-1">Authorised Google Account (Email)</label>
+                    <input id="h-google-email" type="email" placeholder="healer@gmail.com" value={newGoogleEmail} onChange={(e) => setNewGoogleEmail(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
+                  </div>
+                  <div>
+                    <label htmlFor="h-user" className="block text-xs font-semibold text-[#4A4335] mb-1">ACPH Username</label>
                     <input id="h-user" required minLength={3} value={newUser} onChange={(e) => setNewUser(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
                   </div>
                   <div>
                     <label htmlFor="h-pass" className="block text-xs font-semibold text-[#4A4335] mb-1">Temporary Password (min 6)</label>
                     <input id="h-pass" type="password" required minLength={6} value={newPass} onChange={(e) => setNewPass(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
-                  </div>
-                  <div>
-                    <label htmlFor="h-email" className="block text-xs font-semibold text-[#4A4335] mb-1">Email (optional)</label>
-                    <input id="h-email" type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
                   </div>
                   <div>
                     <label htmlFor="h-phone" className="block text-xs font-semibold text-[#4A4335] mb-1">Phone (optional)</label>
@@ -465,11 +517,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             {h.active ? (
                               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-800"><CheckCircle2 className="h-3 w-3" />Active</span>
                             ) : (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 border border-rose-200 px-2 py-0.5 text-[10px] font-semibold text-rose-800"><XCircle className="h-3 w-3" />Disabled</span>
+                              <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 border border-rose-200 px-2 py-0.5 text-[10px] font-semibold text-rose-800"><XCircle className="h-3 w-3" />Inactive</span>
                             )}
+                            {h.googleEmail ? (
+                              h.googleLinked ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 border border-sky-200 px-2 py-0.5 text-[10px] font-semibold text-sky-800">Google: Linked</span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-semibold text-amber-800">Google: Pending Activation</span>
+                              )
+                            ) : null}
                           </div>
                           <p className="text-xs text-[#786E5C] mt-0.5">
-                            {h.email || 'No email'} · {h.phone || 'No phone'} · <strong className="text-[#4A4335]">{h.patientCount}</strong> private patient record(s)
+                            Google: <strong className="text-[#4A4335]">{h.googleEmail || 'Not assigned'}</strong> · {h.phone || 'No phone'} · <strong className="text-[#4A4335]">{h.patientCount}</strong> private patient record(s)
+                            {h.lastLoginAt ? ` · Last login: ${new Date(h.lastLoginAt).toLocaleString()}` : ''}
                           </p>
                           <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-[#E5DCC8] bg-[#FAF6EC] px-3 py-1.5 text-[11px] text-[#4A4335]">
                             <span className="inline-flex items-center gap-1">
@@ -520,11 +580,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <div className="flex flex-wrap gap-1.5 shrink-0">
                           <button
                             type="button"
-                            onClick={() => { setEditingHealer(h); setEditName(h.displayName); setEditEmail(h.email); setEditPhone(h.phone); setEditPassword(''); }}
+                            onClick={() => { setEditingHealer(h); setEditName(h.displayName); setEditGoogleEmail(h.googleEmail || h.email || ''); setEditPhone(h.phone); setEditPassword(''); }}
                             className="acph-btn acph-btn-secondary rounded-xl px-3 py-1.5 text-xs font-semibold"
                           >
                             Edit / Reset PW
                           </button>
+                          {h.googleEmail && (
+                            <button
+                              type="button"
+                              onClick={() => void handleReauthoriseHealerGoogle(h)}
+                              className="acph-btn rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-900 hover:bg-sky-100"
+                            >
+                              Reauthorise Google
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => void toggleHealerActive(h)}
@@ -536,6 +605,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           >
                             {h.active ? 'Deactivate' : 'Activate'}
                           </button>
+                          {h.active && (
+                            <button
+                              type="button"
+                              onClick={() => void handleRevokeHealerGoogle(h)}
+                              className="acph-btn rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+                            >
+                              Revoke Access
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -546,38 +624,84 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           )}
 
           {tab === 'profile' && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl">
-              <form onSubmit={handleSaveProfile} className="acph-card-luxe relative overflow-hidden rounded-2xl p-5 space-y-3.5">
+            <div className="space-y-6 max-w-4xl">
+              <div className="acph-card-luxe relative overflow-hidden rounded-2xl p-5 space-y-3">
                 <div className="acph-gold-rule absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
-                <h2 className="acph-heading text-sm font-bold text-[#181510]">Admin Profile</h2>
-                <div>
-                  <label className="block text-xs font-semibold text-[#4A4335] mb-1">Display Name</label>
-                  <input required value={profileName} onChange={(e) => setProfileName(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="acph-heading text-sm font-bold text-[#181510]">Linked Google Account &amp; Security</h2>
+                    <p className="text-xs text-[#786E5C] mt-0.5">
+                      Admin Google Sign-In is locked to the authorised backend allowlist. Changing your ACPH username or local password does not change your Google email.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleLogoutAllSessions()}
+                    className="acph-btn rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+                  >
+                    Sign Out of All Sessions
+                  </button>
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#4A4335] mb-1">Email</label>
-                  <input type="email" value={profileEmail} onChange={(e) => setProfileEmail(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                  <div className="rounded-xl border border-[#E5DCC8] bg-[#FAF6EC] px-3 py-2.5">
+                    <span className="block text-[10px] font-bold uppercase tracking-wider text-[#786E5C]">Authorised Google Account</span>
+                    <span className="mt-0.5 block font-mono font-semibold text-[#181510]">{user.googleEmail || '24l142@psgitech.ac.in'}</span>
+                  </div>
+                  <div className="rounded-xl border border-[#E5DCC8] bg-[#FAF6EC] px-3 py-2.5">
+                    <span className="block text-[10px] font-bold uppercase tracking-wider text-[#786E5C]">Google Link Status</span>
+                    <span className="mt-0.5 block font-semibold text-[#181510]">
+                      {user.googleLinked ? 'Linked & Verified' : 'Pending First Google Sign-In'}
+                    </span>
+                  </div>
+                  <div className="rounded-xl border border-[#E5DCC8] bg-[#FAF6EC] px-3 py-2.5">
+                    <span className="block text-[10px] font-bold uppercase tracking-wider text-[#786E5C]">Last Login / Status</span>
+                    <span className="mt-0.5 block font-semibold text-[#181510]">
+                      {user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleString() : 'Active Session'} · {user.active ? 'Active' : 'Inactive'}
+                    </span>
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#4A4335] mb-1">Phone</label>
-                  <input value={profilePhone} onChange={(e) => setProfilePhone(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
-                </div>
-                <button type="submit" className="acph-btn acph-btn-gold rounded-xl px-4 py-2 text-xs font-bold">Save Profile</button>
-              </form>
+              </div>
 
-              <form onSubmit={handleChangePassword} className="acph-card relative overflow-hidden rounded-2xl p-5 space-y-3.5">
-                <div className="acph-gold-rule absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
-                <h2 className="acph-heading text-sm font-bold text-[#181510]">Change Password</h2>
-                <div>
-                  <label className="block text-xs font-semibold text-[#4A4335] mb-1">Current Password</label>
-                  <input type="password" required value={curPw} onChange={(e) => setCurPw(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#4A4335] mb-1">New Password (min 6)</label>
-                  <input type="password" required minLength={6} value={nxtPw} onChange={(e) => setNxtPw(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
-                </div>
-                <button type="submit" className="acph-btn acph-btn-dark rounded-xl px-4 py-2 text-xs font-semibold">Update Password</button>
-              </form>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <form onSubmit={handleSaveProfile} className="acph-card-luxe relative overflow-hidden rounded-2xl p-5 space-y-3.5">
+                  <div className="acph-gold-rule absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
+                  <h2 className="acph-heading text-sm font-bold text-[#181510]">Admin ACPH Account Settings</h2>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#4A4335] mb-1">ACPH Display Name</label>
+                    <input required value={profileName} onChange={(e) => setProfileName(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#4A4335] mb-1">ACPH Local Username</label>
+                    <input required minLength={3} value={profileUsername} onChange={(e) => setProfileUsername(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#4A4335] mb-1">Phone</label>
+                    <input value={profilePhone} onChange={(e) => setProfilePhone(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#4A4335] mb-1">Current Local Password (reauthentication required)</label>
+                    <input type="password" required value={profileReauthPw} onChange={(e) => setProfileReauthPw(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
+                  </div>
+                  <button type="submit" className="acph-btn acph-btn-gold rounded-xl px-4 py-2 text-xs font-bold">Save Account Settings</button>
+                </form>
+
+                <form onSubmit={handleChangePassword} className="acph-card relative overflow-hidden rounded-2xl p-5 space-y-3.5">
+                  <div className="acph-gold-rule absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
+                  <h2 className="acph-heading text-sm font-bold text-[#181510]">Change ACPH Local Password</h2>
+                  <p className="text-[11px] text-[#786E5C]">
+                    Updates only your local ACPH password. Your Google Account password is managed through Google Account security settings.
+                  </p>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#4A4335] mb-1">Current Password</label>
+                    <input type="password" required value={curPw} onChange={(e) => setCurPw(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#4A4335] mb-1">New Password (min 6)</label>
+                    <input type="password" required minLength={6} value={nxtPw} onChange={(e) => setNxtPw(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
+                  </div>
+                  <button type="submit" className="acph-btn acph-btn-dark rounded-xl px-4 py-2 text-xs font-semibold">Update Local Password</button>
+                </form>
+              </div>
             </div>
           )}
         </main>
@@ -593,8 +717,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <input required value={editName} onChange={(e) => setEditName(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-[#4A4335] mb-1">Email</label>
-              <input type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
+              <label className="block text-xs font-semibold text-[#4A4335] mb-1">Authorised Google Account (Email)</label>
+              <input type="email" placeholder="healer@gmail.com" value={editGoogleEmail} onChange={(e) => setEditGoogleEmail(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
+              {editingHealer.googleEmail && editGoogleEmail.trim().toLowerCase() !== editingHealer.googleEmail.trim().toLowerCase() && (
+                <p className="mt-1 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1">
+                  Changing this email will immediately unlink the previous Google account and require re-verification.
+                </p>
+              )}
             </div>
             <div>
               <label className="block text-xs font-semibold text-[#4A4335] mb-1">Phone</label>

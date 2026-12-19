@@ -1,5 +1,13 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { publicUser } from './db.mjs';
+import {
+  GoogleAuthError,
+  getAllowedAdminGoogleEmail,
+  getGoogleClientId,
+  isValidEmail,
+  normalizeGoogleEmail,
+  verifyGoogleIdToken,
+} from './googleAuth.mjs';
 import {
   INVITE_TTL_MS,
   MAX_INVITE_ATTEMPTS,
@@ -64,7 +72,7 @@ async function readJson(req, limit = MAX_JSON_BYTES) {
   return raw ? JSON.parse(raw) : {};
 }
 
-export function createApiHandler(db) {
+export function createApiHandler(db, options = {}) {
   const lookupSessionToken = async (token) => {
     if (!token) return null;
     const tokenHash = sha256(token);
@@ -105,6 +113,104 @@ export function createApiHandler(db) {
     `, recordId ?? null, actor?.id ?? null, actor?.role ?? 'system', action, String(details).slice(0, 500), new Date().toISOString());
   };
 
+  class HttpError extends Error {
+    constructor(status, message, code = 'ERROR') {
+      super(message);
+      this.status = status;
+      this.code = code;
+    }
+  }
+
+  /**
+   * Atomically synchronizes a user's authorized Google email in `google_identities` and `users`.
+   * Enforces global uniqueness across Admin, Healers, and Patients.
+   * When the authorized email changes, any previously linked `google_sub` and active sessions are invalidated.
+   */
+  const syncUserGoogleIdentity = async (tx, { userId, role, googleEmail, recordId = null, revokeIfChanged = true }) => {
+    const emailNorm = normalizeGoogleEmail(googleEmail);
+    const now = new Date().toISOString();
+    const current = await tx.get('SELECT google_email_norm, google_sub, email FROM users WHERE id = ?', userId);
+    if (!current) throw new HttpError(404, 'User not found.');
+    const prevNorm = normalizeGoogleEmail(current.google_email_norm);
+
+    if (!emailNorm) {
+      if (role === 'admin') {
+        throw new HttpError(400, 'Admin Google account email cannot be cleared.');
+      }
+      await tx.run('DELETE FROM google_identities WHERE user_id = ?', userId);
+      await tx.run('UPDATE users SET google_email_norm = NULL, google_sub = NULL, google_linked_at = NULL, updated_at = ? WHERE id = ?', now, userId);
+      if (prevNorm && revokeIfChanged) {
+        await tx.run('DELETE FROM sessions WHERE user_id = ?', userId);
+        await tx.run('UPDATE users SET session_version = session_version + 1 WHERE id = ?', userId);
+      }
+      return { changed: Boolean(prevNorm), emailNorm: '' };
+    }
+
+    if (!isValidEmail(emailNorm)) {
+      throw new HttpError(400, 'Please enter a valid Google email address.');
+    }
+
+    if (role !== 'admin' && emailNorm === getAllowedAdminGoogleEmail()) {
+      throw new HttpError(409, 'This Google email is reserved for Admin access and cannot be assigned to another role.', 'GOOGLE_EMAIL_RESERVED');
+    }
+
+    const existingIdentity = await tx.get('SELECT user_id, role FROM google_identities WHERE email_norm = ?', emailNorm);
+    if (existingIdentity && existingIdentity.user_id !== userId) {
+      throw new HttpError(409, 'This Google email is already authorised for another ACPH account.', 'GOOGLE_EMAIL_IN_USE');
+    }
+
+    const existingUser = await tx.get('SELECT id FROM users WHERE google_email_norm = ? AND id != ?', emailNorm, userId);
+    if (existingUser) {
+      throw new HttpError(409, 'This Google email is already authorised for another ACPH account.', 'GOOGLE_EMAIL_IN_USE');
+    }
+
+    if (prevNorm !== emailNorm) {
+      await tx.run('DELETE FROM google_identities WHERE user_id = ?', userId);
+      await tx.run(
+        `INSERT INTO google_identities (email_norm, google_sub, user_id, role, record_id, linked_at, updated_at)
+         VALUES (?, NULL, ?, ?, ?, NULL, ?)`,
+        emailNorm,
+        userId,
+        role,
+        recordId,
+        now,
+      );
+      const nextDisplayEmail = !current.email || normalizeGoogleEmail(current.email) === prevNorm ? emailNorm : current.email;
+      await tx.run(
+        'UPDATE users SET google_email_norm = ?, google_sub = NULL, google_linked_at = NULL, email = ?, updated_at = ? WHERE id = ?',
+        emailNorm,
+        nextDisplayEmail,
+        now,
+        userId,
+      );
+      if (revokeIfChanged) {
+        await tx.run('DELETE FROM sessions WHERE user_id = ?', userId);
+        await tx.run('UPDATE users SET session_version = session_version + 1 WHERE id = ?', userId);
+      }
+      return { changed: true, emailNorm };
+    }
+
+    // Ensure registry row exists even if user was migrated
+    const ownReg = await tx.get('SELECT email_norm, record_id FROM google_identities WHERE user_id = ?', userId);
+    if (!ownReg) {
+      await tx.run(
+        `INSERT INTO google_identities (email_norm, google_sub, user_id, role, record_id, linked_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        emailNorm,
+        current.google_sub ?? null,
+        userId,
+        role,
+        recordId,
+        current.google_sub ? now : null,
+        now,
+      );
+    } else if (recordId && ownReg.record_id !== recordId) {
+      await tx.run('UPDATE google_identities SET record_id = ?, updated_at = ? WHERE user_id = ?', recordId, now, userId);
+    }
+
+    return { changed: false, emailNorm };
+  };
+
   const serializeRecord = async (row, viewer, { includePatientPassword = false } = {}) => {
     const data = JSON.parse(row.data_json);
     // Keep JSON payload id strictly synced to the authoritative DB primary key
@@ -116,7 +222,7 @@ export function createApiHandler(db) {
     const isOwner = Boolean(viewer && (viewer.role === 'admin' || viewer.role === 'healer') && row.owner_id === viewer.id && row.owner_type === viewer.role);
     let patientAccount = null;
     if (isOwner && row.patient_user_id) {
-      const pu = await db.get('SELECT id, username, display_name, active, updated_at, password_enc FROM users WHERE id = ?', row.patient_user_id);
+      const pu = await db.get('SELECT id, username, display_name, active, updated_at, password_enc, google_email_norm, google_sub, google_linked_at, last_login_at FROM users WHERE id = ?', row.patient_user_id);
       if (pu) {
         patientAccount = {
           id: pu.id,
@@ -124,6 +230,10 @@ export function createApiHandler(db) {
           displayName: pu.display_name,
           active: Boolean(Number(pu.active)),
           updatedAt: pu.updated_at,
+          googleEmail: pu.google_email_norm ?? '',
+          googleLinked: Boolean(pu.google_sub),
+          googleLinkedAt: pu.google_linked_at ?? null,
+          lastLoginAt: pu.last_login_at ?? null,
           ...(includePatientPassword ? { password: decryptCredential(pu.password_enc) } : {}),
         };
       }
@@ -230,9 +340,212 @@ export function createApiHandler(db) {
         if (portalRole && ['admin', 'healer', 'patient'].includes(portalRole) && user.role !== portalRole) {
           return sendJson(res, 403, { error: `Please sign in through the ${user.role.charAt(0).toUpperCase() + user.role.slice(1)} Login portal.` });
         }
+        await db.run('UPDATE users SET last_login_at = ? WHERE id = ?', new Date().toISOString(), user.id);
+        const freshUser = await db.get('SELECT * FROM users WHERE id = ?', user.id);
         const cookies = await createSession(user.id, req, user.role);
         await logAudit(null, user, 'auth.login', `portal=${portalRole || user.role}`);
-        return sendJson(res, 200, { user: publicUser(user) }, { 'set-cookie': cookies });
+        return sendJson(res, 200, { user: publicUser(freshUser ?? user) }, { 'set-cookie': cookies });
+      }
+
+      if (path === '/api/auth/google/config' && method === 'GET') {
+        const clientId = getGoogleClientId();
+        return sendJson(res, 200, {
+          enabled: Boolean(clientId),
+          clientId,
+        });
+      }
+
+      if (path === '/api/auth/google' && method === 'POST') {
+        if (!checkRateLimit(`google:${ip}`, 30, 10 * 60 * 1000)) {
+          return sendJson(res, 429, { error: 'Too many Google sign-in attempts. Please wait a few minutes and try again.' });
+        }
+        const body = await readJson(req, 32 * 1024);
+        const portalRole = String(body.portalRole ?? '').trim().toLowerCase();
+        if (!VALID_PORTAL_ROLES.has(portalRole)) {
+          return sendJson(res, 400, { error: 'Valid portal role (admin, healer, or patient) is required.' });
+        }
+        let verified;
+        try {
+          verified = await verifyGoogleIdToken(body.credential, { verifier: options.googleVerifier });
+        } catch (err) {
+          await logAudit(null, { id: null, role: portalRole }, 'auth.google_rejected', `reason=${err?.code || 'INVALID_TOKEN'}`);
+          if (err instanceof GoogleAuthError) {
+            return sendJson(res, err.status, { error: err.message, code: err.code });
+          }
+          return sendJson(res, 401, { error: 'Google verification failed.' });
+        }
+
+        const adminEmail = getAllowedAdminGoogleEmail();
+        if (portalRole === 'admin' && verified.emailNorm !== adminEmail) {
+          await logAudit(null, { id: null, role: 'admin' }, 'auth.google_rejected', `portal=admin,email=${verified.emailNorm}`);
+          return sendJson(res, 403, { error: 'This Google account is not authorised for Admin access.' });
+        }
+
+        let identity = await db.get('SELECT * FROM google_identities WHERE google_sub = ?', verified.sub);
+        if (!identity) {
+          identity = await db.get('SELECT * FROM google_identities WHERE email_norm = ?', verified.emailNorm);
+        }
+
+        if (!identity) {
+          await logAudit(null, { id: null, role: portalRole }, 'auth.google_rejected', `unauthorised=${verified.emailNorm}`);
+          if (portalRole === 'healer') {
+            return sendJson(res, 403, { error: 'This Google account has not been authorised by ACPH.' });
+          }
+          return sendJson(res, 403, { error: 'This Google account has not been authorised by ACPH.' });
+        }
+
+        if (identity.role !== portalRole) {
+          await logAudit(null, { id: identity.user_id, role: identity.role }, 'auth.google_role_mismatch', `requested=${portalRole},actual=${identity.role}`);
+          if (portalRole === 'healer' && identity.role === 'patient') {
+            return sendJson(res, 403, { error: 'This Google account is registered as a Patient account. Please use Patient Login.' });
+          }
+          if (portalRole === 'patient' && identity.role === 'healer') {
+            return sendJson(res, 403, { error: 'This Google account is registered as a Healer account. Please use Healer Login.' });
+          }
+          if (identity.role === 'admin') {
+            return sendJson(res, 403, { error: 'This Google account is registered as an Admin account. Please use Admin Login.' });
+          }
+          return sendJson(res, 403, { error: 'This Google account is not authorised for this portal.' });
+        }
+
+        const user = await db.get('SELECT * FROM users WHERE id = ?', identity.user_id);
+        if (!user || user.role !== portalRole) {
+          return sendJson(res, 403, { error: 'This Google account has not been authorised by ACPH.' });
+        }
+
+        if (portalRole === 'admin' && normalizeGoogleEmail(user.google_email_norm) !== adminEmail) {
+          await logAudit(null, user, 'auth.google_rejected', `admin_mismatch=${verified.emailNorm}`);
+          return sendJson(res, 403, { error: 'This Google account is not authorised for Admin access.' });
+        }
+
+        if (normalizeGoogleEmail(user.google_email_norm) !== verified.emailNorm) {
+          await logAudit(null, user, 'auth.google_rejected', `email_mismatch=${verified.emailNorm}`);
+          return sendJson(res, 403, { error: 'This Google account has not been authorised by ACPH.' });
+        }
+
+        if (user.google_sub && user.google_sub !== verified.sub) {
+          await logAudit(null, user, 'auth.google_rejected', 'sub_mismatch');
+          return sendJson(res, 403, { error: 'This Google account does not match the linked Google identity.' });
+        }
+
+        if (!user.active) {
+          await logAudit(null, user, 'auth.google_rejected', 'inactive');
+          if (portalRole === 'healer') {
+            return sendJson(res, 403, { error: 'This Google account is not authorised for the Healer Portal. Please contact your Admin.' });
+          }
+          return sendJson(res, 403, { error: 'This account has been deactivated. Contact your administrator or assigned healer.' });
+        }
+
+        if (portalRole === 'patient') {
+          const rec = await db.get('SELECT id FROM patient_records WHERE patient_user_id = ? LIMIT 1', user.id);
+          if (!rec) {
+            return sendJson(res, 403, { error: 'This Google account is not linked to an active patient record.' });
+          }
+        }
+
+        const now = new Date().toISOString();
+        await db.transaction(async (tx) => {
+          if (!user.google_sub) {
+            const subClash = await tx.get('SELECT id FROM users WHERE google_sub = ? AND id != ?', verified.sub, user.id);
+            if (subClash) {
+              throw new HttpError(409, 'This Google account is already linked to another ACPH user.', 'GOOGLE_SUB_IN_USE');
+            }
+            await tx.run(
+              'UPDATE users SET google_sub = ?, google_linked_at = ?, last_login_at = ?, updated_at = ? WHERE id = ?',
+              verified.sub,
+              now,
+              now,
+              now,
+              user.id,
+            );
+            await tx.run(
+              'UPDATE google_identities SET google_sub = ?, linked_at = ?, updated_at = ? WHERE user_id = ?',
+              verified.sub,
+              now,
+              now,
+              user.id,
+            );
+          } else {
+            await tx.run('UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?', now, now, user.id);
+          }
+        });
+
+        const freshUser = await db.get('SELECT * FROM users WHERE id = ?', user.id);
+        const cookies = await createSession(user.id, req, user.role);
+        await logAudit(identity.record_id ?? null, freshUser, 'auth.google_login', `portal=${portalRole}`);
+        return sendJson(res, 200, { user: publicUser(freshUser) }, { 'set-cookie': cookies });
+      }
+
+      if (path === '/api/auth/logout-all' && method === 'POST') {
+        const user = await requireAuth(req, res, { allowMustChangePassword: true });
+        if (!user) return;
+        await db.run('DELETE FROM sessions WHERE user_id = ?', user.id);
+        await db.run('UPDATE users SET session_version = session_version + 1, updated_at = ? WHERE id = ?', new Date().toISOString(), user.id);
+        await logAudit(null, user, 'auth.logout_all');
+        const scopedName = portalCookieName(user.role);
+        return sendJson(res, 200, { ok: true }, {
+          'set-cookie': [
+            sessionCookieHeader('', req, 0, scopedName),
+            sessionCookieHeader('', req, 0, SESSION_COOKIE),
+          ],
+        });
+      }
+
+      if (path === '/api/auth/admin-account' && method === 'PATCH') {
+        const user = await requireAuth(req, res);
+        if (!user) return;
+        if (user.role !== 'admin') {
+          return sendJson(res, 403, { error: 'Admin access required.' });
+        }
+        const body = await readJson(req, 32 * 1024);
+        const currentPassword = String(body.currentPassword ?? '');
+        const reauthCredential = typeof body.reauthCredential === 'string' ? body.reauthCredential : '';
+
+        let reauthenticated = false;
+        if (currentPassword && verifyPassword(currentPassword, user.password_hash)) {
+          reauthenticated = true;
+        } else if (reauthCredential) {
+          try {
+            const verified = await verifyGoogleIdToken(reauthCredential, { verifier: options.googleVerifier });
+            if (verified.emailNorm === getAllowedAdminGoogleEmail() && verified.emailNorm === normalizeGoogleEmail(user.google_email_norm)) {
+              reauthenticated = true;
+            }
+          } catch {
+            reauthenticated = false;
+          }
+        }
+        if (!reauthenticated) {
+          return sendJson(res, 403, { error: 'Reauthentication required. Enter your current local password or verify with your Admin Google account.' });
+        }
+
+        const displayName = body.displayName !== undefined ? String(body.displayName).trim() : user.display_name;
+        const username = body.username !== undefined ? String(body.username).trim() : user.username;
+        const phone = body.phone !== undefined ? String(body.phone).trim() : user.phone;
+
+        if (!displayName || displayName.length > 120) {
+          return sendJson(res, 400, { error: 'Display name is required (max 120 chars).' });
+        }
+        if (!/^[A-Za-z0-9._-]{3,40}$/.test(username)) {
+          return sendJson(res, 400, { error: 'Username must be 3–40 characters (letters, numbers, ., _, -).' });
+        }
+        const dup = await db.get('SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND id != ?', username, user.id);
+        if (dup) {
+          return sendJson(res, 409, { error: 'That username is already taken.' });
+        }
+
+        const now = new Date().toISOString();
+        // NEVER alter google_email_norm or google_sub here — Google allowlist changes require separate identity transfer
+        await db.run(
+          'UPDATE users SET display_name = ?, username = ?, phone = ?, updated_at = ? WHERE id = ?',
+          displayName,
+          username,
+          phone,
+          now,
+          user.id,
+        );
+        const updated = await db.get('SELECT * FROM users WHERE id = ?', user.id);
+        await logAudit(null, updated, 'admin.account_updated', `username=${username}`);
+        return sendJson(res, 200, { user: publicUser(updated) });
       }
 
       if (path === '/api/auth/logout' && method === 'POST') {
@@ -414,7 +727,9 @@ export function createApiHandler(db) {
         const username = String(body.username ?? '').trim();
         const password = String(body.password ?? '');
         const displayName = String(body.displayName ?? '').trim();
-        const email = String(body.email ?? '').trim();
+        const googleEmailRaw = body.googleEmail !== undefined ? body.googleEmail : body.email;
+        const googleEmail = normalizeGoogleEmail(googleEmailRaw);
+        const email = googleEmail || String(body.email ?? '').trim();
         const phone = String(body.phone ?? '').trim();
         const mustChange = body.mustChangePassword !== false;
         if (!/^[A-Za-z0-9._-]{3,40}$/.test(username)) {
@@ -427,18 +742,83 @@ export function createApiHandler(db) {
         }
         const now = new Date().toISOString();
         const id = `usr_${randomUUID()}`;
-        await db.run(`
-          INSERT INTO users (id, username, password_hash, password_enc, role, display_name, email, phone, active, must_change_password, created_by, created_at, updated_at)
-          VALUES (?, ?, ?, ?, 'healer', ?, ?, ?, 1, ?, ?, ?, ?)
-        `, id, username, hashPassword(password), encryptCredential(password), displayName, email, phone, mustChange ? 1 : 0, user.id, now, now);
+        await db.transaction(async (tx) => {
+          await tx.run(`
+            INSERT INTO users (id, username, password_hash, password_enc, role, display_name, email, phone, active, must_change_password, created_by, created_at, updated_at)
+            VALUES (?, ?, ?, ?, 'healer', ?, ?, ?, 1, ?, ?, ?, ?)
+          `, id, username, hashPassword(password), encryptCredential(password), displayName, email, phone, mustChange ? 1 : 0, user.id, now, now);
+          if (googleEmail) {
+            await syncUserGoogleIdentity(tx, { userId: id, role: 'healer', googleEmail, revokeIfChanged: false });
+          }
+        });
         const created = await db.get('SELECT * FROM users WHERE id = ?', id);
-        await logAudit(null, user, 'admin.create_healer', `healer=${username}`);
+        await logAudit(null, user, 'admin.create_healer', `healer=${username},googleEmail=${googleEmail || 'none'}`);
         return sendJson(res, 201, {
           healer: {
             ...publicUser(created),
             signatureImage: null,
             patientCount: 0,
             password: created.password_enc ? decryptCredential(created.password_enc) : null,
+          },
+        });
+      }
+
+      const healerReauthMatch = path.match(/^\/api\/admin\/healers\/([^/]+)\/reauthorise-google$/);
+      if (healerReauthMatch && method === 'POST') {
+        const user = await requireAuth(req, res);
+        if (!user) return;
+        if (user.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required.' });
+        const healerId = decodeURIComponent(healerReauthMatch[1]);
+        const target = await db.get("SELECT * FROM users WHERE id = ? AND role = 'healer'", healerId);
+        if (!target) return sendJson(res, 404, { error: 'Healer not found.' });
+        const now = new Date().toISOString();
+        await db.transaction(async (tx) => {
+          await tx.run('UPDATE users SET google_sub = NULL, google_linked_at = NULL, session_version = session_version + 1, updated_at = ? WHERE id = ?', now, healerId);
+          await tx.run('UPDATE google_identities SET google_sub = NULL, linked_at = NULL, updated_at = ? WHERE user_id = ?', now, healerId);
+          await tx.run('DELETE FROM sessions WHERE user_id = ?', healerId);
+        });
+        const updated = await db.get('SELECT * FROM users WHERE id = ?', healerId);
+        const cnt = Number((await db.get("SELECT COUNT(*) AS cnt FROM patient_records WHERE owner_type = 'healer' AND owner_id = ?", healerId))?.cnt ?? 0);
+        await logAudit(null, user, 'admin.reauthorise_healer_google', `healer=${updated.username}`);
+        return sendJson(res, 200, {
+          healer: {
+            ...publicUser(updated),
+            signatureImage: null,
+            patientCount: cnt,
+            password: updated.password_enc ? decryptCredential(updated.password_enc) : null,
+          },
+        });
+      }
+
+      const healerRevokeMatch = path.match(/^\/api\/admin\/healers\/([^/]+)\/revoke-google$/);
+      if (healerRevokeMatch && method === 'POST') {
+        const user = await requireAuth(req, res);
+        if (!user) return;
+        if (user.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required.' });
+        const healerId = decodeURIComponent(healerRevokeMatch[1]);
+        const target = await db.get("SELECT * FROM users WHERE id = ? AND role = 'healer'", healerId);
+        if (!target) return sendJson(res, 404, { error: 'Healer not found.' });
+        const body = await readJson(req, 8 * 1024).catch(() => ({}));
+        const clearEmail = Boolean(body?.clearEmail);
+        const now = new Date().toISOString();
+        await db.transaction(async (tx) => {
+          if (clearEmail) {
+            await syncUserGoogleIdentity(tx, { userId: healerId, role: 'healer', googleEmail: '', revokeIfChanged: true });
+          } else {
+            await tx.run('UPDATE users SET active = 0, google_sub = NULL, google_linked_at = NULL, session_version = session_version + 1, updated_at = ? WHERE id = ?', now, healerId);
+            await tx.run('UPDATE google_identities SET google_sub = NULL, linked_at = NULL, updated_at = ? WHERE user_id = ?', now, healerId);
+            await tx.run('DELETE FROM sessions WHERE user_id = ?', healerId);
+          }
+        });
+        const updated = await db.get('SELECT * FROM users WHERE id = ?', healerId);
+        const cnt = Number((await db.get("SELECT COUNT(*) AS cnt FROM patient_records WHERE owner_type = 'healer' AND owner_id = ?", healerId))?.cnt ?? 0);
+        await logAudit(null, user, 'admin.revoke_healer_google', `healer=${updated.username},clearEmail=${clearEmail}`);
+        return sendJson(res, 200, {
+          healer: {
+            ...publicUser(updated),
+            signatureImage: null,
+            patientCount: cnt,
+            password: updated.password_enc ? decryptCredential(updated.password_enc) : null,
           },
         });
       }
@@ -460,16 +840,23 @@ export function createApiHandler(db) {
         if (!displayName) return sendJson(res, 400, { error: 'Display name cannot be empty.' });
         if (newPassword && newPassword.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters.' });
         const now = new Date().toISOString();
-        if (newPassword) {
-          await db.run('UPDATE users SET display_name = ?, email = ?, phone = ?, active = ?, password_hash = ?, password_enc = ?, must_change_password = 1, updated_at = ? WHERE id = ?', displayName, email, phone, active, hashPassword(newPassword), encryptCredential(newPassword), now, healerId);
-          await db.run('DELETE FROM sessions WHERE user_id = ?', healerId);
-        } else {
-          await db.run('UPDATE users SET display_name = ?, email = ?, phone = ?, active = ?, updated_at = ? WHERE id = ?', displayName, email, phone, active, now, healerId);
-          if (!active) await db.run('DELETE FROM sessions WHERE user_id = ?', healerId);
-        }
+        let googleChanged = false;
+        await db.transaction(async (tx) => {
+          if (newPassword) {
+            await tx.run('UPDATE users SET display_name = ?, email = ?, phone = ?, active = ?, password_hash = ?, password_enc = ?, must_change_password = 1, updated_at = ? WHERE id = ?', displayName, email, phone, active, hashPassword(newPassword), encryptCredential(newPassword), now, healerId);
+            await tx.run('DELETE FROM sessions WHERE user_id = ?', healerId);
+          } else {
+            await tx.run('UPDATE users SET display_name = ?, email = ?, phone = ?, active = ?, updated_at = ? WHERE id = ?', displayName, email, phone, active, now, healerId);
+            if (!active) await tx.run('DELETE FROM sessions WHERE user_id = ?', healerId);
+          }
+          if (body.googleEmail !== undefined) {
+            const resSync = await syncUserGoogleIdentity(tx, { userId: healerId, role: 'healer', googleEmail: body.googleEmail, revokeIfChanged: true });
+            googleChanged = resSync.changed;
+          }
+        });
         const updated = await db.get('SELECT * FROM users WHERE id = ?', healerId);
         const cnt = Number((await db.get("SELECT COUNT(*) AS cnt FROM patient_records WHERE owner_type = 'healer' AND owner_id = ?", healerId))?.cnt ?? 0);
-        await logAudit(null, user, 'admin.update_healer', `healer=${updated.username},active=${active},pwReset=${Boolean(newPassword)}`);
+        await logAudit(null, user, 'admin.update_healer', `healer=${updated.username},active=${active},pwReset=${Boolean(newPassword)},googleChanged=${googleChanged}`);
         return sendJson(res, 200, {
           healer: {
             ...publicUser(updated),
@@ -550,6 +937,65 @@ export function createApiHandler(db) {
         });
         const created = await db.get('SELECT * FROM users WHERE id = ?', userId);
         await logAudit(rec.id, created, 'invitation.activated', `username=${username}`);
+        const cookies = await createSession(userId, req, 'patient');
+        return sendJson(res, 201, { user: publicUser(created), recordId: rec.id }, { 'set-cookie': cookies });
+      }
+
+      if (path === '/api/invitations/activate-google' && method === 'POST') {
+        if (!checkRateLimit(`inv:${ip}`, 20, 10 * 60 * 1000)) {
+          return sendJson(res, 429, { error: 'Too many attempts. Please wait and try again.' });
+        }
+        const body = await readJson(req, 32 * 1024);
+        const code = normalizeInviteCode(body.code);
+        const rawName = String(body.patientName ?? '').trim();
+        const patientName = normalizeName(rawName);
+        if (!code || !patientName) return sendJson(res, 400, { error: 'Full name and invitation code are required.' });
+        let verified;
+        try {
+          verified = await verifyGoogleIdToken(body.credential, { verifier: options.googleVerifier });
+        } catch (err) {
+          if (err instanceof GoogleAuthError) return sendJson(res, err.status, { error: err.message, code: err.code });
+          return sendJson(res, 401, { error: 'Google verification failed.' });
+        }
+        const inv = await db.get('SELECT * FROM invitations WHERE code_hash = ?', sha256(code));
+        if (!inv) return sendJson(res, 404, { error: 'Invalid invitation code or patient name.' });
+        if (inv.used_at) return sendJson(res, 410, { error: 'This invitation code has already been used.' });
+        if (inv.expires_at <= new Date().toISOString()) return sendJson(res, 410, { error: 'This invitation code has expired.' });
+        if (inv.failed_attempts >= MAX_INVITE_ATTEMPTS) return sendJson(res, 429, { error: 'This invitation is locked after too many failed attempts.' });
+        if (inv.expected_name_norm !== patientName) {
+          await db.run('UPDATE invitations SET failed_attempts = failed_attempts + 1 WHERE id = ?', inv.id);
+          return sendJson(res, 400, { error: 'Invalid invitation code or patient name.' });
+        }
+        const rec = await db.get('SELECT * FROM patient_records WHERE id = ?', inv.record_id);
+        if (!rec) return sendJson(res, 404, { error: 'Associated patient record no longer exists.' });
+        if (rec.patient_user_id) return sendJson(res, 409, { error: 'This patient record is already linked to a patient account.' });
+        if (verified.emailNorm === getAllowedAdminGoogleEmail()) {
+          return sendJson(res, 409, { error: 'This Google email is reserved for Admin access.' });
+        }
+        if (await db.get('SELECT user_id FROM google_identities WHERE email_norm = ?', verified.emailNorm)) {
+          return sendJson(res, 409, { error: 'This Google account is already authorised for another ACPH account.' });
+        }
+        if (await db.get('SELECT user_id FROM google_identities WHERE google_sub = ?', verified.sub)) {
+          return sendJson(res, 409, { error: 'This Google account is already linked to another ACPH account.' });
+        }
+        const now = new Date().toISOString();
+        const userId = `usr_${randomUUID()}`;
+        const genUsername = `pt_${randomBytes(5).toString('hex')}`;
+        const genPassword = randomBytes(18).toString('base64url');
+        await db.transaction(async (tx) => {
+          await tx.run(`
+            INSERT INTO users (id, username, password_hash, password_enc, role, display_name, email, phone, google_sub, google_email_norm, google_linked_at, last_login_at, active, must_change_password, created_by, created_at, updated_at)
+            VALUES (?, ?, ?, ?, 'patient', ?, ?, '', ?, ?, ?, ?, 1, 0, ?, ?, ?)
+          `, userId, genUsername, hashPassword(genPassword), encryptCredential(genPassword), rawName, verified.emailNorm, verified.sub, verified.emailNorm, now, now, inv.owner_id, now, now);
+          await tx.run(`
+            INSERT INTO google_identities (email_norm, google_sub, user_id, role, record_id, linked_at, updated_at)
+            VALUES (?, ?, ?, 'patient', ?, ?, ?)
+          `, verified.emailNorm, verified.sub, userId, rec.id, now, now);
+          await tx.run('UPDATE patient_records SET patient_user_id = ?, updated_at = ? WHERE id = ? AND patient_user_id IS NULL', userId, now, rec.id);
+          await tx.run('UPDATE invitations SET used_at = ?, used_by = ? WHERE id = ?', now, userId, inv.id);
+        });
+        const created = await db.get('SELECT * FROM users WHERE id = ?', userId);
+        await logAudit(rec.id, created, 'invitation.activated_google', `email=${verified.emailNorm}`);
         const cookies = await createSession(userId, req, 'patient');
         return sendJson(res, 201, { user: publicUser(created), recordId: rec.id }, { 'set-cookie': cookies });
       }
@@ -760,7 +1206,7 @@ export function createApiHandler(db) {
         }
       }
 
-      // ── Record Owner: Patient Account Credentials (STRICT OWNER ONLY) ─────
+      // ── Record Owner: Patient Account Credentials & Google Email (STRICT OWNER ONLY) ──
       const acctMatch = path.match(/^\/api\/records\/([^/]+)\/patient-account$/);
       if (acctMatch && method === 'POST') {
         const recordId = decodeURIComponent(acctMatch[1]);
@@ -769,10 +1215,13 @@ export function createApiHandler(db) {
         const row = await db.get('SELECT * FROM patient_records WHERE id = ?', recordId);
         // CRITICAL: Admin CANNOT modify a Healer's patient credentials!
         if (!row || !canOwnRecord(row, user)) {
-          return sendJson(res, 403, { error: 'Only the responsible owner can manage this patient’s login credentials.' });
+          return sendJson(res, 403, { error: 'Only the responsible owner can manage this patient’s account settings.' });
         }
         const body = await readJson(req, 16 * 1024);
         const now = new Date().toISOString();
+        const hasGoogleField = body.googleEmail !== undefined;
+        const googleEmail = hasGoogleField ? normalizeGoogleEmail(body.googleEmail) : undefined;
+
         if (row.patient_user_id) {
           const pu = await db.get('SELECT * FROM users WHERE id = ?', row.patient_user_id);
           if (!pu) return sendJson(res, 404, { error: 'Linked patient account not found.' });
@@ -785,20 +1234,30 @@ export function createApiHandler(db) {
           const dup = await db.get('SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND id != ?', newUsername, pu.id);
           if (dup) return sendJson(res, 409, { error: 'That username is already taken.' });
           if (newPassword && newPassword.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters.' });
-          if (newPassword) {
-            await db.run('UPDATE users SET username = ?, password_hash = ?, password_enc = ?, active = ?, must_change_password = 0, updated_at = ? WHERE id = ?', newUsername, hashPassword(newPassword), encryptCredential(newPassword), active, now, pu.id);
-            await db.run('DELETE FROM sessions WHERE user_id = ?', pu.id);
-          } else {
-            await db.run('UPDATE users SET username = ?, active = ?, updated_at = ? WHERE id = ?', newUsername, active, now, pu.id);
-            if (!active) await db.run('DELETE FROM sessions WHERE user_id = ?', pu.id);
-          }
+          let googleChanged = false;
+          await db.transaction(async (tx) => {
+            if (newPassword) {
+              await tx.run('UPDATE users SET username = ?, password_hash = ?, password_enc = ?, active = ?, must_change_password = 0, updated_at = ? WHERE id = ?', newUsername, hashPassword(newPassword), encryptCredential(newPassword), active, now, pu.id);
+              await tx.run('DELETE FROM sessions WHERE user_id = ?', pu.id);
+            } else {
+              await tx.run('UPDATE users SET username = ?, active = ?, updated_at = ? WHERE id = ?', newUsername, active, now, pu.id);
+              if (!active) await tx.run('DELETE FROM sessions WHERE user_id = ?', pu.id);
+            }
+            if (hasGoogleField) {
+              const syncRes = await syncUserGoogleIdentity(tx, { userId: pu.id, role: 'patient', googleEmail, recordId, revokeIfChanged: true });
+              googleChanged = syncRes.changed;
+            }
+          });
           const updated = await db.get('SELECT * FROM users WHERE id = ?', pu.id);
-          await logAudit(recordId, user, 'patient_account.updated', `active=${active},pwReset=${Boolean(newPassword)}`);
+          await logAudit(recordId, user, 'patient_account.updated', `active=${active},pwReset=${Boolean(newPassword)},googleChanged=${googleChanged}`);
           return sendJson(res, 200, { patientAccount: { ...publicUser(updated), password: decryptCredential(updated.password_enc) } });
         } else {
-          // Only healers create direct patient accounts; Admin-owned patients use invitation flow (or owner-managed activation)
-          const username = String(body.username ?? '').trim();
-          const password = String(body.password ?? '');
+          let username = String(body.username ?? '').trim();
+          let password = String(body.password ?? '');
+          if (!username && !password && googleEmail) {
+            username = `pt_${randomBytes(5).toString('hex')}`;
+            password = randomBytes(18).toString('base64url');
+          }
           if (!/^[A-Za-z0-9._-]{3,40}$/.test(username)) {
             return sendJson(res, 400, { error: 'Username must be 3–40 characters.' });
           }
@@ -809,13 +1268,18 @@ export function createApiHandler(db) {
           const data = JSON.parse(row.data_json);
           const displayName = String(data.patientSection?.patientName ?? username).trim() || username;
           const puId = `usr_${randomUUID()}`;
-          await db.run(`
-            INSERT INTO users (id, username, password_hash, password_enc, role, display_name, email, phone, active, must_change_password, created_by, created_at, updated_at)
-            VALUES (?, ?, ?, ?, 'patient', ?, '', '', 1, 0, ?, ?, ?)
-          `, puId, username, hashPassword(password), encryptCredential(password), displayName, user.id, now, now);
-          await db.run('UPDATE patient_records SET patient_user_id = ?, updated_at = ? WHERE id = ?', puId, now, recordId);
+          await db.transaction(async (tx) => {
+            await tx.run(`
+              INSERT INTO users (id, username, password_hash, password_enc, role, display_name, email, phone, active, must_change_password, created_by, created_at, updated_at)
+              VALUES (?, ?, ?, ?, 'patient', ?, ?, '', 1, 0, ?, ?, ?)
+            `, puId, username, hashPassword(password), encryptCredential(password), displayName, googleEmail || '', user.id, now, now);
+            await tx.run('UPDATE patient_records SET patient_user_id = ?, updated_at = ? WHERE id = ?', puId, now, recordId);
+            if (googleEmail) {
+              await syncUserGoogleIdentity(tx, { userId: puId, role: 'patient', googleEmail, recordId, revokeIfChanged: false });
+            }
+          });
           const created = await db.get('SELECT * FROM users WHERE id = ?', puId);
-          await logAudit(recordId, user, 'patient_account.created', `username=${username}`);
+          await logAudit(recordId, user, 'patient_account.created', `username=${username},googleEmail=${googleEmail || 'none'}`);
           return sendJson(res, 201, { patientAccount: { ...publicUser(created), password: decryptCredential(created.password_enc) } });
         }
       }
@@ -928,6 +1392,7 @@ export function createApiHandler(db) {
 
       return sendJson(res, 404, { error: 'API endpoint not found.' });
     } catch (err) {
+      if (err instanceof HttpError) return sendJson(res, err.status, { error: err.message, code: err.code });
       if (err?.message === 'BODY_TOO_LARGE') return sendJson(res, 413, { error: 'Request payload is too large.' });
       if (err instanceof SyntaxError) return sendJson(res, 400, { error: 'Invalid JSON body.' });
       console.error('[ACPH API error]', method, path, err?.message ?? err);

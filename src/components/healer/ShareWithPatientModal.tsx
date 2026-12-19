@@ -28,10 +28,11 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  // Credentials form (only for responsible owner)
+  // Credentials & Google Auth form (only for responsible owner)
   const existingAccount = meta?.patientAccount ?? null;
   const [username, setUsername] = useState(existingAccount?.username ?? '');
   const [password, setPassword] = useState('');
+  const [googleEmail, setGoogleEmail] = useState(existingAccount?.googleEmail ?? '');
   const [active, setActive] = useState(existingAccount?.active ?? true);
   const [showSavedPassword, setShowSavedPassword] = useState(false);
   const [showInputPassword, setShowInputPassword] = useState(false);
@@ -71,22 +72,32 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
 
   const handleSaveCredentials = async (e: React.FormEvent) => {
     e.preventDefault();
+    const prevGoogle = (existingAccount?.googleEmail ?? '').trim().toLowerCase();
+    const nextGoogle = googleEmail.trim().toLowerCase();
+    if (prevGoogle && prevGoogle !== nextGoogle) {
+      const ok = window.confirm(
+        `Change authorised patient Google email from "${prevGoogle}" to "${nextGoogle || '(none)'}"? The previous Google account will be unlinked immediately while preserving this patient's record and data.`,
+      );
+      if (!ok) return;
+    }
     setError('');
     setNotice('');
     setBusy(true);
     try {
+      const trimmedUser = username.trim();
       await recordsApi.upsertPatientAccount(recordId, {
-        username: username.trim(),
+        ...(trimmedUser ? { username: trimmedUser } : {}),
         ...(password ? { password } : {}),
+        googleEmail: googleEmail.trim(),
         active,
       });
       setPassword('');
       setNotice(existingAccount
-        ? 'Patient login updated. Only you can change their username or password.'
-        : 'Patient login created. Only you can change their username or password.');
+        ? 'Patient account & Google authorisation updated. Only you can manage their login settings.'
+        : 'Patient account & Google authorisation saved.');
       onMetaUpdated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update patient credentials.');
+      setError(err instanceof Error ? err.message : 'Failed to update patient account settings.');
     } finally {
       setBusy(false);
     }
@@ -209,7 +220,32 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
             </div>
             {existingAccount && (
               <div className="rounded-xl border border-[#BF9B30]/40 bg-gradient-to-r from-[#FFFDF7] to-[#FFF6D6]/70 p-3 space-y-2">
-                <span className="block text-[10px] font-bold uppercase tracking-wider text-[#6E5410]">Saved Patient Login (Visible Only to You)</span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#6E5410]">Saved Patient Access (Visible Only to You)</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                      existingAccount.active
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                        : 'border-rose-200 bg-rose-50 text-rose-800'
+                    }`}>
+                      {existingAccount.active ? 'Active' : 'Disabled'}
+                    </span>
+                    {existingAccount.googleEmail ? (
+                      <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                        existingAccount.googleLinked
+                          ? 'border-sky-200 bg-sky-50 text-sky-800'
+                          : 'border-amber-200 bg-amber-50 text-amber-800'
+                      }`}>
+                        {existingAccount.googleLinked ? 'Google: Linked' : 'Google: Pending Sign-In'}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+                {existingAccount.lastLoginAt && (
+                  <p className="text-[11px] text-[#5C5343]">
+                    Last login: {new Date(existingAccount.lastLoginAt).toLocaleString()}
+                  </p>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div className="flex items-center justify-between gap-1.5 rounded-xl border border-[#E5DCC8] bg-white px-2.5 py-1.5">
                     <div className="min-w-0">
@@ -267,18 +303,36 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
               </div>
             )}
             <div>
-              <label htmlFor="pt-cred-user" className="block text-xs font-semibold text-[#4A4335] mb-1">Patient Username</label>
-              <input id="pt-cred-user" type="text" required minLength={3} value={username} onChange={(e) => setUsername(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
+              <label htmlFor="pt-google-email" className="block text-xs font-semibold text-[#4A4335] mb-1">
+                Authorised Patient Google Email
+              </label>
+              <input
+                id="pt-google-email"
+                type="email"
+                placeholder="patient@gmail.com"
+                value={googleEmail}
+                onChange={(e) => setGoogleEmail(e.target.value)}
+                className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm"
+              />
+              <p className="mt-1 text-[11px] text-[#786E5C]">
+                Only this Google email can sign in to this patient&apos;s portal via Patient Login → Continue with Google.
+              </p>
+            </div>
+            <div>
+              <label htmlFor="pt-cred-user" className="block text-xs font-semibold text-[#4A4335] mb-1">
+                Patient Username {existingAccount || googleEmail.trim() ? '(optional if using Google Sign-In)' : ''}
+              </label>
+              <input id="pt-cred-user" type="text" required={!existingAccount && !googleEmail.trim()} minLength={3} value={username} onChange={(e) => setUsername(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
             </div>
             <div>
               <label htmlFor="pt-cred-pass" className="block text-xs font-semibold text-[#4A4335] mb-1">
-                {existingAccount ? 'New Password (leave blank to keep current)' : 'Password (min 6 chars)'}
+                {existingAccount ? 'New Password (leave blank to keep current)' : googleEmail.trim() ? 'Password (optional if using Google Sign-In)' : 'Password (min 6 chars)'}
               </label>
               <div className="relative">
                 <input
                   id="pt-cred-pass"
                   type={showInputPassword ? 'text' : 'password'}
-                  required={!existingAccount}
+                  required={!existingAccount && !googleEmail.trim()}
                   minLength={6}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}

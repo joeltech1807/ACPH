@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
+import { getAllowedAdminGoogleEmail } from './googleAuth.mjs';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const rootDir = dirname(__dir);
@@ -13,11 +14,45 @@ export function toPgSql(sql) {
   return sql.replace(/\?/g, () => `$${++idx}`);
 }
 
+async function ensureAdminGoogleIdentity(store) {
+  const adminEmail = getAllowedAdminGoogleEmail();
+  const admin = await store.get("SELECT * FROM users WHERE role = 'admin' ORDER BY created_at ASC LIMIT 1");
+  if (!admin) return;
+  const now = new Date().toISOString();
+  const currentNorm = String(admin.google_email_norm ?? '').trim().toLowerCase();
+  if (!currentNorm) {
+    await store.run(
+      'UPDATE users SET google_email_norm = ?, email = CASE WHEN email = \'\' THEN ? ELSE email END, updated_at = ? WHERE id = ?',
+      adminEmail,
+      adminEmail,
+      now,
+      admin.id,
+    );
+  }
+  const targetEmail = currentNorm || adminEmail;
+  const existingIdentity = await store.get('SELECT * FROM google_identities WHERE user_id = ?', admin.id);
+  if (!existingIdentity) {
+    await store.run(
+      `INSERT INTO google_identities (email_norm, google_sub, user_id, role, record_id, linked_at, updated_at)
+       VALUES (?, ?, ?, 'admin', NULL, ?, ?)
+       ON CONFLICT(email_norm) DO NOTHING`,
+      targetEmail,
+      admin.google_sub ?? null,
+      admin.id,
+      admin.google_linked_at ?? null,
+      now,
+    );
+  }
+}
+
 async function seedInitialAdmin(store) {
   await store.run('DELETE FROM sessions WHERE expires_at <= ?', new Date().toISOString());
   const row = await store.get("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin'");
   const adminCount = Number(row?.cnt ?? 0);
-  if (adminCount > 0) return;
+  if (adminCount > 0) {
+    await ensureAdminGoogleIdentity(store);
+    return;
+  }
 
   const isProd = process.env.NODE_ENV === 'production';
   const initUser = process.env.INITIAL_ADMIN_USERNAME?.trim() || 'PH1';
@@ -26,18 +61,23 @@ async function seedInitialAdmin(store) {
     console.warn('[ACPH] No admin exists and INITIAL_ADMIN_PASSWORD is unset in production. Set INITIAL_ADMIN_PASSWORD to provision the initial Admin.');
     return;
   }
+  const adminEmail = getAllowedAdminGoogleEmail();
   const now = new Date().toISOString();
   const hash = bcrypt.hashSync(initPass, 10);
+  const adminId = `usr_${randomUUID()}`;
   try {
     await store.run(
-      `INSERT INTO users (id, username, password_hash, role, display_name, email, phone, active, must_change_password, created_at, updated_at)
-       VALUES (?, ?, ?, 'admin', 'ACPH Admin', '', '', 1, 1, ?, ?)`,
-      `usr_${randomUUID()}`,
+      `INSERT INTO users (id, username, password_hash, role, display_name, email, phone, google_email_norm, active, must_change_password, created_at, updated_at)
+       VALUES (?, ?, ?, 'admin', 'ACPH Admin', ?, '', ?, 1, 1, ?, ?)`,
+      adminId,
       initUser,
       hash,
+      adminEmail,
+      adminEmail,
       now,
       now,
     );
+    await ensureAdminGoogleIdentity(store);
     if (!isProd && initUser === 'PH1') {
       console.log('[ACPH] Seeded temporary initial Admin account (username: PH1, password change required on first login).');
     } else {
@@ -109,6 +149,13 @@ export async function openStore(dbPath = process.env.ACPH_DB_PATH || join(rootDi
     await store.exec(schema);
     await store.exec('ALTER TABLE users ADD COLUMN IF NOT EXISTS password_enc TEXT;');
     await store.exec('ALTER TABLE users ADD COLUMN IF NOT EXISTS signature_image TEXT;');
+    await store.exec('ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT;');
+    await store.exec('ALTER TABLE users ADD COLUMN IF NOT EXISTS google_email_norm TEXT;');
+    await store.exec('ALTER TABLE users ADD COLUMN IF NOT EXISTS google_linked_at TEXT;');
+    await store.exec('ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TEXT;');
+    await store.exec('ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 1;');
+    await store.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users (google_sub) WHERE google_sub IS NOT NULL;');
+    await store.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_email_norm ON users (google_email_norm) WHERE google_email_norm IS NOT NULL AND google_email_norm != '';");
     await seedInitialAdmin(store);
     console.log('[ACPH] Connected to PostgreSQL database.');
     return store;
@@ -130,6 +177,23 @@ export async function openStore(dbPath = process.env.ACPH_DB_PATH || join(rootDi
   if (!cols.some((c) => c.name === 'signature_image')) {
     db.exec('ALTER TABLE users ADD COLUMN signature_image TEXT;');
   }
+  if (!cols.some((c) => c.name === 'google_sub')) {
+    db.exec('ALTER TABLE users ADD COLUMN google_sub TEXT;');
+  }
+  if (!cols.some((c) => c.name === 'google_email_norm')) {
+    db.exec('ALTER TABLE users ADD COLUMN google_email_norm TEXT;');
+  }
+  if (!cols.some((c) => c.name === 'google_linked_at')) {
+    db.exec('ALTER TABLE users ADD COLUMN google_linked_at TEXT;');
+  }
+  if (!cols.some((c) => c.name === 'last_login_at')) {
+    db.exec('ALTER TABLE users ADD COLUMN last_login_at TEXT;');
+  }
+  if (!cols.some((c) => c.name === 'session_version')) {
+    db.exec('ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1;');
+  }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL;');
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_email_norm ON users(google_email_norm) WHERE google_email_norm IS NOT NULL AND google_email_norm != '';");
 
   const store = {
     isPostgres: false,
@@ -173,6 +237,10 @@ export function publicUser(row) {
     displayName: row.display_name,
     email: row.email ?? '',
     phone: row.phone ?? '',
+    googleEmail: row.google_email_norm ?? '',
+    googleLinked: Boolean(row.google_sub),
+    googleLinkedAt: row.google_linked_at ?? null,
+    lastLoginAt: row.last_login_at ?? null,
     signatureImage: row.role === 'patient' ? null : (row.signature_image ?? null),
     active: Boolean(Number(row.active)),
     mustChangePassword: row.role === 'patient' ? false : Boolean(Number(row.must_change_password)),

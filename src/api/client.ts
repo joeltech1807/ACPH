@@ -10,6 +10,10 @@ export interface AuthUser {
   displayName: string;
   email: string;
   phone: string;
+  googleEmail?: string;
+  googleLinked?: boolean;
+  googleLinkedAt?: string | null;
+  lastLoginAt?: string | null;
   signatureImage?: string | null;
   active: boolean;
   mustChangePassword: boolean;
@@ -29,6 +33,10 @@ export interface PatientAccountSummary {
   displayName: string;
   active: boolean;
   updatedAt: string;
+  googleEmail?: string;
+  googleLinked?: boolean;
+  googleLinkedAt?: string | null;
+  lastLoginAt?: string | null;
   /** Decrypted password returned strictly to the responsible record owner on GET /api/records/:id. */
   password?: string | null;
 }
@@ -114,7 +122,11 @@ export function setActiveTabSession(user: AuthUser | null): void {
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const tabHeaders: Record<string, string> = {};
-  const isAuthBootstrap = path === '/api/auth/login' || path.startsWith('/api/invitations/');
+  const isAuthBootstrap =
+    path === '/api/auth/login' ||
+    path === '/api/auth/google' ||
+    path === '/api/auth/google/config' ||
+    path.startsWith('/api/invitations/');
   if (!isAuthBootstrap) {
     const portal = getActiveTabPortal();
     if (portal) tabHeaders['x-acph-portal'] = portal;
@@ -146,12 +158,19 @@ function hydrateEnvelope(env: RecordEnvelope): RecordEnvelope {
 
 export const authApi = {
   me: () => api<{ user: AuthUser | null }>('/api/auth/me'),
+  googleConfig: () => api<{ enabled: boolean; clientId: string }>('/api/auth/google/config'),
+  googleLogin: (credential: string, portalRole: UserRole) =>
+    api<{ user: AuthUser }>('/api/auth/google', {
+      method: 'POST',
+      body: JSON.stringify({ credential, portalRole }),
+    }),
   login: (username: string, password: string, portalRole: UserRole) =>
     api<{ user: AuthUser }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ username, password, portalRole }),
     }),
   logout: () => api<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  logoutAll: () => api<{ ok: boolean }>('/api/auth/logout-all', { method: 'POST' }),
   changePassword: (currentPassword: string, newPassword: string) =>
     api<{ user: AuthUser }>('/api/auth/change-password', {
       method: 'POST',
@@ -159,6 +178,11 @@ export const authApi = {
     }),
   updateProfile: (payload: { displayName: string; email: string; phone: string }) =>
     api<{ user: AuthUser }>('/api/auth/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  updateAdminAccount: (payload: { displayName?: string; username?: string; phone?: string; currentPassword?: string; reauthCredential?: string }) =>
+    api<{ user: AuthUser }>('/api/auth/admin-account', {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
@@ -171,15 +195,24 @@ export const authApi = {
 
 export const adminApi = {
   listHealers: () => api<{ healers: HealerSummary[] }>('/api/admin/healers'),
-  createHealer: (payload: { username: string; password: string; displayName: string; email?: string; phone?: string }) =>
+  createHealer: (payload: { username: string; password: string; displayName: string; googleEmail?: string; email?: string; phone?: string }) =>
     api<{ healer: HealerSummary }>('/api/admin/healers', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  updateHealer: (id: string, payload: { displayName?: string; email?: string; phone?: string; active?: boolean; password?: string }) =>
+  updateHealer: (id: string, payload: { displayName?: string; googleEmail?: string; email?: string; phone?: string; active?: boolean; password?: string }) =>
     api<{ healer: HealerSummary }>(`/api/admin/healers/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
+    }),
+  reauthoriseHealerGoogle: (id: string) =>
+    api<{ healer: HealerSummary }>(`/api/admin/healers/${encodeURIComponent(id)}/reauthorise-google`, {
+      method: 'POST',
+    }),
+  revokeHealerGoogle: (id: string, clearEmail = false) =>
+    api<{ healer: HealerSummary }>(`/api/admin/healers/${encodeURIComponent(id)}/revoke-google`, {
+      method: 'POST',
+      body: JSON.stringify({ clearEmail }),
     }),
 };
 
@@ -220,7 +253,7 @@ export const recordsApi = {
     api<{ invitations: Array<{ id: string; expires_at: string; used_at: string | null; failed_attempts: number; created_at: string }> }>(
       `/api/records/${encodeURIComponent(id)}/invitations`,
     ),
-  upsertPatientAccount: (id: string, payload: { username?: string; password?: string; active?: boolean }) =>
+  upsertPatientAccount: (id: string, payload: { username?: string; password?: string; googleEmail?: string; active?: boolean }) =>
     api<{ patientAccount: AuthUser }>(`/api/records/${encodeURIComponent(id)}/patient-account`, {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -265,6 +298,11 @@ export const invitationsApi = {
     }),
   activate: (payload: { patientName: string; code: string; username: string; password: string }) =>
     api<{ user: AuthUser; recordId: string }>('/api/invitations/activate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  activateGoogle: (payload: { patientName: string; code: string; credential: string }) =>
+    api<{ user: AuthUser; recordId: string }>('/api/invitations/activate-google', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
