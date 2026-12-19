@@ -34,9 +34,10 @@ export function isOtpTestMode() {
 }
 
 export function getOtpProviderStatus() {
+  const brevoConfigured = Boolean(process.env.BREVO_API_KEY?.trim());
   const gmailConfigured = Boolean(process.env.GMAIL_SMTP_USER?.trim() && process.env.GMAIL_SMTP_APP_PASSWORD?.trim());
   const resendConfigured = Boolean(process.env.RESEND_API_KEY?.trim() && process.env.OTP_FROM_EMAIL?.trim());
-  const emailConfigured = gmailConfigured || resendConfigured;
+  const emailConfigured = brevoConfigured || gmailConfigured || resendConfigured;
   const twilioSid = process.env.TWILIO_ACCOUNT_SID?.trim();
   const twilioToken = process.env.TWILIO_AUTH_TOKEN?.trim();
   const twilioSmsFrom = process.env.TWILIO_SMS_FROM?.trim() || process.env.TWILIO_MESSAGING_SERVICE_SID?.trim();
@@ -193,6 +194,42 @@ export async function deliverEmailOtp({ to, code, displayName, customSender }) {
   if (isOtpTestMode()) {
     recordTestOtpIfEnabled(to, 'email', code);
     return { provider: 'test-mode' };
+  }
+
+  const brevoKey = process.env.BREVO_API_KEY?.trim();
+  if (brevoKey) {
+    const senderEmail = process.env.BREVO_SENDER_EMAIL?.trim()
+      || process.env.GMAIL_SMTP_USER?.trim()
+      || 'joelofficial18@gmail.com';
+    const senderName = process.env.BREVO_SENDER_NAME?.trim() || 'ACPH';
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': brevoKey,
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: JSON.stringify({
+        sender: { name: senderName, email: senderEmail },
+        to: [{ email: to, name: displayName || 'Practitioner' }],
+        subject: 'ACPH Verification Code',
+        textContent: `Hello ${displayName || 'Practitioner'},\n\nYour ACPH email verification code is: ${code}\n\nThis code expires in 5 minutes. Do not share it with anyone.`,
+      }),
+    });
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      let detail = '';
+      try {
+        const parsed = JSON.parse(errBody);
+        if (typeof parsed?.message === 'string' && parsed.message.trim()) detail = parsed.message.trim();
+      } catch { /* ignore */ }
+      throw new OtpError(
+        `Email OTP delivery failed via Brevo (HTTP ${res.status}). ${detail || 'Check Brevo configuration.'}`.trim(),
+        502,
+        'EMAIL_DELIVERY_FAILED',
+      );
+    }
+    return { provider: 'brevo' };
   }
 
   const gmailUser = process.env.GMAIL_SMTP_USER?.trim();
