@@ -6,7 +6,6 @@ import { getRecordProgress } from '../../utils/recordFactory';
 import { Section1PatientDetails } from '../sections/Section1PatientDetails';
 import { FeedbackSheetEditor } from '../sections/FeedbackSheetEditor';
 import { Section4ContinuationSheets } from '../sections/Section4ContinuationSheets';
-import { FloatingTextToolbar } from '../FloatingTextToolbar';
 import { AcphLogo } from '../AcphLogo';
 import { LoadingScreen } from '../LoadingScreen';
 import { WellnessBannerAccent } from '../Illustrations';
@@ -167,7 +166,6 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
 
   return (
     <div className="acph-canvas min-h-[100dvh] flex flex-col pb-20">
-      <FloatingTextToolbar />
       <header className="acph-header-glass sticky top-0 z-30 border-b border-slate-200/80 safe-x py-2.5 shadow-xs" style={{ paddingTop: 'max(0.625rem, env(safe-area-inset-top))' }}>
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -353,12 +351,11 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
             </div>
 
             <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 space-y-2 text-xs text-indigo-950">
-              <p className="font-bold text-indigo-900">Quick Form &amp; Local AI Guidance</p>
+              <p className="font-bold text-indigo-900">Quick Form Guidance</p>
               <ul className="list-disc pl-4 space-y-1 text-indigo-900/90 leading-relaxed">
-                <li><strong>Voice Dictation &amp; Polish:</strong> Tap inside any text box to open the free, on-device <em>Dictate</em> and <em>Enhance with AI</em> toolbar. Nothing is changed without your approval.</li>
+                <li><strong>Auto-Save:</strong> All changes you type or upload are automatically saved and synced with your assigned healer.</li>
                 <li><strong>Patient Feedback:</strong> Share your qualitative feedback in the three feedback boxes on each feedback sheet, along with the Healing No. and Date.</li>
                 <li><strong>Healer-Only Sections:</strong> Scanning Results (Page 2), the 0–10 improvement measurement table, Protocol Understanding (Page 5), and Additional Comments (Page 6) are completed by your healer and are not editable here.</li>
-                <li><strong>Medical Notice:</strong> Local AI helps only with grammar and typing—it does not diagnose conditions, invent symptoms, or advise stopping conventional medical care.</li>
               </ul>
             </div>
           </div>
