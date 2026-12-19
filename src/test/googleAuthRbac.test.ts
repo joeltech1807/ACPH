@@ -1,8 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+// @ts-ignore JS server module without declaration file
 import { openStore } from '../../server/db.mjs';
+// @ts-ignore JS server module without declaration file
 import { createApiHandler } from '../../server/routes.mjs';
+// @ts-ignore JS server module without declaration file
 import { verifyGoogleIdToken } from '../../server/googleAuth.mjs';
 
 function makeToken(claims: Record<string, unknown>): string {
