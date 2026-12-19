@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { AcphLogo } from './AcphLogo';
 import {
+  Bell,
   CheckCircle2,
   Clock,
   Copy,
@@ -14,6 +15,7 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
+import type { PendingUpdateItem } from '../api/client';
 import { HealingRecord, RecordStatus } from '../types/healingRecord';
 import {
   extractAllHealingNumbers,
@@ -29,6 +31,8 @@ interface DashboardProps {
   records: HealingRecord[];
   isLoading: boolean;
   healerSignatureImage?: string | null;
+  pendingUpdates?: PendingUpdateItem[];
+  onReviewPatientUpdates?: (recordId: string) => void;
   onNewRecord: () => void;
   onEditRecord: (record: HealingRecord) => void;
   onDuplicateRecord: (record: HealingRecord) => void;
@@ -43,6 +47,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
   records,
   isLoading,
   healerSignatureImage,
+  pendingUpdates = [],
+  onReviewPatientUpdates,
   onNewRecord,
   onEditRecord,
   onDuplicateRecord,
@@ -52,6 +58,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onShareWhatsApp,
   onDeleteRecord,
 }) => {
+  const pendingByRecord = useMemo(() => {
+    const map = new Map<string, PendingUpdateItem>();
+    for (const item of pendingUpdates) map.set(item.recordId, item);
+    return map;
+  }, [pendingUpdates]);
   const isMobile = useIsMobile();
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | RecordStatus>('all');
@@ -162,6 +173,67 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <p className="mt-1 text-[11px] text-[#786E5C]">Ready for archive &amp; export</p>
           </div>
         </div>
+
+        {/* Patient Updates Awaiting Review */}
+        {pendingUpdates.length > 0 && (
+          <section
+            aria-label="Patient Updates Awaiting Review"
+            className="acph-card-luxe relative overflow-hidden rounded-2xl border-2 border-[#BF9B30]/70 p-4 sm:p-5 space-y-3"
+          >
+            <div className="acph-gold-rule absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-[#FFE28A] to-[#F1B501] text-[#181510] shadow-xs">
+                  <Bell className="h-4 w-4" />
+                </span>
+                <div>
+                  <h2 className="acph-heading text-sm font-extrabold text-[#181510]">
+                    Patient Updates Awaiting Review ({pendingUpdates.length})
+                  </h2>
+                  <p className="text-[11px] text-[#5C5343]">
+                    Patient changes are stored separately and will NOT overwrite your official records until you accept &amp; import them.
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {pendingUpdates.map((item) => (
+                <div
+                  key={item.revisionId}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#D8C9A8] bg-white px-3.5 py-2.5 shadow-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-sm font-bold text-[#181510] truncate">{item.patientName}</span>
+                      {item.unread && (
+                        <span className="rounded-full bg-[#FFC004] px-2 py-0.5 text-[10px] font-extrabold uppercase text-[#181510]">
+                          New
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[#5C5343] mt-0.5">
+                      <strong>{item.pendingFieldCount}</strong> updated field(s) · {new Date(item.updatedAt).toLocaleString()}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onReviewPatientUpdates) {
+                        onReviewPatientUpdates(item.recordId);
+                      } else {
+                        const found = records.find((r) => r.id === item.recordId);
+                        if (found) onEditRecord(found);
+                      }
+                    }}
+                    className="acph-btn acph-btn-gold shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-bold"
+                  >
+                    Review Updates
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Search & Filter */}
         <div className="acph-card rounded-2xl p-4">
@@ -319,6 +391,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   {filteredRecords.map((record) => {
                     const progress = getRecordProgress(record, { role: 'healer', healerSignatureImage });
                     const healingNumbers = extractAllHealingNumbers(record);
+                    const pendingItem = pendingByRecord.get(record.id);
                     return (
                       <tr
                         key={record.id}
@@ -334,8 +407,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         className="cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#BF9B30]"
                       >
                         <td className="px-4 py-3">
-                          <div className="font-bold text-[#181510]">
-                            {record.patientSection.patientName || 'Untitled Patient'}
+                          <div className="font-bold text-[#181510] flex items-center gap-1.5 flex-wrap">
+                            <span>{record.patientSection.patientName || 'Untitled Patient'}</span>
+                            {pendingItem && (
+                              <span className="rounded-full border border-[#BF9B30] bg-[#FFF5CE] px-2 py-0.5 text-[10px] font-extrabold text-[#6E5410]">
+                                Review Required ({pendingItem.pendingFieldCount})
+                              </span>
+                            )}
                           </div>
                           <div className="text-xs text-[#786E5C] truncate max-w-[240px]">
                             {record.patientSection.medicalConditionDiagnosis ||

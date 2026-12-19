@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Bell,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -41,6 +42,7 @@ import {
   setActiveTabSession,
   type AuditLogEntry,
   type AuthUser,
+  type PendingUpdateItem,
   type RecordEnvelope,
   type RecordMeta,
 } from './api/client';
@@ -64,6 +66,7 @@ import { ForcePasswordChangeModal } from './components/auth/ForcePasswordChangeM
 import { AdminDashboard } from './components/admin/AdminDashboard';
 import { PatientPortal } from './components/patient/PatientPortal';
 import { ShareWithPatientModal } from './components/healer/ShareWithPatientModal';
+import { PatientUpdatesReviewModal } from './components/healer/PatientUpdatesReviewModal';
 import { HealerSignatureModal } from './components/healer/HealerSignatureModal';
 import { AcphLogo } from './components/AcphLogo';
 import { AmbientBlobs } from './components/AmbientBlobs';
@@ -127,6 +130,8 @@ export function App() {
   const [activeAuditLogs, setActiveAuditLogs] = useState<AuditLogEntry[]>([]);
   const [isPersistedOnServer, setIsPersistedOnServer] = useState(false);
   const [sharePatientOpen, setSharePatientOpen] = useState(false);
+  const [reviewModalTarget, setReviewModalTarget] = useState<{ recordId: string; patientName: string } | null>(null);
+  const [pendingUpdates, setPendingUpdates] = useState<PendingUpdateItem[]>([]);
   const [signatureModalOpen, setSignatureModalOpen] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [shareRecord, setShareRecord] = useState<HealingRecord | null>(null);
@@ -182,8 +187,12 @@ export function App() {
     }
     if (!silent) setIsLoading(true);
     try {
-      const list = await recordsApi.list();
+      const [list, pendingRes] = await Promise.all([
+        recordsApi.list(),
+        recordsApi.listPendingUpdates().catch(() => ({ items: [] as PendingUpdateItem[] })),
+      ]);
       setEnvelopes(list);
+      setPendingUpdates(pendingRes.items);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setAuthUser(null);
@@ -505,6 +514,25 @@ export function App() {
         { key: 'save', label: 'Save Draft', icon: Save, tone: 'neutral', onClick: () => void persistRecord('draft') },
         { key: 'complete', label: 'Mark as Completed', icon: CheckCircle2, tone: 'gold', onClick: () => void persistRecord('completed') },
         { key: 'preview', label: 'Preview Before Export', icon: Eye, tone: 'neutral', onClick: () => setView('preview') },
+        {
+          key: 'import-updates',
+          label: activeMeta?.patientRevisionSummary?.hasPendingUpdates
+            ? `Import Data from Patient Updates (${activeMeta.patientRevisionSummary.pendingFieldCount})`
+            : 'Import Data from Patient Updates',
+          icon: Bell,
+          tone: activeMeta?.patientRevisionSummary?.hasPendingUpdates ? 'gold' : 'neutral',
+          onClick: () => {
+            void (async () => {
+              const saved = isPersistedOnServer && !isDirty ? activeRecord : await persistRecord('draft', true);
+              if (saved) {
+                setReviewModalTarget({
+                  recordId: saved.id,
+                  patientName: saved.patientSection.patientName || 'Patient Record',
+                });
+              }
+            })();
+          },
+        },
         { key: 'pdf', label: 'EXPORT AS PDF', icon: Download, tone: 'dark', disabled: isExporting, onClick: () => void handleExportPdf(activeRecord) },
         { key: 'docx', label: 'EXPORT AS WORD (DOCX)', icon: FileText, tone: 'neutral', disabled: isExporting, onClick: () => void handleExportDocx(activeRecord) },
         { key: 'share-patient', label: 'Share with Patient', icon: Share2, tone: 'gold', onClick: () => {
@@ -603,6 +631,11 @@ export function App() {
           <AdminDashboard
             user={authUser}
             envelopes={envelopes}
+            pendingUpdates={pendingUpdates}
+            onReviewPatientUpdates={(recordId) => {
+              const rec = envelopes.find((e) => e.meta.id === recordId)?.record;
+              setReviewModalTarget({ recordId, patientName: rec?.patientSection.patientName || 'Patient Record' });
+            }}
             isLoading={isLoading}
             onUserUpdated={setAuthUser}
             onLogout={() => void handleLogout()}
@@ -738,6 +771,11 @@ export function App() {
               records={records}
               isLoading={isLoading}
               healerSignatureImage={resolvedHealerSignature}
+              pendingUpdates={pendingUpdates}
+              onReviewPatientUpdates={(recordId) => {
+                const rec = records.find((r) => r.id === recordId);
+                setReviewModalTarget({ recordId, patientName: rec?.patientSection.patientName || 'Patient Record' });
+              }}
               onNewRecord={handleNewRecord}
               onEditRecord={handleEditRecord}
               onDuplicateRecord={(rec) => void handleDuplicateRecord(rec)}
@@ -937,6 +975,42 @@ export function App() {
               </div>
             </div>
           </header>
+
+          {activeMeta?.patientRevisionSummary?.hasPendingUpdates && (
+            <div
+              role="status"
+              className="relative z-10 safe-x mx-auto mt-3 w-full max-w-[1600px] sm:px-6"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#BF9B30] bg-gradient-to-r from-[#FFFDF5] via-[#FFF6D6] to-[#FFFDF5] px-4 py-3 shadow-sm">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#FFE28A] to-[#F1B501] text-[#181510]">
+                    <Bell className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-extrabold text-[#181510]">
+                      Patient has submitted new updates – Review Required
+                    </p>
+                    <p className="text-[11px] text-[#5C5343]">
+                      <strong>{activeRecord.patientSection.patientName || 'Patient'}</strong> ·{' '}
+                      <strong>{activeMeta.patientRevisionSummary.pendingFieldCount}</strong> changed field(s) ·{' '}
+                      Status: <strong className="uppercase">{activeMeta.patientRevisionSummary.latestRevision?.submissionStatus.replace(/_/g, ' ')}</strong> ·{' '}
+                      Last updated: {activeMeta.patientRevisionSummary.latestRevision?.updatedAt ? new Date(activeMeta.patientRevisionSummary.latestRevision.updatedAt).toLocaleString() : ''}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReviewModalTarget({
+                    recordId: activeRecord.id,
+                    patientName: activeRecord.patientSection.patientName || 'Patient Record',
+                  })}
+                  className="acph-btn acph-btn-gold shrink-0 rounded-xl px-4 py-2 text-xs font-bold"
+                >
+                  Import Data from Patient Updates
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Main Editor Workspace: Responsive 2-Column CSS Grid (Sidebar + Document) */}
           <div className="relative z-10 safe-x mx-auto w-full max-w-[1600px] min-h-[calc(100dvh-5rem)] flex-1 pt-3 pb-24 sm:px-6 md:py-5 md:pb-10 grid grid-cols-1 gap-3 md:gap-5 items-start md:grid-cols-[220px_minmax(0,1fr)] lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)]">
@@ -1231,6 +1305,26 @@ export function App() {
               setActiveMeta(fresh.meta);
               setActiveAuditLogs(fresh.auditLogs ?? []);
             }).catch(() => {});
+          }}
+        />
+      )}
+
+      {reviewModalTarget && (
+        <PatientUpdatesReviewModal
+          recordId={reviewModalTarget.recordId}
+          patientName={reviewModalTarget.patientName}
+          onClose={() => {
+            setReviewModalTarget(null);
+            void refreshRecords(true);
+          }}
+          onImported={(updatedEnv) => {
+            if (activeRecord && activeRecord.id === updatedEnv.meta.id) {
+              setActiveRecord(updatedEnv.record);
+              setActiveMeta(updatedEnv.meta);
+            }
+            setEnvelopes((prev) => prev.map((e) => (e.meta.id === updatedEnv.meta.id ? updatedEnv : e)));
+            void refreshRecords(true);
+            showToast('Accepted patient updates imported into the official record.');
           }}
         />
       )}

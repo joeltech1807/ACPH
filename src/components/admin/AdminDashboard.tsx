@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, CheckCircle2, Copy, Eye, EyeOff, FileText, KeyRound, LogOut, Menu, PenLine, ShieldCheck, Stethoscope, UserPlus, Users, X, XCircle } from 'lucide-react';
-import { adminApi, authApi, type AuthUser, type HealerSummary, type RecordEnvelope, type VerificationState } from '../../api/client';
+import { adminApi, authApi, type AuthUser, type HealerSummary, type PendingUpdateItem, type RecordEnvelope, type VerificationState } from '../../api/client';
 import type { HealingRecord } from '../../types/healingRecord';
 import { OtpVerificationPanel } from '../auth/OtpVerificationPanel';
 import { Dashboard } from '../Dashboard';
@@ -12,6 +12,8 @@ import { WellnessBannerAccent } from '../Illustrations';
 interface AdminDashboardProps {
   user: AuthUser;
   envelopes: RecordEnvelope[];
+  pendingUpdates?: PendingUpdateItem[];
+  onReviewPatientUpdates?: (recordId: string) => void;
   isLoading: boolean;
   onUserUpdated: (user: AuthUser) => void;
   onLogout: () => void;
@@ -29,6 +31,8 @@ interface AdminDashboardProps {
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   user,
   envelopes,
+  pendingUpdates = [],
+  onReviewPatientUpdates,
   isLoading,
   onUserUpdated,
   onLogout,
@@ -414,6 +418,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           records={envelopes.map((e) => e.record)}
           isLoading={isLoading}
           healerSignatureImage={user.signatureImage}
+          pendingUpdates={pendingUpdates}
+          onReviewPatientUpdates={onReviewPatientUpdates}
           onNewRecord={onNewRecord}
           onEditRecord={onEditRecord}
           onDuplicateRecord={onDuplicateRecord}

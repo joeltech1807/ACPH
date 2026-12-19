@@ -72,6 +72,86 @@ export interface PatientAccountSummary {
   password?: string | null;
 }
 
+export type RevisionSubmissionStatus =
+  | 'pending_review'
+  | 'partially_accepted'
+  | 'accepted'
+  | 'rejected'
+  | 'clarification_requested'
+  | 'superseded';
+
+export interface PatientFieldChange {
+  fieldKey: string;
+  label: string;
+  section: string;
+  type: 'string' | 'boolean' | 'image' | 'attachments';
+  previousValue: unknown;
+  proposedValue: unknown;
+  status: 'pending' | 'accepted' | 'rejected';
+}
+
+export interface PatientRevisionSummary {
+  hasPendingUpdates: boolean;
+  pendingFieldCount: number;
+  unread: boolean;
+  hasApprovedHistory: boolean;
+  lockedFieldKeys: string[];
+  latestRevision: {
+    id: string;
+    revisionNumber: number;
+    submissionStatus: RevisionSubmissionStatus;
+    reviewStatus: string;
+    clarificationNote: string;
+    pendingFieldCount: number;
+    totalChangeCount: number;
+    createdAt: string;
+    updatedAt: string;
+    reviewedAt: string | null;
+    importedAt: string | null;
+  } | null;
+}
+
+export interface PatientRevisionDetail {
+  id: string;
+  revisionNumber: number;
+  baseVersion: number;
+  submissionStatus: RevisionSubmissionStatus;
+  reviewStatus: string;
+  clarificationNote: string;
+  changes: PatientFieldChange[];
+  createdAt: string;
+  updatedAt: string;
+  reviewedAt: string | null;
+  importedAt: string | null;
+}
+
+export interface PatientImportHistoryEntry {
+  id: string;
+  revisionId: string;
+  revisionNumber: number;
+  decision: 'accepted' | 'partially_accepted' | 'rejected' | 'clarification_requested';
+  acceptedFields: string[];
+  rejectedFields: string[];
+  previousValues: Record<string, unknown>;
+  acceptedValues: Record<string, unknown>;
+  note: string;
+  actorName: string;
+  createdAt: string;
+}
+
+export interface PendingUpdateItem {
+  revisionId: string;
+  recordId: string;
+  revisionNumber: number;
+  patientName: string;
+  pendingFieldCount: number;
+  totalChangeCount: number;
+  submissionStatus: RevisionSubmissionStatus;
+  reviewStatus: string;
+  unread: boolean;
+  updatedAt: string;
+}
+
 export interface RecordMeta {
   id: string;
   ownerType: 'admin' | 'healer';
@@ -86,6 +166,7 @@ export interface RecordMeta {
   createdAt: string;
   updatedAt: string;
   patientAccount: PatientAccountSummary | null;
+  patientRevisionSummary?: PatientRevisionSummary;
 }
 
 export interface AuditLogEntry {
@@ -303,6 +384,42 @@ export const recordsApi = {
   getMyPatientRecord: async (): Promise<RecordEnvelope> => {
     const res = await api<RecordEnvelope>('/api/patient/record');
     return hydrateEnvelope(res);
+  },
+  requestPatientUpdate: async (): Promise<RecordEnvelope> => {
+    const res = await api<RecordEnvelope>('/api/patient/record/request-update', { method: 'POST' });
+    return hydrateEnvelope(res);
+  },
+  listPendingUpdates: () => api<{ items: PendingUpdateItem[] }>('/api/healer/pending-updates'),
+  getRevisions: (id: string, markUnderReview = false) =>
+    api<{
+      recordId: string;
+      officialVersion: number;
+      officialRecord: HealingRecord;
+      latestRevision: PatientRevisionDetail | null;
+      revisions: PatientRevisionDetail[];
+      importHistory: PatientImportHistoryEntry[];
+    }>(`/api/records/${encodeURIComponent(id)}/revisions${markUnderReview ? '?markUnderReview=1' : ''}`),
+  reviewRevision: async (
+    id: string,
+    revId: string,
+    payload: {
+      action: 'accept_selected' | 'accept_all' | 'reject_selected' | 'reject_all' | 'request_clarification';
+      fieldKeys?: string[];
+      note?: string;
+    },
+  ) => {
+    const res = await api<{
+      ok: boolean;
+      decision: string;
+      acceptedFields: string[];
+      rejectedFields: string[];
+      remainingPending: number;
+      envelope: RecordEnvelope;
+    }>(`/api/records/${encodeURIComponent(id)}/revisions/${encodeURIComponent(revId)}/review`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return { ...res, envelope: hydrateEnvelope(res.envelope) };
   },
   get: async (id: string): Promise<RecordEnvelope> => {
     const res = await api<RecordEnvelope>(`/api/records/${encodeURIComponent(id)}`);

@@ -274,6 +274,18 @@ try {
   tampered.continuationSheets.push({ id: 'fb_extra_hack', sheetNo: '3', symptomNames: ['', '', '', ''], entries: [], qualitativeBoxes: [] });
   const ptPut = await anon('PUT', '/api/records/rec_a_1', { record: tampered, expectedVersion: 1 });
   assert.equal(ptPut.status, 200);
+  assert.equal(ptPut.data.meta.patientRevisionSummary.hasPendingUpdates, true);
+
+  // Official healer record stays unchanged until Healer A explicitly accepts & imports
+  const healerBeforeImport = await healerA('GET', '/api/records/rec_a_1');
+  assert.equal(healerBeforeImport.data.record.patientSection.age, '');
+  assert.equal(healerBeforeImport.data.meta.patientRevisionSummary.hasPendingUpdates, true);
+
+  const revListA = await healerA('GET', '/api/records/rec_a_1/revisions');
+  assert.equal(revListA.status, 200);
+  const revAId = revListA.data.latestRevision.id;
+  const importResA = await healerA('POST', `/api/records/rec_a_1/revisions/${revAId}/review`, { action: 'accept_all' });
+  assert.equal(importResA.status, 200);
 
   const healerView = await healerA('GET', '/api/records/rec_a_1');
   assert.equal(healerView.data.record.patientSection.age, '34');
@@ -352,6 +364,9 @@ try {
   adminPtUpdated.patientSection.city = 'Bengaluru';
   adminPtUpdated.patientSection.healingDetails = 'TAMPER_ATTEMPT';
   assert.equal((await adminPt('PUT', '/api/records/rec_admin_1', { record: adminPtUpdated, expectedVersion: 1 })).status, 200);
+  const adminRevList = await admin('GET', '/api/records/rec_admin_1/revisions');
+  assert.equal(adminRevList.status, 200);
+  assert.equal((await admin('POST', `/api/records/rec_admin_1/revisions/${adminRevList.data.latestRevision.id}/review`, { action: 'accept_all' })).status, 200);
   const adminCheck = await admin('GET', '/api/records/rec_admin_1');
   assert.equal(adminCheck.data.record.patientSection.city, 'Bengaluru');
   assert.equal(adminCheck.data.record.patientSection.healingDetails, '');
@@ -463,7 +478,7 @@ try {
   await page.locator('#login-username').fill('healerA');
   await page.locator('#login-password').fill('HealerPassA#1');
   await page.getByRole('button', { name: /Sign in as Healer/i }).click();
-  await page.getByText('Patient Alpha').waitFor({ timeout: 10000 });
+  await page.getByRole('row', { name: /Open healing record for Patient Alpha/i }).waitFor({ timeout: 10000 });
   assert.equal(await page.getByRole('button', { name: /Upload Signature/i }).count(), 1);
   await page.getByRole('button', { name: /Edit/i }).first().click();
   await page.locator('#patient-age').waitFor();
@@ -879,12 +894,15 @@ try {
   await adminPage.getByRole('button', { name: /Show password for Dr\. Healer Alpha/i }).click();
   await adminPage.getByText('HealerPassA#1').waitFor();
 
-  // Back to Patient tab: edit My Details -> click Save -> expect "Saved successfully."
+  // Back to Patient tab: unlock if approved, edit My Details -> click Save -> expect "Saved – Awaiting Healer Review"
   await ptPage.getByRole('button', { name: /My Details/i }).click();
+  if ((await ptPage.getByRole('button', { name: /Request an Update/i }).count()) > 0) {
+    await ptPage.getByRole('button', { name: /Request an Update/i }).click();
+  }
   await ptPage.locator('#patient-age').waitFor();
   await ptPage.locator('#patient-age').fill('35');
   await ptPage.getByRole('button', { name: /^Save$/i }).click();
-  await ptPage.getByText('Saved successfully.').waitFor({ timeout: 10000 });
+  await ptPage.getByText('Saved – Awaiting Healer Review').first().waitFor({ timeout: 10000 });
   // Verify Patient Feedback 1 & 2 show ONLY the 3 qualitative feedback boxes (no 0-10 table, no Add Sheet button)
   await ptPage.getByRole('button', { name: /^Feedback 1$/i }).click();
   await ptPage.getByText("Patient's Feedback – Box 1").waitFor();

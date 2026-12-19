@@ -154,3 +154,44 @@ ALTER TABLE otp_challenges DROP CONSTRAINT IF EXISTS otp_challenges_purpose_chec
 ALTER TABLE otp_challenges ADD CONSTRAINT otp_challenges_purpose_check CHECK (purpose IN ('healer_email', 'healer_phone', 'patient_phone', 'patient_login'));
 
 CREATE INDEX IF NOT EXISTS idx_otp_challenges_user_purpose ON otp_challenges(user_id, purpose, created_at);
+
+CREATE TABLE IF NOT EXISTS patient_revisions (
+  id TEXT PRIMARY KEY,
+  record_id TEXT NOT NULL REFERENCES patient_records(id) ON DELETE CASCADE,
+  patient_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  revision_number INTEGER NOT NULL,
+  base_version INTEGER NOT NULL,
+  proposed_json TEXT NOT NULL,
+  changes_json TEXT NOT NULL,
+  submission_status TEXT NOT NULL DEFAULT 'pending_review'
+    CHECK (submission_status IN ('pending_review', 'partially_accepted', 'accepted', 'rejected', 'clarification_requested', 'superseded')),
+  review_status TEXT NOT NULL DEFAULT 'unread'
+    CHECK (review_status IN ('unread', 'under_review', 'partially_accepted', 'accepted', 'rejected', 'clarification_requested', 'superseded')),
+  clarification_note TEXT NOT NULL DEFAULT '',
+  reviewed_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  reviewed_at TEXT,
+  imported_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_patient_revisions_record ON patient_revisions(record_id, revision_number);
+
+CREATE TABLE IF NOT EXISTS patient_import_history (
+  id TEXT PRIMARY KEY,
+  record_id TEXT NOT NULL REFERENCES patient_records(id) ON DELETE CASCADE,
+  revision_id TEXT NOT NULL REFERENCES patient_revisions(id) ON DELETE CASCADE,
+  revision_number INTEGER NOT NULL,
+  decision TEXT NOT NULL CHECK (decision IN ('accepted', 'partially_accepted', 'rejected', 'clarification_requested')),
+  accepted_fields_json TEXT NOT NULL,
+  rejected_fields_json TEXT NOT NULL,
+  previous_values_json TEXT NOT NULL,
+  accepted_values_json TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  actor_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  actor_name TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_patient_import_history_record ON patient_import_history(record_id, created_at);

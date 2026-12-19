@@ -27,6 +27,11 @@ import {
   verifyVerificationToken,
 } from './otpService.mjs';
 import {
+  applyAcceptedFieldsToOfficial,
+  computePatientFieldChanges,
+  getApprovedLockedFieldKeys,
+} from './patientRevisions.mjs';
+import {
   INVITE_TTL_MS,
   MAX_INVITE_ATTEMPTS,
   SESSION_COOKIE,
@@ -394,14 +399,59 @@ export function createApiHandler(db, options = {}) {
     return null;
   };
 
+  const getLatestPatientRevision = async (txOrDb, recordId) => {
+    return txOrDb.get(
+      `SELECT * FROM patient_revisions
+       WHERE record_id = ? AND submission_status != 'superseded'
+       ORDER BY revision_number DESC LIMIT 1`,
+      recordId,
+    );
+  };
+
   const serializeRecord = async (row, viewer, { includePatientPassword = false } = {}) => {
-    const data = JSON.parse(row.data_json);
+    const officialData = JSON.parse(row.data_json);
     // Keep JSON payload id strictly synced to the authoritative DB primary key
-    data.id = row.id;
+    officialData.id = row.id;
     const owner = await db.get('SELECT id, display_name, role, email, phone, signature_image FROM users WHERE id = ?', row.owner_id);
-    if (owner && data.patientSection) {
-      data.patientSection.nameOfHealer = owner.display_name;
+    if (owner && officialData.patientSection) {
+      officialData.patientSection.nameOfHealer = owner.display_name;
     }
+
+    const latestRev = await getLatestPatientRevision(db, row.id);
+    const hasApprovedHistory = Boolean(
+      await db.get(
+        `SELECT 1 AS ok FROM patient_import_history WHERE record_id = ? AND decision IN ('accepted', 'partially_accepted') LIMIT 1`,
+        row.id,
+      ),
+    );
+    const parsedChanges = latestRev ? JSON.parse(latestRev.changes_json || '[]') : [];
+    const pendingChanges = parsedChanges.filter((c) => c && c.status === 'pending');
+    const isPendingActive = Boolean(
+      latestRev &&
+        (latestRev.submission_status === 'pending_review' ||
+          latestRev.submission_status === 'partially_accepted' ||
+          latestRev.submission_status === 'clarification_requested') &&
+        pendingChanges.length > 0,
+    );
+
+    const canEditWithoutRequest = Boolean(
+      latestRev &&
+        (latestRev.submission_status === 'pending_review' || latestRev.submission_status === 'clarification_requested'),
+    );
+    const lockedFieldKeys = canEditWithoutRequest ? [] : getApprovedLockedFieldKeys(officialData, hasApprovedHistory);
+
+    let data = officialData;
+    if (viewer?.role === 'patient' && latestRev && (latestRev.submission_status === 'pending_review' || latestRev.submission_status === 'partially_accepted' || latestRev.submission_status === 'clarification_requested')) {
+      try {
+        const proposed = JSON.parse(latestRev.proposed_json || '{}');
+        data = mergePatientEditableFields(officialData, proposed);
+        data.id = row.id;
+        if (owner && data.patientSection) data.patientSection.nameOfHealer = owner.display_name;
+      } catch {
+        data = officialData;
+      }
+    }
+
     const isOwner = Boolean(viewer && (viewer.role === 'admin' || viewer.role === 'healer') && row.owner_id === viewer.id && row.owner_type === viewer.role);
     let patientAccount = null;
     if (isOwner && row.patient_user_id) {
@@ -443,6 +493,28 @@ export function createApiHandler(db, options = {}) {
         createdAt: row.created_at,
         updatedAt: row.updated_at,
         patientAccount,
+        patientRevisionSummary: {
+          hasPendingUpdates: isPendingActive,
+          pendingFieldCount: pendingChanges.length,
+          unread: latestRev?.review_status === 'unread',
+          hasApprovedHistory,
+          lockedFieldKeys,
+          latestRevision: latestRev
+            ? {
+                id: latestRev.id,
+                revisionNumber: Number(latestRev.revision_number),
+                submissionStatus: latestRev.submission_status,
+                reviewStatus: latestRev.review_status,
+                clarificationNote: latestRev.clarification_note ?? '',
+                pendingFieldCount: pendingChanges.length,
+                totalChangeCount: parsedChanges.length,
+                createdAt: latestRev.created_at,
+                updatedAt: latestRev.updated_at,
+                reviewedAt: latestRev.reviewed_at ?? null,
+                importedAt: latestRev.imported_at ?? null,
+              }
+            : null,
+        },
       },
     };
   };
@@ -1728,6 +1800,97 @@ export function createApiHandler(db, options = {}) {
         return sendJson(res, 200, await serializeRecord(row, user));
       }
 
+      if (path === '/api/patient/record/request-update' && method === 'POST') {
+        const user = await requireAuth(req, res);
+        if (!user) return;
+        if (user.role !== 'patient') {
+          return sendJson(res, 403, { error: 'Only patient accounts can request an update.' });
+        }
+        const row = await db.get('SELECT * FROM patient_records WHERE patient_user_id = ? ORDER BY updated_at DESC LIMIT 1', user.id);
+        if (!row) return sendJson(res, 404, { error: 'No patient record is linked to this account yet.' });
+        const official = JSON.parse(row.data_json);
+        const now = new Date().toISOString();
+        await db.transaction(async (tx) => {
+          const curLatest = await getLatestPatientRevision(tx, row.id);
+          if (curLatest && curLatest.submission_status === 'pending_review') return;
+          const maxRow = await tx.get('SELECT COALESCE(MAX(revision_number), 0) AS max_rev FROM patient_revisions WHERE record_id = ?', row.id);
+          const nextRevNum = Number(maxRow?.max_rev ?? 0) + 1;
+          let seedData = official;
+          let seedChanges = [];
+          if (curLatest && (curLatest.submission_status === 'partially_accepted' || curLatest.submission_status === 'clarification_requested')) {
+            await tx.run(
+              `UPDATE patient_revisions SET submission_status = 'superseded', review_status = 'superseded', updated_at = ? WHERE id = ?`,
+              now,
+              curLatest.id,
+            );
+            try {
+              seedData = mergePatientEditableFields(official, JSON.parse(curLatest.proposed_json || '{}'));
+              seedChanges = computePatientFieldChanges(official, seedData, []);
+            } catch {
+              seedData = official;
+              seedChanges = [];
+            }
+          }
+          await tx.run(
+            `INSERT INTO patient_revisions
+             (id, record_id, patient_user_id, owner_id, revision_number, base_version, proposed_json, changes_json, submission_status, review_status, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_review', 'unread', ?, ?)`,
+            `rev_${randomUUID()}`,
+            row.id,
+            user.id,
+            row.owner_id,
+            nextRevNum,
+            row.version,
+            JSON.stringify(seedData),
+            JSON.stringify(seedChanges),
+            now,
+            now,
+          );
+        });
+        await logAudit(row.id, user, 'record.patient_update_requested');
+        const freshRow = await db.get('SELECT * FROM patient_records WHERE id = ?', row.id);
+        return sendJson(res, 200, await serializeRecord(freshRow, user));
+      }
+
+      // ── Healer / Admin Owner: Pending Patient Updates Dashboard Feed ─────
+      if (path === '/api/healer/pending-updates' && method === 'GET') {
+        const user = await requireAuth(req, res);
+        if (!user) return;
+        if (user.role !== 'healer' && user.role !== 'admin') {
+          return sendJson(res, 403, { error: 'Only healers and administrators can view pending patient updates.' });
+        }
+        const rows = await db.all(
+          `SELECT r.*, pr.data_json, pr.version AS record_version
+           FROM patient_revisions r
+           JOIN patient_records pr ON pr.id = r.record_id
+           WHERE pr.owner_type = ? AND pr.owner_id = ?
+             AND r.submission_status IN ('pending_review', 'partially_accepted', 'clarification_requested')
+           ORDER BY r.updated_at DESC`,
+          user.role,
+          user.id,
+        );
+        const items = [];
+        for (const r of rows) {
+          const changes = JSON.parse(r.changes_json || '[]');
+          const pendingCount = changes.filter((c) => c && c.status === 'pending').length;
+          if (pendingCount === 0 && r.submission_status === 'pending_review') continue;
+          const off = JSON.parse(r.data_json || '{}');
+          items.push({
+            revisionId: r.id,
+            recordId: r.record_id,
+            revisionNumber: Number(r.revision_number),
+            patientName: off.patientSection?.patientName || 'Unnamed Patient',
+            pendingFieldCount: pendingCount,
+            totalChangeCount: changes.length,
+            submissionStatus: r.submission_status,
+            reviewStatus: r.review_status,
+            unread: r.review_status === 'unread',
+            updatedAt: r.updated_at,
+          });
+        }
+        return sendJson(res, 200, { items });
+      }
+
       // ── Patient Records (Strict Ownership & Role Isolation) ───────────────
       if (path === '/api/records' && method === 'GET') {
         const user = await requireAuth(req, res);
@@ -1815,54 +1978,126 @@ export function createApiHandler(db, options = {}) {
           let nextStatus = row.status;
 
           if (user.role === 'patient') {
-            // Even if expectedVersion is slightly behind due to a concurrent healer edit,
-            // merge ONLY patient-editable fields so healer clinical notes are never overwritten!
-            nextData = mergePatientEditableFields(existing, incoming);
-            nextData.id = row.id;
-            nextData.status = row.status;
-            nextData.updatedAt = now;
-            // Keep assigned healer's display name authoritative
+            // Patient edits NEVER directly overwrite `patient_records.data_json`.
+            // They are stored in `patient_revisions` as pending updates for explicit healer review & import.
+            const proposedData = mergePatientEditableFields(existing, incoming);
+            proposedData.id = row.id;
+            proposedData.status = row.status;
+            proposedData.updatedAt = now;
             const owner = await db.get('SELECT display_name FROM users WHERE id = ?', row.owner_id);
-            if (owner && nextData.patientSection) nextData.patientSection.nameOfHealer = owner.display_name;
-          } else {
-            if (!canOwnRecord(row, user)) return sendJson(res, 403, { error: 'Access denied.' });
-            const scanErr = validateScanningCodes(incoming, existing);
-            if (scanErr) return sendJson(res, 400, { error: scanErr });
-            if (expectedVersion !== null && expectedVersion !== row.version) {
-              // If the last edit was by the patient, merge non-conflicting healer changes? Return 409 with latest so UI can safely notify/reload.
-              return sendJson(res, 409, {
-                code: 'VERSION_CONFLICT',
-                error: 'This record was updated by another user. Latest version has been returned.',
-                latest: await serializeRecord(row, user),
-              });
+            if (owner && proposedData.patientSection) proposedData.patientSection.nameOfHealer = owner.display_name;
+
+            const latestRev = await getLatestPatientRevision(db, row.id);
+            const hasApprovedHistory = Boolean(
+              await db.get(
+                `SELECT 1 AS ok FROM patient_import_history WHERE record_id = ? AND decision IN ('accepted', 'partially_accepted') LIMIT 1`,
+                row.id,
+              ),
+            );
+            const canEditWithoutRequest = Boolean(
+              latestRev &&
+                (latestRev.submission_status === 'pending_review' || latestRev.submission_status === 'clarification_requested'),
+            );
+            const changes = computePatientFieldChanges(
+              existing,
+              proposedData,
+              latestRev ? JSON.parse(latestRev.changes_json || '[]') : [],
+            );
+
+            if (!canEditWithoutRequest && hasApprovedHistory) {
+              const lockedKeys = new Set(getApprovedLockedFieldKeys(existing, hasApprovedHistory));
+              const touchedLocked = changes.some((c) => lockedKeys.has(c.fieldKey));
+              if (touchedLocked) {
+                return sendJson(res, 409, {
+                  code: 'APPROVED_RECORD_LOCKED',
+                  error: "Approved information is locked against direct edits. Click 'Request an Update' to propose changes for healer review.",
+                });
+              }
             }
-            nextData = structuredClone(incoming);
-            nextData.id = row.id;
-            nextStatus = incoming.status === 'completed' ? 'completed' : 'draft';
-            nextData.status = nextStatus;
-            nextData.createdAt = row.created_at;
-            nextData.updatedAt = now;
-            if (nextData.patientSection && !nextData.patientSection.nameOfHealer) {
-              nextData.patientSection.nameOfHealer = user.display_name;
+
+            if (changes.length === 0 && !latestRev) {
+              return sendJson(res, 200, await serializeRecord(row, user));
             }
-            syncSymptomNames(nextData);
+
+            await db.transaction(async (tx) => {
+              const curLatest = await getLatestPatientRevision(tx, row.id);
+              if (curLatest && curLatest.submission_status === 'pending_review' && curLatest.review_status === 'unread') {
+                await tx.run(
+                  `UPDATE patient_revisions
+                   SET proposed_json = ?, changes_json = ?, base_version = ?, updated_at = ?
+                   WHERE id = ?`,
+                  JSON.stringify(proposedData),
+                  JSON.stringify(changes),
+                  row.version,
+                  now,
+                  curLatest.id,
+                );
+              } else {
+                const maxRow = await tx.get('SELECT COALESCE(MAX(revision_number), 0) AS max_rev FROM patient_revisions WHERE record_id = ?', row.id);
+                const nextRevNum = Number(maxRow?.max_rev ?? 0) + 1;
+                if (
+                  curLatest &&
+                  (curLatest.submission_status === 'pending_review' ||
+                    curLatest.submission_status === 'partially_accepted' ||
+                    curLatest.submission_status === 'clarification_requested')
+                ) {
+                  await tx.run(
+                    `UPDATE patient_revisions SET submission_status = 'superseded', review_status = 'superseded', updated_at = ? WHERE id = ?`,
+                    now,
+                    curLatest.id,
+                  );
+                }
+                await tx.run(
+                  `INSERT INTO patient_revisions
+                   (id, record_id, patient_user_id, owner_id, revision_number, base_version, proposed_json, changes_json, submission_status, review_status, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_review', 'unread', ?, ?)`,
+                  `rev_${randomUUID()}`,
+                  row.id,
+                  user.id,
+                  row.owner_id,
+                  nextRevNum,
+                  row.version,
+                  JSON.stringify(proposedData),
+                  JSON.stringify(changes),
+                  now,
+                  now,
+                );
+              }
+            });
+
+            await logAudit(row.id, user, 'record.patient_revision_submitted', `fields=${changes.length}`);
+            const freshRow = await db.get('SELECT * FROM patient_records WHERE id = ?', row.id);
+            return sendJson(res, 200, await serializeRecord(freshRow, user));
           }
 
-          const nextVersion = row.version + 1;
-          if (user.role === 'patient') {
-            await db.run(`
-              UPDATE patient_records
-              SET status = ?, data_json = ?, version = ?, updated_by = ?, updated_at = ?
-              WHERE id = ? AND patient_user_id = ?
-            `, nextStatus, JSON.stringify(nextData), nextVersion, user.id, now, row.id, user.id);
-          } else {
-            await db.run(`
-              UPDATE patient_records
-              SET status = ?, data_json = ?, version = ?, updated_by = ?, updated_at = ?
-              WHERE id = ? AND owner_id = ? AND owner_type = ?
-            `, nextStatus, JSON.stringify(nextData), nextVersion, user.id, now, row.id, user.id, user.role);
+          if (!canOwnRecord(row, user)) return sendJson(res, 403, { error: 'Access denied.' });
+          const scanErr = validateScanningCodes(incoming, existing);
+          if (scanErr) return sendJson(res, 400, { error: scanErr });
+          if (expectedVersion !== null && expectedVersion !== row.version) {
+            return sendJson(res, 409, {
+              code: 'VERSION_CONFLICT',
+              error: 'This record was updated by another user. Latest version has been returned.',
+              latest: await serializeRecord(row, user),
+            });
           }
-          await logAudit(row.id, user, user.role === 'patient' ? 'record.patient_updated' : 'record.updated', `v${nextVersion}`);
+          nextData = structuredClone(incoming);
+          nextData.id = row.id;
+          nextStatus = incoming.status === 'completed' ? 'completed' : 'draft';
+          nextData.status = nextStatus;
+          nextData.createdAt = row.created_at;
+          nextData.updatedAt = now;
+          if (nextData.patientSection && !nextData.patientSection.nameOfHealer) {
+            nextData.patientSection.nameOfHealer = user.display_name;
+          }
+          syncSymptomNames(nextData);
+
+          const nextVersion = row.version + 1;
+          await db.run(`
+            UPDATE patient_records
+            SET status = ?, data_json = ?, version = ?, updated_by = ?, updated_at = ?
+            WHERE id = ? AND owner_id = ? AND owner_type = ?
+          `, nextStatus, JSON.stringify(nextData), nextVersion, user.id, now, row.id, user.id, user.role);
+          await logAudit(row.id, user, 'record.updated', `v${nextVersion}`);
           const updated = await db.get('SELECT * FROM patient_records WHERE id = ?', row.id);
           return sendJson(res, 200, await serializeRecord(updated, user));
         }
@@ -1877,6 +2112,254 @@ export function createApiHandler(db, options = {}) {
           await logAudit(null, user, 'record.deleted', `recordId=${row.id}`);
           return sendJson(res, 200, { ok: true });
         }
+      }
+
+      // ── Record Owner: Patient Revisions, Review & Controlled Import ──────
+      const revListMatch = path.match(/^\/api\/records\/([^/]+)\/revisions$/);
+      if (revListMatch && method === 'GET') {
+        const recordId = decodeURIComponent(revListMatch[1]);
+        const user = await requireAuth(req, res);
+        if (!user) return;
+        const row = await db.get('SELECT * FROM patient_records WHERE id = ?', recordId);
+        if (!row || !canOwnRecord(row, user)) {
+          return sendJson(res, 404, { error: 'Record not found or access denied.' });
+        }
+        const markUnderReview = url.searchParams.get('markUnderReview') === '1';
+        let latestRev = await getLatestPatientRevision(db, recordId);
+        if (markUnderReview && latestRev && latestRev.review_status === 'unread' && latestRev.submission_status === 'pending_review') {
+          await db.run(
+            `UPDATE patient_revisions SET review_status = 'under_review', updated_at = ? WHERE id = ? AND review_status = 'unread'`,
+            new Date().toISOString(),
+            latestRev.id,
+          );
+          latestRev = await getLatestPatientRevision(db, recordId);
+        }
+        const revisions = await db.all(
+          `SELECT id, revision_number, base_version, submission_status, review_status, clarification_note, changes_json, reviewed_by, reviewed_at, imported_at, created_at, updated_at
+           FROM patient_revisions WHERE record_id = ? ORDER BY revision_number DESC LIMIT 25`,
+          recordId,
+        );
+        const importHistory = await db.all(
+          `SELECT * FROM patient_import_history WHERE record_id = ? ORDER BY created_at DESC LIMIT 30`,
+          recordId,
+        );
+        const officialRecord = JSON.parse(row.data_json);
+        return sendJson(res, 200, {
+          recordId: row.id,
+          officialVersion: row.version,
+          officialRecord,
+          latestRevision: latestRev
+            ? {
+                id: latestRev.id,
+                revisionNumber: Number(latestRev.revision_number),
+                baseVersion: Number(latestRev.base_version),
+                submissionStatus: latestRev.submission_status,
+                reviewStatus: latestRev.review_status,
+                clarificationNote: latestRev.clarification_note ?? '',
+                changes: JSON.parse(latestRev.changes_json || '[]'),
+                createdAt: latestRev.created_at,
+                updatedAt: latestRev.updated_at,
+                reviewedAt: latestRev.reviewed_at ?? null,
+                importedAt: latestRev.imported_at ?? null,
+              }
+            : null,
+          revisions: revisions.map((r) => ({
+            id: r.id,
+            revisionNumber: Number(r.revision_number),
+            baseVersion: Number(r.base_version),
+            submissionStatus: r.submission_status,
+            reviewStatus: r.review_status,
+            clarificationNote: r.clarification_note ?? '',
+            changes: JSON.parse(r.changes_json || '[]'),
+            reviewedAt: r.reviewed_at ?? null,
+            importedAt: r.imported_at ?? null,
+            createdAt: r.created_at,
+            updatedAt: r.updated_at,
+          })),
+          importHistory: importHistory.map((h) => ({
+            id: h.id,
+            revisionId: h.revision_id,
+            revisionNumber: Number(h.revision_number),
+            decision: h.decision,
+            acceptedFields: JSON.parse(h.accepted_fields_json || '[]'),
+            rejectedFields: JSON.parse(h.rejected_fields_json || '[]'),
+            previousValues: JSON.parse(h.previous_values_json || '{}'),
+            acceptedValues: JSON.parse(h.accepted_values_json || '{}'),
+            note: h.note ?? '',
+            actorName: h.actor_name ?? '',
+            createdAt: h.created_at,
+          })),
+        });
+      }
+
+      const revReviewMatch = path.match(/^\/api\/records\/([^/]+)\/revisions\/([^/]+)\/review$/);
+      if (revReviewMatch && method === 'POST') {
+        const recordId = decodeURIComponent(revReviewMatch[1]);
+        const revId = decodeURIComponent(revReviewMatch[2]);
+        const user = await requireAuth(req, res);
+        if (!user) return;
+        const row = await db.get('SELECT * FROM patient_records WHERE id = ?', recordId);
+        if (!row || !canOwnRecord(row, user)) {
+          return sendJson(res, 403, { error: 'Only the assigned record owner can review or import patient updates.' });
+        }
+        const body = await readJson(req, 64 * 1024);
+        const action = String(body.action ?? '').trim();
+        const validActions = new Set(['accept_selected', 'accept_all', 'reject_selected', 'reject_all', 'request_clarification']);
+        if (!validActions.has(action)) {
+          return sendJson(res, 400, { error: 'Invalid review action.' });
+        }
+        const requestedKeys = Array.isArray(body.fieldKeys) ? body.fieldKeys.map((k) => String(k)) : [];
+        const note = String(body.note ?? '').trim().slice(0, 500);
+        const now = new Date().toISOString();
+
+        const txResult = await db.transaction(async (tx) => {
+          const freshRow = await tx.get('SELECT * FROM patient_records WHERE id = ?', recordId);
+          if (!freshRow || !canOwnRecord(freshRow, user)) {
+            throw new HttpError(403, 'Access denied.');
+          }
+          const rev = await tx.get('SELECT * FROM patient_revisions WHERE id = ? AND record_id = ?', revId, recordId);
+          if (!rev) {
+            throw new HttpError(404, 'Patient revision not found.');
+          }
+          const newer = await tx.get(
+            `SELECT id, revision_number FROM patient_revisions WHERE record_id = ? AND revision_number > ? AND submission_status != 'superseded' LIMIT 1`,
+            recordId,
+            rev.revision_number,
+          );
+          if (rev.submission_status === 'superseded' || newer) {
+            throw new HttpError(
+              409,
+              `A newer patient update (Revision ${newer?.revision_number ?? ''}) was submitted while you were reviewing. Please refresh and review the latest revision.`.trim(),
+              'REVISION_SUPERSEDED',
+            );
+          }
+          if (rev.submission_status === 'accepted' || rev.submission_status === 'rejected') {
+            throw new HttpError(409, 'This revision has already been finalised.', 'REVISION_ALREADY_FINALISED');
+          }
+
+          const changes = JSON.parse(rev.changes_json || '[]');
+          const pendingKeys = changes.filter((c) => c.status === 'pending').map((c) => c.fieldKey);
+          const targetKeys =
+            action === 'accept_all' || action === 'reject_all'
+              ? pendingKeys
+              : requestedKeys.filter((k) => pendingKeys.includes(k));
+
+          if (action !== 'request_clarification' && targetKeys.length === 0) {
+            throw new HttpError(400, 'Select at least one pending field to review.');
+          }
+
+          const officialData = JSON.parse(freshRow.data_json);
+          const proposedData = JSON.parse(rev.proposed_json || '{}');
+          const acceptedFields = [];
+          const rejectedFields = [];
+          const prevValues = {};
+          const acceptedValues = {};
+
+          if (action === 'accept_all' || action === 'accept_selected') {
+            for (const c of changes) {
+              if (targetKeys.includes(c.fieldKey)) {
+                c.status = 'accepted';
+                acceptedFields.push(c.fieldKey);
+                prevValues[c.fieldKey] = c.previousValue;
+                acceptedValues[c.fieldKey] = c.proposedValue;
+              }
+            }
+            const nextOfficial = applyAcceptedFieldsToOfficial(officialData, proposedData, acceptedFields);
+            nextOfficial.id = freshRow.id;
+            nextOfficial.updatedAt = now;
+            const nextVersion = Number(freshRow.version) + 1;
+            await tx.run(
+              `UPDATE patient_records SET data_json = ?, version = ?, updated_by = ?, updated_at = ? WHERE id = ? AND version = ?`,
+              JSON.stringify(nextOfficial),
+              nextVersion,
+              user.id,
+              now,
+              freshRow.id,
+              freshRow.version,
+            );
+          } else if (action === 'reject_all' || action === 'reject_selected') {
+            for (const c of changes) {
+              if (targetKeys.includes(c.fieldKey)) {
+                c.status = 'rejected';
+                rejectedFields.push(c.fieldKey);
+                prevValues[c.fieldKey] = c.previousValue;
+              }
+            }
+          }
+
+          const remainingPending = changes.filter((c) => c.status === 'pending').length;
+          const anyAccepted = changes.some((c) => c.status === 'accepted');
+          let nextSubStatus = rev.submission_status;
+          let nextRevStatus = rev.review_status;
+          let decision = 'accepted';
+
+          if (action === 'request_clarification') {
+            nextSubStatus = 'clarification_requested';
+            nextRevStatus = 'clarification_requested';
+            decision = 'clarification_requested';
+          } else if (remainingPending > 0) {
+            nextSubStatus = 'partially_accepted';
+            nextRevStatus = 'partially_accepted';
+            decision = 'partially_accepted';
+          } else if (anyAccepted) {
+            nextSubStatus = 'accepted';
+            nextRevStatus = 'accepted';
+            decision = 'accepted';
+          } else {
+            nextSubStatus = 'rejected';
+            nextRevStatus = 'rejected';
+            decision = 'rejected';
+          }
+
+          await tx.run(
+            `UPDATE patient_revisions
+             SET changes_json = ?, submission_status = ?, review_status = ?, clarification_note = ?, reviewed_by = ?, reviewed_at = ?, imported_at = COALESCE(?, imported_at), updated_at = ?
+             WHERE id = ?`,
+            JSON.stringify(changes),
+            nextSubStatus,
+            nextRevStatus,
+            action === 'request_clarification' ? note : rev.clarification_note,
+            user.id,
+            now,
+            acceptedFields.length > 0 ? now : null,
+            now,
+            rev.id,
+          );
+
+          await tx.run(
+            `INSERT INTO patient_import_history
+             (id, record_id, revision_id, revision_number, decision, accepted_fields_json, rejected_fields_json, previous_values_json, accepted_values_json, note, actor_id, actor_name, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            `imp_${randomUUID()}`,
+            freshRow.id,
+            rev.id,
+            rev.revision_number,
+            decision,
+            JSON.stringify(acceptedFields),
+            JSON.stringify(rejectedFields),
+            JSON.stringify(prevValues),
+            JSON.stringify(acceptedValues),
+            note,
+            user.id,
+            user.display_name,
+            now,
+          );
+
+          return { decision, acceptedFields, rejectedFields, remainingPending };
+        });
+
+        await logAudit(
+          recordId,
+          user,
+          `revision.${txResult.decision}`,
+          `rev=${revId},accepted=${txResult.acceptedFields.length},rejected=${txResult.rejectedFields.length},pending=${txResult.remainingPending}`,
+        );
+        const freshRow = await db.get('SELECT * FROM patient_records WHERE id = ?', recordId);
+        return sendJson(res, 200, {
+          ok: true,
+          ...txResult,
+          envelope: await serializeRecord(freshRow, user, { includePatientPassword: true }),
+        });
       }
 
       // ── Record Owner: Invitations ─────────────────────────────────────────

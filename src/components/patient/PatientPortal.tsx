@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, CheckCircle2, ClipboardList, FileText, Home, LogOut, Menu, RefreshCw, Save, Sparkles, User, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2, ClipboardList, Edit3, FileText, Home, Lock, LogOut, Menu, RefreshCw, Save, Sparkles, User, X } from 'lucide-react';
 import { ApiError, recordsApi, type AuthUser, type RecordEnvelope } from '../../api/client';
 import type { HealingRecord } from '../../types/healingRecord';
 import { getRecordProgress } from '../../utils/recordFactory';
@@ -28,6 +28,7 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
   const [saveState, setSaveState] = useState<'idle' | 'pending' | 'saving' | 'saved' | 'error'>('idle');
   const [saveError, setSaveError] = useState('');
   const [loadError, setLoadError] = useState('');
+  const [requestingUpdate, setRequestingUpdate] = useState(false);
 
   const dirtyRef = useRef(false);
   const savingRef = useRef(false);
@@ -139,6 +140,55 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
     });
   }, [flushSave]);
 
+  const handleRequestUpdate = useCallback(async () => {
+    setRequestingUpdate(true);
+    setSaveError('');
+    try {
+      const updated = await recordsApi.requestPatientUpdate();
+      setEnvelope(updated);
+      setRecord(updated.record);
+      latestRecordRef.current = updated.record;
+      latestVersionRef.current = updated.meta.version;
+      dirtyRef.current = false;
+      setSaveState('idle');
+    } catch (err) {
+      setSaveState('error');
+      setSaveError(err instanceof Error ? err.message : 'Could not start update request.');
+    } finally {
+      setRequestingUpdate(false);
+    }
+  }, []);
+
+  const revSummary = envelope?.meta?.patientRevisionSummary;
+  const latestRev = revSummary?.latestRevision ?? null;
+  const isApprovedLocked = Boolean(
+    revSummary &&
+      revSummary.hasApprovedHistory &&
+      revSummary.lockedFieldKeys.length > 0 &&
+      latestRev?.submissionStatus !== 'pending_review' &&
+      latestRev?.submissionStatus !== 'clarification_requested',
+  );
+
+  const reviewBadge = useMemo(() => {
+    if (!latestRev) return null;
+    if (latestRev.submissionStatus === 'accepted') {
+      return { label: 'Accepted', cls: 'border-emerald-200 bg-emerald-50 text-emerald-800' };
+    }
+    if (latestRev.submissionStatus === 'partially_accepted') {
+      return { label: 'Partially Accepted', cls: 'border-amber-200 bg-amber-50 text-amber-900' };
+    }
+    if (latestRev.submissionStatus === 'rejected') {
+      return { label: 'Rejected', cls: 'border-rose-200 bg-rose-50 text-rose-800' };
+    }
+    if (latestRev.submissionStatus === 'clarification_requested') {
+      return { label: 'Clarification Requested', cls: 'border-amber-300 bg-amber-50 text-amber-900' };
+    }
+    if (latestRev.reviewStatus === 'under_review') {
+      return { label: 'Under Healer Review', cls: 'border-sky-200 bg-sky-50 text-sky-900' };
+    }
+    return { label: 'Saved – Awaiting Healer Review', cls: 'border-[#F1B501]/45 bg-[#FFF5CE] text-[#6E5410]' };
+  }, [latestRev]);
+
   const progress = useMemo(() => (record ? getRecordProgress(record, { role: 'patient' }) : null), [record]);
 
   if (loading) {
@@ -192,13 +242,17 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
                 Healer: {envelope.meta.ownerDisplayName} ·{' '}
                 {saveState === 'pending' && <span className="font-semibold text-[#8E6E1B]">Unsaved changes…</span>}
                 {saveState === 'saving' && <span className="font-semibold text-[#6E5410]">Saving…</span>}
-                {saveState === 'saved' && <span className="font-semibold text-emerald-700">Saved successfully.</span>}
+                {saveState === 'saved' && <span className="font-semibold text-amber-700">Saved – Awaiting Healer Review</span>}
                 {saveState === 'error' && (
                   <button type="button" onClick={() => void flushSave()} className="font-semibold text-rose-700 underline">
                     Save failed – Retry ({saveError})
                   </button>
                 )}
-                {saveState === 'idle' && <span className="inline text-[#5C5343]">Synced</span>}
+                {saveState === 'idle' && (
+                  <span className="inline text-[#5C5343]">
+                    {reviewBadge ? reviewBadge.label : 'Synced'}
+                  </span>
+                )}
               </p>
             </div>
           </div>
@@ -331,8 +385,38 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
               </div>
 
               <p className="text-xs text-[#786E5C]">Last updated: {new Date(envelope.meta.updatedAt).toLocaleString()}</p>
+              {reviewBadge && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5DCC8] bg-[#FAF6EC] px-3.5 py-2.5 text-xs">
+                  <div className="space-y-0.5">
+                    <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${reviewBadge.cls}`}>
+                      {reviewBadge.label}
+                    </span>
+                    {latestRev?.submissionStatus === 'accepted' && (
+                      <p className="text-[#181510] font-semibold mt-1">
+                        Your information has been reviewed and accepted by your assigned healer.
+                      </p>
+                    )}
+                    {latestRev?.clarificationNote && (
+                      <p className="text-amber-900 font-medium mt-1">
+                        Healer note: {latestRev.clarificationNote}
+                      </p>
+                    )}
+                  </div>
+                  {isApprovedLocked && (
+                    <button
+                      type="button"
+                      disabled={requestingUpdate}
+                      onClick={() => void handleRequestUpdate()}
+                      className="acph-btn acph-btn-gold inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold disabled:opacity-50"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      {requestingUpdate ? 'Starting…' : 'Request an Update'}
+                    </button>
+                  )}
+                </div>
+              )}
               <p className="rounded-xl border border-[#E5DCC8] bg-gradient-to-r from-[#FFFDF7] to-[#FFF6D6]/70 px-3.5 py-2.5 text-xs text-[#4A4335] leading-relaxed">
-                Your changes are automatically saved to the single shared record for your healer. Use the tabs above to complete your details, upload medical reports, sign the declaration, and fill in your feedback sheets.
+                Your changes are automatically saved as a pending submission for your healer to review and import into your official ACPH record.
               </p>
             </div>
 
@@ -396,14 +480,33 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
 
         {tab === 'details' && (
           <div className="space-y-4 acph-enter">
+            {isApprovedLocked && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900">
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  <Lock className="h-4 w-4 text-emerald-700" />
+                  Your information has been reviewed and accepted by your assigned healer. Approved fields are read-only.
+                </span>
+                <button
+                  type="button"
+                  disabled={requestingUpdate}
+                  onClick={() => void handleRequestUpdate()}
+                  className="acph-btn acph-btn-gold inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold"
+                >
+                  <Edit3 className="h-3.5 w-3.5" />
+                  {requestingUpdate ? 'Starting…' : 'Request an Update'}
+                </button>
+              </div>
+            )}
             <div className="acph-card relative overflow-hidden rounded-2xl p-4 sm:p-6">
               <div className="acph-gold-rule absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
-              <Section1PatientDetails
-                recordId={envelope.meta.id}
-                data={record.patientSection}
-                patientMode
-                onChange={(updated) => updateRecord((prev) => ({ ...prev, patientSection: updated }))}
-              />
+              <fieldset disabled={isApprovedLocked} className="min-w-0 border-0 p-0 m-0">
+                <Section1PatientDetails
+                  recordId={envelope.meta.id}
+                  data={record.patientSection}
+                  patientMode
+                  onChange={(updated) => updateRecord((prev) => ({ ...prev, patientSection: updated }))}
+                />
+              </fieldset>
             </div>
             <div className="flex items-center justify-between gap-3">
               <button type="button" onClick={() => { setTab('home'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="acph-btn acph-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold">
@@ -418,15 +521,34 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
 
         {tab === 'feedback1' && (
           <div className="space-y-4 acph-enter">
+            {isApprovedLocked && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900">
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  <Lock className="h-4 w-4 text-emerald-700" />
+                  Approved feedback is read-only. Click Request an Update to propose changes.
+                </span>
+                <button
+                  type="button"
+                  disabled={requestingUpdate}
+                  onClick={() => void handleRequestUpdate()}
+                  className="acph-btn acph-btn-gold inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold"
+                >
+                  <Edit3 className="h-3.5 w-3.5" />
+                  {requestingUpdate ? 'Starting…' : 'Request an Update'}
+                </button>
+              </div>
+            )}
             <div className="acph-card relative overflow-hidden rounded-2xl p-4 sm:p-6">
               <div className="acph-gold-rule absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
-              <FeedbackSheetEditor
-                sheet={record.primaryFeedback}
-                pageLabel="ACPH Guidebook – Page 24 (PDF Page 3)"
-                subtitleTag="Feedback Sheet 1"
-                patientMode
-                onChange={(updated) => updateRecord((prev) => ({ ...prev, primaryFeedback: updated }))}
-              />
+              <fieldset disabled={isApprovedLocked} className="min-w-0 border-0 p-0 m-0">
+                <FeedbackSheetEditor
+                  sheet={record.primaryFeedback}
+                  pageLabel="ACPH Guidebook – Page 24 (PDF Page 3)"
+                  subtitleTag="Feedback Sheet 1"
+                  patientMode
+                  onChange={(updated) => updateRecord((prev) => ({ ...prev, primaryFeedback: updated }))}
+                />
+              </fieldset>
             </div>
             <div className="flex items-center justify-between gap-3">
               <button type="button" onClick={() => { setTab('details'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="acph-btn acph-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold">
@@ -441,13 +563,32 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
 
         {tab === 'feedback2' && (
           <div className="space-y-4 acph-enter">
+            {isApprovedLocked && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900">
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  <Lock className="h-4 w-4 text-emerald-700" />
+                  Approved feedback is read-only. Click Request an Update to propose changes.
+                </span>
+                <button
+                  type="button"
+                  disabled={requestingUpdate}
+                  onClick={() => void handleRequestUpdate()}
+                  className="acph-btn acph-btn-gold inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold"
+                >
+                  <Edit3 className="h-3.5 w-3.5" />
+                  {requestingUpdate ? 'Starting…' : 'Request an Update'}
+                </button>
+              </div>
+            )}
             <div className="acph-card relative overflow-hidden rounded-2xl p-4 sm:p-6">
               <div className="acph-gold-rule absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
-              <Section4ContinuationSheets
-                sheets={record.continuationSheets}
-                patientMode
-                onChange={(updated) => updateRecord((prev) => ({ ...prev, continuationSheets: updated }))}
-              />
+              <fieldset disabled={isApprovedLocked} className="min-w-0 border-0 p-0 m-0">
+                <Section4ContinuationSheets
+                  sheets={record.continuationSheets}
+                  patientMode
+                  onChange={(updated) => updateRecord((prev) => ({ ...prev, continuationSheets: updated }))}
+                />
+              </fieldset>
             </div>
             <div className="flex items-center justify-between gap-3">
               <button type="button" onClick={() => { setTab('feedback1'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="acph-btn acph-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold">
