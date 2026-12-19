@@ -107,11 +107,11 @@ export function createApiHandler(db, options = {}) {
     `, tokenHash, now);
     if (!row) return null;
     if (row.role === 'healer') {
-      if (row.account_status !== 'ACTIVE' || !Number(row.email_verified) || !Number(row.phone_verified)) {
+      if (row.account_status !== 'ACTIVE' || !Number(row.email_verified)) {
         return null;
       }
     } else if (row.role === 'patient') {
-      if (row.account_status !== 'ACTIVE' || !Number(row.phone_verified)) {
+      if (row.account_status === 'DISABLED' || !Number(row.active)) {
         return null;
       }
     }
@@ -259,40 +259,27 @@ export function createApiHandler(db, options = {}) {
    * Atomically normalizes and assigns a unique E.164 phone number to a user.
    * When the phone number changes, `phone_verified` is reset and active sessions are revoked.
    */
-  const syncUserPhone = async (tx, { userId, role, phone, countryCode = '+91', revokeIfChanged = true }) => {
-    const { e164, countryCode: cc } = normalizePhoneE164(phone, countryCode);
+  const syncUserPhone = async (tx, { userId, phone, countryCode = '+91' }) => {
+    const trimmed = String(phone ?? '').trim();
+    const now = new Date().toISOString();
+    if (!trimmed) {
+      await tx.run('UPDATE users SET phone = ?, phone_e164 = NULL, updated_at = ? WHERE id = ?', '', now, userId);
+      return { changed: false, e164: '', countryCode };
+    }
+    const { e164, countryCode: cc } = normalizePhoneE164(trimmed, countryCode);
     const dup = await tx.get('SELECT id FROM users WHERE phone_e164 = ? AND id != ?', e164, userId);
     if (dup) {
       throw new HttpError(409, 'This phone number is already registered to another ACPH account.', 'PHONE_IN_USE');
     }
-    const current = await tx.get('SELECT phone_e164, active FROM users WHERE id = ?', userId);
-    if (!current) throw new HttpError(404, 'User not found.');
-    const now = new Date().toISOString();
-    const changed = (current.phone_e164 ?? '') !== e164;
-    if (changed) {
-      const nextStatus = Number(current.active) ? 'PENDING_VERIFICATION' : 'DISABLED';
-      await tx.run(
-        'UPDATE users SET phone = ?, country_code = ?, phone_e164 = ?, phone_verified = 0, phone_verified_at = NULL, account_status = ?, updated_at = ? WHERE id = ?',
-        e164,
-        cc,
-        e164,
-        nextStatus,
-        now,
-        userId,
-      );
-      const purpose = role === 'healer' ? 'healer_phone' : 'patient_phone';
-      await tx.run(
-        'UPDATE otp_challenges SET invalidated_at = ? WHERE user_id = ? AND purpose = ? AND consumed_at IS NULL AND invalidated_at IS NULL',
-        now,
-        userId,
-        purpose,
-      );
-      if (revokeIfChanged) {
-        await tx.run('DELETE FROM sessions WHERE user_id = ?', userId);
-        await tx.run('UPDATE users SET session_version = session_version + 1 WHERE id = ?', userId);
-      }
-    }
-    return { changed, e164, countryCode: cc };
+    await tx.run(
+      'UPDATE users SET phone = ?, country_code = ?, phone_e164 = ?, updated_at = ? WHERE id = ?',
+      e164,
+      cc,
+      e164,
+      now,
+      userId,
+    );
+    return { changed: true, e164, countryCode: cc };
   };
 
   const recomputeAccountStatus = async (tx, userId) => {
@@ -304,10 +291,10 @@ export function createApiHandler(db, options = {}) {
     } else if (u.role === 'admin') {
       nextStatus = 'ACTIVE';
     } else if (u.role === 'healer') {
-      nextStatus = Number(u.email_verified) && Number(u.phone_verified) ? 'ACTIVE' : 'PENDING_VERIFICATION';
+      nextStatus = Number(u.email_verified) ? 'ACTIVE' : 'PENDING_VERIFICATION';
     } else if (u.role === 'patient') {
       const rec = await tx.get('SELECT id FROM patient_records WHERE patient_user_id = ? LIMIT 1', userId);
-      nextStatus = Number(u.phone_verified) && Boolean(rec) ? 'ACTIVE' : 'PENDING_VERIFICATION';
+      nextStatus = Boolean(rec) ? 'ACTIVE' : 'PENDING_VERIFICATION';
     }
     if (u.account_status !== nextStatus) {
       await tx.run('UPDATE users SET account_status = ?, updated_at = ? WHERE id = ?', nextStatus, new Date().toISOString(), userId);
@@ -340,19 +327,11 @@ export function createApiHandler(db, options = {}) {
           body: { error: 'Your account is currently inactive. Please contact your Admin.' },
         };
       }
-      const ev = Boolean(Number(user.email_verified));
-      const pv = Boolean(Number(user.phone_verified));
-      if (!ev || !pv) {
-        const message =
-          !ev && !pv
-            ? 'Your account is awaiting email and phone verification.'
-            : !ev
-              ? 'Your email address has not been verified. Please complete email verification before logging in.'
-              : 'Your phone number has not been verified. Please complete phone verification before logging in.';
+      if (!Number(user.email_verified)) {
         return {
           status: 403,
           body: {
-            error: message,
+            error: 'Your email address has not been verified. Please complete email verification before logging in.',
             code: 'VERIFICATION_REQUIRED',
             verificationToken: signVerificationToken(user.id, 'healer'),
             verification: buildVerificationPayload(user),
@@ -377,17 +356,6 @@ export function createApiHandler(db, options = {}) {
         return {
           status: 403,
           body: { error: 'Your patient account has not been activated. Please contact your assigned healer.' },
-        };
-      }
-      if (!Number(user.phone_verified)) {
-        return {
-          status: 403,
-          body: {
-            error: 'Please verify your registered phone number before accessing your patient account.',
-            code: 'VERIFICATION_REQUIRED',
-            verificationToken: signVerificationToken(user.id, 'patient'),
-            verification: buildVerificationPayload(user),
-          },
         };
       }
       if (user.account_status !== 'ACTIVE') {
@@ -1449,7 +1417,7 @@ export function createApiHandler(db, options = {}) {
         if (!isValidEmail(googleEmail)) {
           return sendJson(res, 400, { error: 'A valid registered & authorised Google email address is required for Healers.' });
         }
-        const phoneNorm = normalizePhoneE164(rawPhone, rawCountryCode);
+        const phoneNorm = rawPhone ? normalizePhoneE164(rawPhone, rawCountryCode) : { e164: '', countryCode: rawCountryCode };
         if (await db.get('SELECT id FROM users WHERE LOWER(username) = LOWER(?)', username)) {
           return sendJson(res, 409, { error: 'That username is already taken.' });
         }
@@ -1458,10 +1426,12 @@ export function createApiHandler(db, options = {}) {
         await db.transaction(async (tx) => {
           await tx.run(`
             INSERT INTO users (id, username, password_hash, password_enc, role, display_name, email, phone, country_code, email_verified, phone_verified, account_status, active, must_change_password, created_by, created_at, updated_at)
-            VALUES (?, ?, ?, ?, 'healer', ?, ?, ?, ?, 0, 0, 'PENDING_VERIFICATION', 1, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, 'healer', ?, ?, ?, ?, 0, 1, 'PENDING_VERIFICATION', 1, ?, ?, ?, ?)
           `, id, username, hashPassword(password), encryptCredential(password), displayName, googleEmail, phoneNorm.e164, phoneNorm.countryCode, mustChange ? 1 : 0, user.id, now, now);
           await syncUserGoogleIdentity(tx, { userId: id, role: 'healer', googleEmail, revokeIfChanged: false });
-          await syncUserPhone(tx, { userId: id, role: 'healer', phone: phoneNorm.e164, countryCode: phoneNorm.countryCode, revokeIfChanged: false });
+          if (phoneNorm.e164) {
+            await syncUserPhone(tx, { userId: id, phone: phoneNorm.e164, countryCode: phoneNorm.countryCode });
+          }
         });
         const created = await db.get('SELECT * FROM users WHERE id = ?', id);
         await logAudit(null, user, 'admin.create_healer', `healer=${username},googleEmail=${googleEmail},status=PENDING_VERIFICATION`);
@@ -1698,26 +1668,24 @@ export function createApiHandler(db, options = {}) {
         const recData = JSON.parse(rec.data_json || '{}');
         const rawPhone = String(body.phone ?? recData.patientSection?.contactWhatsapp ?? '').trim();
         const rawCountryCode = String(body.countryCode ?? '+91').trim() || '+91';
-        const phoneNorm = normalizePhoneE164(rawPhone, rawCountryCode);
+        const phoneNorm = rawPhone ? normalizePhoneE164(rawPhone, rawCountryCode) : { e164: '', countryCode: rawCountryCode };
         const now = new Date().toISOString();
         const userId = `usr_${randomUUID()}`;
         await db.transaction(async (tx) => {
           await tx.run(`
             INSERT INTO users (id, username, password_hash, password_enc, role, display_name, email, phone, country_code, email_verified, phone_verified, account_status, active, must_change_password, created_by, created_at, updated_at)
-            VALUES (?, ?, ?, ?, 'patient', ?, '', ?, ?, 0, 0, 'PENDING_VERIFICATION', 1, 0, ?, ?, ?)
+            VALUES (?, ?, ?, ?, 'patient', ?, '', ?, ?, 0, 1, 'ACTIVE', 1, 0, ?, ?, ?)
           `, userId, username, hashPassword(password), encryptCredential(password), rawName, phoneNorm.e164, phoneNorm.countryCode, inv.owner_id, now, now);
-          await syncUserPhone(tx, { userId, role: 'patient', phone: phoneNorm.e164, countryCode: phoneNorm.countryCode, revokeIfChanged: false });
+          if (phoneNorm.e164) {
+            await syncUserPhone(tx, { userId, phone: phoneNorm.e164, countryCode: phoneNorm.countryCode });
+          }
           await tx.run('UPDATE patient_records SET patient_user_id = ?, updated_at = ? WHERE id = ? AND patient_user_id IS NULL', userId, now, rec.id);
           await tx.run('UPDATE invitations SET used_at = ?, used_by = ? WHERE id = ?', now, userId, inv.id);
         });
         const created = await db.get('SELECT * FROM users WHERE id = ?', userId);
-        await logAudit(rec.id, created, 'invitation.activated', `username=${username},status=PENDING_VERIFICATION`);
-        return sendJson(res, 201, {
-          verificationRequired: true,
-          verificationToken: signVerificationToken(userId, 'patient'),
-          verification: buildVerificationPayload(created),
-          recordId: rec.id,
-        });
+        await logAudit(rec.id, created, 'invitation.activated', `username=${username}`);
+        const cookies = await createSession(userId, req, 'patient');
+        return sendJson(res, 201, { user: publicUser(created), recordId: rec.id }, { 'set-cookie': cookies });
       }
 
       if (path === '/api/invitations/activate-google' && method === 'POST') {
@@ -1760,17 +1728,19 @@ export function createApiHandler(db, options = {}) {
         const recData = JSON.parse(rec.data_json || '{}');
         const rawPhone = String(body.phone ?? recData.patientSection?.contactWhatsapp ?? '').trim();
         const rawCountryCode = String(body.countryCode ?? '+91').trim() || '+91';
-        const phoneNorm = normalizePhoneE164(rawPhone, rawCountryCode);
+        const phoneNorm = rawPhone ? normalizePhoneE164(rawPhone, rawCountryCode) : { e164: '', countryCode: rawCountryCode };
         const now = new Date().toISOString();
         const userId = `usr_${randomUUID()}`;
         const genUsername = `pt_${randomBytes(5).toString('hex')}`;
         const genPassword = randomBytes(18).toString('base64url');
         await db.transaction(async (tx) => {
           await tx.run(`
-            INSERT INTO users (id, username, password_hash, password_enc, role, display_name, email, phone, country_code, email_verified, phone_verified, account_status, google_sub, google_email_norm, google_linked_at, active, must_change_password, created_by, created_at, updated_at)
-            VALUES (?, ?, ?, ?, 'patient', ?, ?, ?, ?, 0, 0, 'PENDING_VERIFICATION', ?, ?, ?, 1, 0, ?, ?, ?)
-          `, userId, genUsername, hashPassword(genPassword), encryptCredential(genPassword), rawName, verified.emailNorm, phoneNorm.e164, phoneNorm.countryCode, verified.sub, verified.emailNorm, now, inv.owner_id, now, now);
-          await syncUserPhone(tx, { userId, role: 'patient', phone: phoneNorm.e164, countryCode: phoneNorm.countryCode, revokeIfChanged: false });
+            INSERT INTO users (id, username, password_hash, password_enc, role, display_name, email, phone, country_code, email_verified, phone_verified, account_status, google_sub, google_email_norm, google_linked_at, last_login_at, active, must_change_password, created_by, created_at, updated_at)
+            VALUES (?, ?, ?, ?, 'patient', ?, ?, ?, ?, 1, 1, 'ACTIVE', ?, ?, ?, ?, 1, 0, ?, ?, ?)
+          `, userId, genUsername, hashPassword(genPassword), encryptCredential(genPassword), rawName, verified.emailNorm, phoneNorm.e164, phoneNorm.countryCode, verified.sub, verified.emailNorm, now, now, inv.owner_id, now, now);
+          if (phoneNorm.e164) {
+            await syncUserPhone(tx, { userId, phone: phoneNorm.e164, countryCode: phoneNorm.countryCode });
+          }
           await tx.run(`
             INSERT INTO google_identities (email_norm, google_sub, user_id, role, record_id, linked_at, updated_at)
             VALUES (?, ?, ?, 'patient', ?, ?, ?)
@@ -1779,13 +1749,9 @@ export function createApiHandler(db, options = {}) {
           await tx.run('UPDATE invitations SET used_at = ?, used_by = ? WHERE id = ?', now, userId, inv.id);
         });
         const created = await db.get('SELECT * FROM users WHERE id = ?', userId);
-        await logAudit(rec.id, created, 'invitation.activated_google', `email=${verified.emailNorm},status=PENDING_VERIFICATION`);
-        return sendJson(res, 201, {
-          verificationRequired: true,
-          verificationToken: signVerificationToken(userId, 'patient'),
-          verification: buildVerificationPayload(created),
-          recordId: rec.id,
-        });
+        await logAudit(rec.id, created, 'invitation.activated_google', `email=${verified.emailNorm}`);
+        const cookies = await createSession(userId, req, 'patient');
+        return sendJson(res, 201, { user: publicUser(created), recordId: rec.id }, { 'set-cookie': cookies });
       }
 
       // ── Patient Self Record (Dedicated Patient-Only Endpoint) ────────────
@@ -2537,7 +2503,7 @@ export function createApiHandler(db, options = {}) {
           if (password.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters.' });
           const rawPhone = String(body.phone ?? '').trim();
           const rawCountryCode = String(body.countryCode ?? '+91').trim() || '+91';
-          const phoneNorm = normalizePhoneE164(rawPhone, rawCountryCode);
+          const phoneNorm = rawPhone ? normalizePhoneE164(rawPhone, rawCountryCode) : { e164: '', countryCode: rawCountryCode };
           if (await db.get('SELECT id FROM users WHERE LOWER(username) = LOWER(?)', username)) {
             return sendJson(res, 409, { error: 'That username is already taken.' });
           }
@@ -2547,20 +2513,20 @@ export function createApiHandler(db, options = {}) {
           await db.transaction(async (tx) => {
             await tx.run(`
               INSERT INTO users (id, username, password_hash, password_enc, role, display_name, email, phone, country_code, email_verified, phone_verified, account_status, active, must_change_password, created_by, created_at, updated_at)
-              VALUES (?, ?, ?, ?, 'patient', ?, ?, ?, ?, 0, 0, 'PENDING_VERIFICATION', 1, 0, ?, ?, ?)
+              VALUES (?, ?, ?, ?, 'patient', ?, ?, ?, ?, 0, 1, 'ACTIVE', 1, 0, ?, ?, ?)
             `, puId, username, hashPassword(password), encryptCredential(password), displayName, googleEmail || '', phoneNorm.e164, phoneNorm.countryCode, user.id, now, now);
             await tx.run('UPDATE patient_records SET patient_user_id = ?, updated_at = ? WHERE id = ?', puId, now, recordId);
             if (googleEmail) {
               await syncUserGoogleIdentity(tx, { userId: puId, role: 'patient', googleEmail, recordId, revokeIfChanged: false });
             }
-            await syncUserPhone(tx, { userId: puId, role: 'patient', phone: phoneNorm.e164, countryCode: phoneNorm.countryCode, revokeIfChanged: false });
+            if (phoneNorm.e164) {
+              await syncUserPhone(tx, { userId: puId, phone: phoneNorm.e164, countryCode: phoneNorm.countryCode });
+            }
           });
           const created = await db.get('SELECT * FROM users WHERE id = ?', puId);
-          await logAudit(recordId, user, 'patient_account.created', `username=${username},googleEmail=${googleEmail || 'none'},status=PENDING_VERIFICATION`);
+          await logAudit(recordId, user, 'patient_account.created', `username=${username},googleEmail=${googleEmail || 'none'}`);
           return sendJson(res, 201, {
             patientAccount: { ...publicUser(created), password: decryptCredential(created.password_enc) },
-            verificationToken: signVerificationToken(created.id, 'patient'),
-            verification: buildVerificationPayload(created),
           });
         }
       }

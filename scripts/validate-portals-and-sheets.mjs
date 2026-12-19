@@ -35,25 +35,11 @@ function readLastOtp(target, channel) {
   throw new Error(`No OTP found for ${target} (${channel})`);
 }
 
-async function verifyHealerOtp(client, vToken, email, phoneE164) {
+async function verifyHealerOtp(client, vToken, email) {
   const emailCode = readLastOtp(email, 'email');
-  assert.equal((await client('POST', '/api/auth/otp/verify', { verificationToken: vToken, targetType: 'email', code: emailCode })).status, 200);
-  assert.equal((await client('POST', '/api/auth/otp/send', { verificationToken: vToken, targetType: 'phone', channel: 'sms' })).status, 200);
-  const phoneCode = readLastOtp(phoneE164, 'sms');
-  const vPhone = await client('POST', '/api/auth/otp/verify', { verificationToken: vToken, targetType: 'phone', code: phoneCode });
-  assert.equal(vPhone.status, 200);
-  assert.equal(vPhone.data.activated, true);
-}
-
-async function verifyPatientOtpAndLogin(client, vToken, phoneE164, username, password) {
-  assert.equal((await client('POST', '/api/auth/otp/send', { verificationToken: vToken, targetType: 'phone', channel: 'sms' })).status, 200);
-  const phoneCode = readLastOtp(phoneE164, 'sms');
-  const vPhone = await client('POST', '/api/auth/otp/verify', { verificationToken: vToken, targetType: 'phone', code: phoneCode });
-  assert.equal(vPhone.status, 200);
-  assert.equal(vPhone.data.activated, true);
-  const loginRes = await client('POST', '/api/auth/login', { username, password, portalRole: 'patient' });
-  assert.equal(loginRes.status, 200);
-  return loginRes;
+  const vEmail = await client('POST', '/api/auth/otp/verify', { verificationToken: vToken, targetType: 'email', code: emailCode });
+  assert.equal(vEmail.status, 200);
+  assert.equal(vEmail.data.activated, true);
 }
 
 async function waitForServer() {
@@ -163,11 +149,11 @@ try {
   const healerBId = r.data.healer.id;
   const healerBToken = r.data.verificationToken;
 
-  // Unverified healer login must be rejected before OTP verification
+  // Unverified healer login must be rejected before Email OTP verification
   const unverifiedHealer = makeClient();
   assert.equal((await unverifiedHealer('POST', '/api/auth/login', { username: 'healerA', password: 'TempA#1', portalRole: 'healer' })).status, 403);
-  await verifyHealerOtp(unverifiedHealer, healerAToken, 'healera.e2e@gmail.com', '+919876540001');
-  await verifyHealerOtp(unverifiedHealer, healerBToken, 'healerb.e2e@gmail.com', '+919876540002');
+  await verifyHealerOtp(unverifiedHealer, healerAToken, 'healera.e2e@gmail.com');
+  await verifyHealerOtp(unverifiedHealer, healerBToken, 'healerb.e2e@gmail.com');
 
   // Admin creates own patient
   r = await admin('POST', '/api/records', { record: blankRecord('rec_admin_1', 'Admin Patient 1') });
@@ -234,14 +220,8 @@ try {
     code,
     username: 'patient_alpha',
     password: 'PatientPass#1',
-    phone: '9876540011',
-    countryCode: '+91',
   });
   assert.equal(actRes.status, 201);
-  assert.equal(actRes.data.verificationRequired, true);
-  // Pre-OTP login must fail
-  assert.equal((await anon('POST', '/api/auth/login', { username: 'patient_alpha', password: 'PatientPass#1', portalRole: 'patient' })).status, 403);
-  await verifyPatientOtpAndLogin(anon, actRes.data.verificationToken, '+919876540011', 'patient_alpha', 'PatientPass#1');
   // Reuse rejected
   assert.equal((await makeClient()('POST', '/api/invitations/verify', { patientName: 'Patient Alpha', code })).status, 410);
   console.log('4. Invitation code verification, activation, and single-use rejection: PASS');
@@ -351,12 +331,8 @@ try {
     code: adminInv.data.invitation.code,
     username: 'patient_admin1',
     password: 'AdminPtPass#1',
-    phone: '9876540012',
-    countryCode: '+91',
   });
   assert.equal(adminPtAct.status, 201);
-  assert.equal(adminPtAct.data.verificationRequired, true);
-  await verifyPatientOtpAndLogin(adminPt, adminPtAct.data.verificationToken, '+919876540012', 'patient_admin1', 'AdminPtPass#1');
   const adminPtSelf = await adminPt('GET', '/api/patient/record');
   assert.equal(adminPtSelf.status, 200);
   assert.equal(adminPtSelf.data.meta.id, 'rec_admin_1');

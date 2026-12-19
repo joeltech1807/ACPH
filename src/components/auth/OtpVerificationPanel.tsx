@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Clock, Mail, MessageCircle, Phone, RefreshCw, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Clock, Mail, RefreshCw, ShieldCheck } from 'lucide-react';
 import { authApi, type VerificationState } from '../../api/client';
 
 interface OtpVerificationPanelProps {
@@ -19,14 +19,9 @@ export const OtpVerificationPanel: React.FC<OtpVerificationPanelProps> = ({
 }) => {
   const [state, setState] = useState<VerificationState>(initialState);
   const [emailCode, setEmailCode] = useState('');
-  const [phoneCode, setPhoneCode] = useState('');
-  const [phoneChannel, setPhoneChannel] = useState<'sms' | 'whatsapp'>('sms');
-
   const [emailCooldown, setEmailCooldown] = useState(0);
-  const [phoneCooldown, setPhoneCooldown] = useState(0);
-  const [busyTarget, setBusyTarget] = useState<'email' | 'phone' | null>(null);
+  const [busy, setBusy] = useState(false);
   const [emailNotice, setEmailNotice] = useState(initialNotice);
-  const [phoneNotice, setPhoneNotice] = useState('');
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
 
@@ -35,65 +30,46 @@ export const OtpVerificationPanel: React.FC<OtpVerificationPanelProps> = ({
   }, [initialState]);
 
   useEffect(() => {
-    if (emailCooldown <= 0 && phoneCooldown <= 0) return;
+    if (emailCooldown <= 0) return;
     const t = window.setInterval(() => {
       setEmailCooldown((c) => (c > 0 ? c - 1 : 0));
-      setPhoneCooldown((c) => (c > 0 ? c - 1 : 0));
     }, 1000);
     return () => window.clearInterval(t);
-  }, [emailCooldown, phoneCooldown]);
+  }, [emailCooldown]);
 
-  const handleSend = async (targetType: 'email' | 'phone', chosenChannel?: 'sms' | 'whatsapp') => {
+  const handleSend = async () => {
     setError('');
-    setBusyTarget(targetType);
-    const ch = targetType === 'email' ? 'email' : (chosenChannel ?? phoneChannel);
-    if (chosenChannel) setPhoneChannel(chosenChannel);
+    setBusy(true);
     try {
-      const res = await authApi.sendOtp(verificationToken, targetType, ch);
-      if (targetType === 'email') {
-        setEmailNotice(res.message);
-        setEmailCooldown(res.cooldownSeconds || 60);
-      } else {
-        setPhoneNotice(res.message);
-        setPhoneCooldown(res.cooldownSeconds || 60);
-      }
+      const res = await authApi.sendOtp(verificationToken, 'email', 'email');
+      setEmailNotice(res.message);
+      setEmailCooldown(res.cooldownSeconds || 60);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to send verification code.');
     } finally {
-      setBusyTarget(null);
+      setBusy(false);
     }
   };
 
-  const handleVerify = async (e: React.FormEvent, targetType: 'email' | 'phone') => {
+  const handleVerify = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    setBusyTarget(targetType);
-    const code = (targetType === 'email' ? emailCode : phoneCode).trim();
+    setBusy(true);
     try {
-      const res = await authApi.verifyOtp(verificationToken, targetType, code);
+      const res = await authApi.verifyOtp(verificationToken, 'email', emailCode.trim());
       setState(res.verification);
-      if (targetType === 'email') {
-        setEmailCode('');
-        setEmailNotice('Email verified.');
-      } else {
-        setPhoneCode('');
-        setPhoneNotice('Phone verified.');
-      }
+      setEmailCode('');
+      setEmailNotice('Email verified.');
       if (res.activated) {
-        setSuccessMessage(
-          state.role === 'healer'
-            ? 'Healer Account Activated Successfully.'
-            : 'Your phone number has been successfully verified.',
-        );
+        setSuccessMessage('Healer Account Activated Successfully.');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Verification failed.');
     } finally {
-      setBusyTarget(null);
+      setBusy(false);
     }
   };
 
-  const isHealer = state.role === 'healer';
   const isActivated = state.accountStatus === 'ACTIVE';
 
   return (
@@ -101,35 +77,15 @@ export const OtpVerificationPanel: React.FC<OtpVerificationPanelProps> = ({
       <div className="flex items-start justify-between gap-2">
         <div>
           <h3 className="acph-heading text-base font-bold text-[#181510]">
-            {isHealer ? 'Healer Account Verification' : 'Patient Phone Verification'}
+            Google Email Verification
           </h3>
           <p className="text-xs text-[#786E5C] mt-0.5">
-            {isHealer
-              ? 'Both Email and Phone OTP verification are mandatory before your Healer account becomes active.'
-              : 'Verify your registered phone number to activate your Patient Portal.'}
+            Verify your registered Google email address with the 6-digit code sent via Resend to activate your account.
           </p>
         </div>
         <span className="rounded-full border border-[#BF9B30]/35 bg-[#FFF6D6] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#6E5410]">
           {state.role}
         </span>
-      </div>
-
-      {/* Activation Progress Strip */}
-      <div className={`grid grid-cols-1 ${isHealer ? 'sm:grid-cols-2' : ''} gap-2 text-xs`}>
-        {isHealer && (
-          <div className="rounded-xl border border-[#E5DCC8] bg-[#FAF6EC] px-3 py-2 flex items-center justify-between">
-            <span className="font-semibold text-[#5E5544]">Email:</span>
-            <span className={`font-bold ${state.emailVerified ? 'text-emerald-700' : 'text-amber-700'}`}>
-              {state.emailVerified ? 'Verified' : 'Pending'}
-            </span>
-          </div>
-        )}
-        <div className="rounded-xl border border-[#E5DCC8] bg-[#FAF6EC] px-3 py-2 flex items-center justify-between">
-          <span className="font-semibold text-[#5E5544]">Phone:</span>
-          <span className={`font-bold ${state.phoneVerified ? 'text-emerald-700' : 'text-amber-700'}`}>
-            {state.phoneVerified ? 'Verified' : 'Pending'}
-          </span>
-        </div>
       </div>
 
       {error && (
@@ -156,81 +112,13 @@ export const OtpVerificationPanel: React.FC<OtpVerificationPanelProps> = ({
         </div>
       )}
 
-      {/* Healer Email Verification Card */}
-      {isHealer && (
-        <div className="rounded-2xl border border-[#D8C9A8] bg-[#FFFDF8] p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Mail className="h-4 w-4 text-[#8E6E1B]" />
-              <span className="text-xs font-bold uppercase tracking-wider text-[#181510]">EMAIL VERIFICATION</span>
-            </div>
-            {state.emailVerified ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                <CheckCircle2 className="h-3 w-3" /> Verified
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                <Clock className="h-3 w-3" /> Pending
-              </span>
-            )}
-          </div>
-          <p className="text-xs text-[#5E5544]">
-            Registered Email: <strong className="font-mono text-[#181510]">{state.emailMasked || 'Not set'}</strong>
-          </p>
-          {emailNotice && (
-            <p className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-[11px] font-medium text-sky-900">
-              {emailNotice}
-            </p>
-          )}
-          {!state.emailVerified && (
-            <form onSubmit={(e) => handleVerify(e, 'email')} className="space-y-2.5">
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={busyTarget === 'email' || emailCooldown > 0}
-                  onClick={() => void handleSend('email')}
-                  className="acph-btn acph-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  {emailCooldown > 0 ? `Resend in ${emailCooldown}s` : emailNotice ? 'Resend Code' : 'Send Verification Code'}
-                </button>
-              </div>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  pattern="\d{6}"
-                  maxLength={6}
-                  required
-                  value={emailCode}
-                  onChange={(e) => setEmailCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  placeholder="Enter 6-digit OTP"
-                  aria-label="Email OTP Code"
-                  className="flex-1 rounded-xl border border-[#D3C5A6] bg-white px-3 py-2 font-mono text-sm tracking-widest text-[#181510]"
-                />
-                <button
-                  type="submit"
-                  disabled={busyTarget === 'email' || emailCode.length !== 6}
-                  className="acph-btn acph-btn-gold rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-50"
-                >
-                  Verify Email
-                </button>
-              </div>
-            </form>
-          )}
-        </div>
-      )}
-
-      {/* Phone Verification Card (Healer & Patient) */}
       <div className="rounded-2xl border border-[#D8C9A8] bg-[#FFFDF8] p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Phone className="h-4 w-4 text-[#8E6E1B]" />
-            <span className="text-xs font-bold uppercase tracking-wider text-[#181510]">
-              {isHealer ? 'PHONE VERIFICATION' : 'PHONE NUMBER VERIFICATION'}
-            </span>
+            <Mail className="h-4 w-4 text-[#8E6E1B]" />
+            <span className="text-xs font-bold uppercase tracking-wider text-[#181510]">EMAIL VERIFICATION</span>
           </div>
-          {state.phoneVerified ? (
+          {state.emailVerified ? (
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
               <CheckCircle2 className="h-3 w-3" /> Verified
             </span>
@@ -241,37 +129,24 @@ export const OtpVerificationPanel: React.FC<OtpVerificationPanelProps> = ({
           )}
         </div>
         <p className="text-xs text-[#5E5544]">
-          Registered Phone: <strong className="font-mono text-[#181510]">{state.phoneMasked || 'Not set'}</strong>
+          Registered Email: <strong className="font-mono text-[#181510]">{state.emailMasked || 'Not set'}</strong>
         </p>
-        {phoneNotice && (
+        {emailNotice && (
           <p className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-[11px] font-medium text-sky-900">
-            {phoneNotice}
+            {emailNotice}
           </p>
         )}
-        {!state.phoneVerified && (
-          <form onSubmit={(e) => handleVerify(e, 'phone')} className="space-y-2.5">
+        {!state.emailVerified && (
+          <form onSubmit={handleVerify} className="space-y-2.5">
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                disabled={busyTarget === 'phone' || phoneCooldown > 0}
-                onClick={() => void handleSend('phone', 'sms')}
-                className={`acph-btn inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${
-                  phoneChannel === 'sms' ? 'border-[#BF9B30] bg-[#FFF5CE] text-[#6E5410]' : 'acph-btn-secondary'
-                }`}
+                disabled={busy || emailCooldown > 0}
+                onClick={() => void handleSend()}
+                className="acph-btn acph-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
               >
-                <Phone className="h-3.5 w-3.5" />
-                {phoneCooldown > 0 && phoneChannel === 'sms' ? `SMS (${phoneCooldown}s)` : 'Send Code by SMS'}
-              </button>
-              <button
-                type="button"
-                disabled={busyTarget === 'phone' || phoneCooldown > 0}
-                onClick={() => void handleSend('phone', 'whatsapp')}
-                className={`acph-btn inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${
-                  phoneChannel === 'whatsapp' ? 'border-emerald-400 bg-emerald-50 text-emerald-900' : 'acph-btn-secondary'
-                }`}
-              >
-                <MessageCircle className="h-3.5 w-3.5" />
-                {phoneCooldown > 0 && phoneChannel === 'whatsapp' ? `WhatsApp (${phoneCooldown}s)` : 'Send Code by WhatsApp'}
+                <RefreshCw className="h-3.5 w-3.5" />
+                {emailCooldown > 0 ? `Resend in ${emailCooldown}s` : emailNotice ? 'Resend Code' : 'Send Verification Code'}
               </button>
             </div>
             <div className="flex gap-2">
@@ -281,18 +156,18 @@ export const OtpVerificationPanel: React.FC<OtpVerificationPanelProps> = ({
                 pattern="\d{6}"
                 maxLength={6}
                 required
-                value={phoneCode}
-                onChange={(e) => setPhoneCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                value={emailCode}
+                onChange={(e) => setEmailCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                 placeholder="Enter 6-digit OTP"
-                aria-label="Phone OTP Code"
+                aria-label="Email OTP Code"
                 className="flex-1 rounded-xl border border-[#D3C5A6] bg-white px-3 py-2 font-mono text-sm tracking-widest text-[#181510]"
               />
               <button
                 type="submit"
-                disabled={busyTarget === 'phone' || phoneCode.length !== 6}
+                disabled={busy || emailCode.length !== 6}
                 className="acph-btn acph-btn-gold rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-50"
               >
-                Verify Phone
+                Verify Email
               </button>
             </div>
           </form>

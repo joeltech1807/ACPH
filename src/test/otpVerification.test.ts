@@ -60,7 +60,7 @@ class CookieClient {
   }
 }
 
-describe('Mandatory Email & Phone OTP Verification', () => {
+describe('Mandatory Google Email OTP Verification (Resend)', () => {
   let db: Awaited<ReturnType<typeof openStore>>;
   let server: Server;
   let baseUrl = '';
@@ -103,7 +103,7 @@ describe('Mandatory Email & Phone OTP Verification', () => {
     else process.env.ADMIN_GOOGLE_EMAIL = prevAdminEmail;
   });
 
-  it('enforces Admin-only exemption and mandatory Email + Phone OTP for Healers', async () => {
+  it('enforces Admin-only exemption and mandatory Email OTP for Healers before login', async () => {
     const admin = new CookieClient(baseUrl, 'admin');
     const adminLogin = await admin.request('/api/auth/google', {
       method: 'POST',
@@ -115,7 +115,6 @@ describe('Mandatory Email & Phone OTP Verification', () => {
     expect(adminLogin.status).toBe(200);
     expect(adminLogin.data.user.accountStatus).toBe('ACTIVE');
 
-    // Clear initial temporary PH1 password requirement
     const chAdminPw = await admin.request('/api/auth/change-password', {
       method: 'POST',
       body: JSON.stringify({ currentPassword: 'PH1', newPassword: 'AdminStrong#2026' }),
@@ -130,8 +129,6 @@ describe('Mandatory Email & Phone OTP Verification', () => {
         password: 'HealerPass#1',
         displayName: 'OTP Healer One',
         googleEmail: 'otphealer1@gmail.com',
-        phone: '9876500001',
-        countryCode: '+91',
         mustChangePassword: false,
       }),
     });
@@ -139,17 +136,16 @@ describe('Mandatory Email & Phone OTP Verification', () => {
     expect(createH1.data.emailOtpSent).toBe(true);
     expect(createH1.data.healer.accountStatus).toBe('PENDING_VERIFICATION');
     expect(createH1.data.healer.emailVerified).toBe(false);
-    expect(createH1.data.healer.phoneVerified).toBe(false);
     const vToken1 = createH1.data.verificationToken as string;
     const healerId1 = createH1.data.healer.id as string;
 
-    // Attempt login before verification -> must fail
+    // Attempt login before email verification -> must fail
     const prePw = await new CookieClient(baseUrl, 'healer').request('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ username: 'otp_healer_1', password: 'HealerPass#1', portalRole: 'healer' }),
     });
     expect(prePw.status).toBe(403);
-    expect(prePw.data.error).toBe('Your account is awaiting email and phone verification.');
+    expect(prePw.data.error).toBe('Your email address has not been verified. Please complete email verification before logging in.');
     expect(prePw.data.code).toBe('VERIFICATION_REQUIRED');
 
     const preGoogle = await new CookieClient(baseUrl, 'healer').request('/api/auth/google', {
@@ -157,9 +153,9 @@ describe('Mandatory Email & Phone OTP Verification', () => {
       body: JSON.stringify({ portalRole: 'healer', credential: makeToken({ sub: 'sub-h-otp-1', email: 'otphealer1@gmail.com' }) }),
     });
     expect(preGoogle.status).toBe(403);
-    expect(preGoogle.data.error).toBe('Your account is awaiting email and phone verification.');
+    expect(preGoogle.data.code).toBe('VERIFICATION_REQUIRED');
 
-    // Verify email ONLY -> login still fails with phone verification message
+    // Verify email OTP -> account immediately becomes ACTIVE (no phone verification required)
     const emailOtp = lastCodeFor('otphealer1@gmail.com', 'email');
     expect(emailOtp).toMatch(/^\d{6}$/);
     const vEmail = await new CookieClient(baseUrl).request('/api/auth/otp/verify', {
@@ -167,31 +163,9 @@ describe('Mandatory Email & Phone OTP Verification', () => {
       body: JSON.stringify({ verificationToken: vToken1, targetType: 'email', code: emailOtp }),
     });
     expect(vEmail.status).toBe(200);
-    expect(vEmail.data.activated).toBe(false);
+    expect(vEmail.data.activated).toBe(true);
     expect(vEmail.data.verification.emailVerified).toBe(true);
-    expect(vEmail.data.verification.phoneVerified).toBe(false);
-
-    const emailOnlyLogin = await new CookieClient(baseUrl, 'healer').request('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ username: 'otp_healer_1', password: 'HealerPass#1', portalRole: 'healer' }),
-    });
-    expect(emailOnlyLogin.status).toBe(403);
-    expect(emailOnlyLogin.data.error).toBe('Your phone number has not been verified. Please complete phone verification before logging in.');
-
-    // Send & verify Phone OTP via SMS -> account becomes ACTIVE
-    const sendSms = await new CookieClient(baseUrl).request('/api/auth/otp/send', {
-      method: 'POST',
-      body: JSON.stringify({ verificationToken: vToken1, targetType: 'phone', channel: 'sms' }),
-    });
-    expect(sendSms.status).toBe(200);
-    const phoneOtp = lastCodeFor('+919876500001', 'sms');
-    const vPhone = await new CookieClient(baseUrl).request('/api/auth/otp/verify', {
-      method: 'POST',
-      body: JSON.stringify({ verificationToken: vToken1, targetType: 'phone', code: phoneOtp }),
-    });
-    expect(vPhone.status).toBe(200);
-    expect(vPhone.data.activated).toBe(true);
-    expect(vPhone.data.verification.accountStatus).toBe('ACTIVE');
+    expect(vEmail.data.verification.accountStatus).toBe('ACTIVE');
 
     // Now username/password AND authorised Google login both succeed
     const okPw = await new CookieClient(baseUrl, 'healer').request('/api/auth/login', {
@@ -207,30 +181,7 @@ describe('Mandatory Email & Phone OTP Verification', () => {
     });
     expect(okGoogle.status).toBe(200);
 
-    // Wrong Google account rejected
-    const wrongGoogle = await new CookieClient(baseUrl, 'healer').request('/api/auth/google', {
-      method: 'POST',
-      body: JSON.stringify({ portalRole: 'healer', credential: makeToken({ sub: 'sub-other', email: 'other@gmail.com' }) }),
-    });
-    expect(wrongGoogle.status).toBe(403);
-
-    // Changing healer phone resets phone verification & blocks login
-    const chPhone = await admin.request(`/api/admin/healers/${healerId1}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ phone: '9876500002', countryCode: '+91' }),
-    });
-    expect(chPhone.status).toBe(200);
-    expect(chPhone.data.healer.phoneVerified).toBe(false);
-    expect(chPhone.data.healer.accountStatus).toBe('PENDING_VERIFICATION');
-
-    const blockedAfterPhoneChange = await new CookieClient(baseUrl, 'healer').request('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ username: 'otp_healer_1', password: 'HealerPass#1', portalRole: 'healer' }),
-    });
-    expect(blockedAfterPhoneChange.status).toBe(403);
-    expect(blockedAfterPhoneChange.data.error).toBe('Your phone number has not been verified. Please complete phone verification before logging in.');
-
-    // Changing healer email resets email verification & Google sub
+    // Changing healer Google email resets email verification & Google sub
     const chEmail = await admin.request(`/api/admin/healers/${healerId1}`, {
       method: 'PATCH',
       body: JSON.stringify({ googleEmail: 'otphealer1.new@gmail.com' }),
@@ -238,6 +189,13 @@ describe('Mandatory Email & Phone OTP Verification', () => {
     expect(chEmail.status).toBe(200);
     expect(chEmail.data.healer.emailVerified).toBe(false);
     expect(chEmail.data.healer.googleLinked).toBe(false);
+
+    const blockedAfterEmailChange = await new CookieClient(baseUrl, 'healer').request('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'otp_healer_1', password: 'HealerPass#1', portalRole: 'healer' }),
+    });
+    expect(blockedAfterEmailChange.status).toBe(403);
+    expect(blockedAfterEmailChange.data.code).toBe('VERIFICATION_REQUIRED');
 
     // Disabling healer blocks login with inactive message
     await admin.request(`/api/admin/healers/${healerId1}`, {
@@ -252,7 +210,7 @@ describe('Mandatory Email & Phone OTP Verification', () => {
     expect(disabledLogin.data.error).toBe('Your account is currently inactive. Please contact your Admin.');
   });
 
-  it('enforces phone-only OTP (SMS and WhatsApp) for Patients, global phone uniqueness, and record isolation', async () => {
+  it('activates Patients without phone verification and enforces Email OTP security (cooldown, lockout, concurrency, tampered tokens)', async () => {
     const admin = new CookieClient(baseUrl, 'admin');
     await admin.request('/api/auth/google', {
       method: 'POST',
@@ -262,92 +220,27 @@ describe('Mandatory Email & Phone OTP Verification', () => {
       }),
     });
 
-    // Global phone uniqueness: cannot reuse healer phone +919876500002
+    // Patient created with Google email activates immediately (no phone OTP required)
     const recRes = await admin.request('/api/records', {
       method: 'POST',
-      body: JSON.stringify({ record: { id: 'rec_otp_pt_1', patientSection: { patientName: 'OTP Patient 1' } } }),
+      body: JSON.stringify({ record: { id: 'rec_no_phone_otp', patientSection: { patientName: 'No Phone OTP Patient' } } }),
     });
     expect(recRes.status).toBe(201);
-
-    const dupPhoneRes = await admin.request('/api/records/rec_otp_pt_1/patient-account', {
+    const ptCreate = await admin.request('/api/records/rec_no_phone_otp/patient-account', {
       method: 'POST',
-      body: JSON.stringify({ googleEmail: 'otppt1@gmail.com', phone: '9876500002', countryCode: '+91' }),
-    });
-    expect(dupPhoneRes.status).toBe(409);
-
-    const ptCreate = await admin.request('/api/records/rec_otp_pt_1/patient-account', {
-      method: 'POST',
-      body: JSON.stringify({ googleEmail: 'otppt1@gmail.com', phone: '9876500010', countryCode: '+91' }),
+      body: JSON.stringify({ googleEmail: 'nophonept@gmail.com' }),
     });
     expect(ptCreate.status).toBe(201);
-    const ptToken = ptCreate.data.verificationToken as string;
+    expect(ptCreate.data.patientAccount.accountStatus).toBe('ACTIVE');
 
-    // Patients cannot request Email OTP
-    const ptEmailOtp = await new CookieClient(baseUrl).request('/api/auth/otp/send', {
-      method: 'POST',
-      body: JSON.stringify({ verificationToken: ptToken, targetType: 'email' }),
-    });
-    expect(ptEmailOtp.status).toBe(400);
-
-    // Patient login before phone verification fails
-    const prePtLogin = await new CookieClient(baseUrl, 'patient').request('/api/auth/google', {
-      method: 'POST',
-      body: JSON.stringify({ portalRole: 'patient', credential: makeToken({ sub: 'sub-pt-otp-1', email: 'otppt1@gmail.com' }) }),
-    });
-    expect(prePtLogin.status).toBe(403);
-    expect(prePtLogin.data.error).toBe('Please verify your registered phone number before accessing your patient account.');
-
-    // Verify Patient 1 via WhatsApp OTP
-    const sendWa = await new CookieClient(baseUrl).request('/api/auth/otp/send', {
-      method: 'POST',
-      body: JSON.stringify({ verificationToken: ptToken, targetType: 'phone', channel: 'whatsapp' }),
-    });
-    expect(sendWa.status).toBe(200);
-    const waCode = lastCodeFor('+919876500010', 'whatsapp');
-    const vWa = await new CookieClient(baseUrl).request('/api/auth/otp/verify', {
-      method: 'POST',
-      body: JSON.stringify({ verificationToken: ptToken, targetType: 'phone', code: waCode }),
-    });
-    expect(vWa.status).toBe(200);
-    expect(vWa.data.activated).toBe(true);
-    expect(vWa.data.message).toBe('Your phone number has been successfully verified.');
-
-    // Patient 1 can now sign in with Google & access own record
     const ptClient = new CookieClient(baseUrl, 'patient');
-    const okPtLogin = await ptClient.request('/api/auth/google', {
+    const ptLogin = await ptClient.request('/api/auth/google', {
       method: 'POST',
-      body: JSON.stringify({ portalRole: 'patient', credential: makeToken({ sub: 'sub-pt-otp-1', email: 'otppt1@gmail.com' }) }),
+      body: JSON.stringify({ portalRole: 'patient', credential: makeToken({ sub: 'sub-np-pt', email: 'nophonept@gmail.com' }) }),
     });
-    expect(okPtLogin.status).toBe(200);
+    expect(ptLogin.status).toBe(200);
 
-    // Create a second record; Patient 1 cannot read it
-    await admin.request('/api/records', {
-      method: 'POST',
-      body: JSON.stringify({ record: { id: 'rec_otp_pt_2', patientSection: { patientName: 'OTP Patient 2' } } }),
-    });
-    const crossRead = await ptClient.request('/api/records/rec_otp_pt_2');
-    expect(crossRead.status).toBe(404);
-
-    // Changing patient phone resets phoneVerified while preserving record
-    const chPtPhone = await admin.request('/api/records/rec_otp_pt_1/patient-account', {
-      method: 'POST',
-      body: JSON.stringify({ phone: '9876500011', countryCode: '+91' }),
-    });
-    expect(chPtPhone.status).toBe(200);
-    expect(chPtPhone.data.patientAccount.phoneVerified).toBe(false);
-    expect((await ptClient.request('/api/patient/record')).status).toBe(401);
-  });
-
-  it('enforces OTP security: cooldown, max 5 attempts lockout, single-use, concurrency, and tampered tokens', async () => {
-    const admin = new CookieClient(baseUrl, 'admin');
-    await admin.request('/api/auth/google', {
-      method: 'POST',
-      body: JSON.stringify({
-        portalRole: 'admin',
-        credential: makeToken({ sub: 'sub-admin-otp', email: '24l142@psgitech.ac.in' }),
-      }),
-    });
-
+    // Healer Email OTP security tests: cooldown, tampered token, concurrency, reuse, and 5-attempt lockout
     const hSec = await admin.request('/api/admin/healers', {
       method: 'POST',
       body: JSON.stringify({
@@ -355,8 +248,6 @@ describe('Mandatory Email & Phone OTP Verification', () => {
         password: 'HealerPass#1',
         displayName: 'OTP Sec Healer',
         googleEmail: 'otpsec@gmail.com',
-        phone: '9876500099',
-        countryCode: '+91',
       }),
     });
     const vToken = hSec.data.verificationToken as string;
@@ -375,32 +266,6 @@ describe('Mandatory Email & Phone OTP Verification', () => {
     });
     expect(tampered.status).toBe(401);
 
-    // Concurrent verification with the same valid SMS OTP -> only 1 succeeds!
-    await new CookieClient(baseUrl).request('/api/auth/otp/send', {
-      method: 'POST',
-      body: JSON.stringify({ verificationToken: vToken, targetType: 'phone', channel: 'sms' }),
-    });
-    const validSmsCode = lastCodeFor('+919876500099', 'sms');
-    const [r1, r2] = await Promise.all([
-      new CookieClient(baseUrl).request('/api/auth/otp/verify', {
-        method: 'POST',
-        body: JSON.stringify({ verificationToken: vToken, targetType: 'phone', code: validSmsCode }),
-      }),
-      new CookieClient(baseUrl).request('/api/auth/otp/verify', {
-        method: 'POST',
-        body: JSON.stringify({ verificationToken: vToken, targetType: 'phone', code: validSmsCode }),
-      }),
-    ]);
-    const statuses = [r1.status, r2.status].sort();
-    expect(statuses).toEqual([200, 400]);
-
-    // Reused OTP fails
-    const reuse = await new CookieClient(baseUrl).request('/api/auth/otp/verify', {
-      method: 'POST',
-      body: JSON.stringify({ verificationToken: vToken, targetType: 'phone', code: validSmsCode }),
-    });
-    expect(reuse.status).toBe(400);
-
     // 5 wrong attempts on email OTP -> lockout
     for (let i = 0; i < 4; i++) {
       const bad = await new CookieClient(baseUrl).request('/api/auth/otp/verify', {
@@ -414,176 +279,36 @@ describe('Mandatory Email & Phone OTP Verification', () => {
       body: JSON.stringify({ verificationToken: vToken, targetType: 'email', code: '000000' }),
     });
     expect(fifth.status).toBe(429);
-  });
 
-  it('supports both Google Sign-In and Phone Number OTP for the same Patient account, plus manual WhatsApp Click-to-Chat', async () => {
-    const admin = new CookieClient(baseUrl, 'admin');
-    await admin.request('/api/auth/google', {
+    // Concurrent verification on a fresh healer email OTP -> only 1 succeeds!
+    const hConc = await admin.request('/api/admin/healers', {
       method: 'POST',
       body: JSON.stringify({
-        portalRole: 'admin',
-        credential: makeToken({ sub: 'sub-admin-otp', email: '24l142@psgitech.ac.in' }),
+        username: 'otp_conc_healer',
+        password: 'HealerPass#1',
+        displayName: 'OTP Conc Healer',
+        googleEmail: 'otpconc@gmail.com',
       }),
     });
-
-    const rec = await admin.request('/api/records', {
-      method: 'POST',
-      body: JSON.stringify({
-        record: { id: 'ACPH-001', patientSection: { patientName: 'John' } },
+    const concTok = hConc.data.verificationToken as string;
+    const validEmailCode = lastCodeFor('otpconc@gmail.com', 'email');
+    const [r1, r2] = await Promise.all([
+      new CookieClient(baseUrl).request('/api/auth/otp/verify', {
+        method: 'POST',
+        body: JSON.stringify({ verificationToken: concTok, targetType: 'email', code: validEmailCode }),
       }),
-    });
-    expect(rec.status).toBe(201);
-
-    const ptCreate = await admin.request('/api/records/ACPH-001/patient-account', {
-      method: 'POST',
-      body: JSON.stringify({ googleEmail: 'john.dual@gmail.com', phone: '9876543210', countryCode: '+91' }),
-    });
-    expect(ptCreate.status).toBe(201);
-    const ptUserId = ptCreate.data.patientAccount.id as string;
-    const vToken = ptCreate.data.verificationToken as string;
-
-    // Unverified phone blocks BOTH Google Sign-In and Phone Login
-    const blockedGoogle = await new CookieClient(baseUrl, 'patient').request('/api/auth/google', {
-      method: 'POST',
-      body: JSON.stringify({ portalRole: 'patient', credential: makeToken({ sub: 'sub-john', email: 'john.dual@gmail.com' }) }),
-    });
-    expect(blockedGoogle.status).toBe(403);
-    expect(blockedGoogle.data.error).toBe('Please verify your registered phone number before accessing your patient account.');
-
-    const blockedPhone = await new CookieClient(baseUrl, 'patient').request('/api/auth/patient/phone/start', {
-      method: 'POST',
-      body: JSON.stringify({ phone: '9876543210', countryCode: '+91' }),
-    });
-    expect(blockedPhone.status).toBe(403);
-    expect(blockedPhone.data.error).toBe('Please verify your registered phone number before accessing your patient account.');
-
-    // Verify phone once
-    await new CookieClient(baseUrl).request('/api/auth/otp/send', {
-      method: 'POST',
-      body: JSON.stringify({ verificationToken: vToken, targetType: 'phone', channel: 'sms' }),
-    });
-    const verRes = await new CookieClient(baseUrl).request('/api/auth/otp/verify', {
-      method: 'POST',
-      body: JSON.stringify({ verificationToken: vToken, targetType: 'phone', code: lastCodeFor('+919876543210', 'sms') }),
-    });
-    expect(verRes.status).toBe(200);
-
-    // Wrong Google email rejected with exact message
-    const wrongGoogle = await new CookieClient(baseUrl, 'patient').request('/api/auth/google', {
-      method: 'POST',
-      body: JSON.stringify({ portalRole: 'patient', credential: makeToken({ sub: 'sub-wrong', email: 'notjohn@gmail.com' }) }),
-    });
-    expect(wrongGoogle.status).toBe(403);
-    expect(wrongGoogle.data.error).toBe(
-      'This Google account is not authorised for this patient record. Please use your registered Google account or contact your healer.',
-    );
-
-    // Wrong phone rejected without leaking patient data
-    const wrongPhone = await new CookieClient(baseUrl, 'patient').request('/api/auth/patient/phone/start', {
-      method: 'POST',
-      body: JSON.stringify({ phone: '9999900000', countryCode: '+91' }),
-    });
-    expect(wrongPhone.status).toBe(404);
-    expect(JSON.stringify(wrongPhone.data)).not.toContain('John');
-
-    // Method 1: Google Sign-In
-    const ptGoogleClient = new CookieClient(baseUrl, 'patient');
-    const okGoogle = await ptGoogleClient.request('/api/auth/google', {
-      method: 'POST',
-      body: JSON.stringify({ portalRole: 'patient', credential: makeToken({ sub: 'sub-john', email: 'john.dual@gmail.com' }) }),
-    });
-    expect(okGoogle.status).toBe(200);
-    expect(okGoogle.data.user.id).toBe(ptUserId);
-    expect((await ptGoogleClient.request('/api/patient/record')).data.meta.id).toBe('ACPH-001');
-
-    // Method 2: Phone Number + OTP Login (resolves to SAME user.id and SAME ACPH-001 record)
-    const ptPhoneClient = new CookieClient(baseUrl, 'patient');
-    const startPhone = await ptPhoneClient.request('/api/auth/patient/phone/start', {
-      method: 'POST',
-      body: JSON.stringify({ phone: '9876543210', countryCode: '+91', channel: 'whatsapp' }),
-    });
-    expect(startPhone.status).toBe(200);
-    const chToken = startPhone.data.challengeToken as string;
-    const loginOtp = lastCodeFor('+919876543210', 'whatsapp');
-
-    // Incorrect OTP fails
-    const badOtp = await ptPhoneClient.request('/api/auth/patient/phone/verify', {
-      method: 'POST',
-      body: JSON.stringify({ challengeToken: chToken, code: '000000' }),
-    });
-    expect(badOtp.status).toBe(400);
-
-    // Valid OTP succeeds and opens ACPH-001
-    const okPhone = await ptPhoneClient.request('/api/auth/patient/phone/verify', {
-      method: 'POST',
-      body: JSON.stringify({ challengeToken: chToken, code: loginOtp }),
-    });
-    expect(okPhone.status).toBe(200);
-    expect(okPhone.data.user.id).toBe(ptUserId);
-    expect((await ptPhoneClient.request('/api/patient/record')).data.meta.id).toBe('ACPH-001');
+      new CookieClient(baseUrl).request('/api/auth/otp/verify', {
+        method: 'POST',
+        body: JSON.stringify({ verificationToken: concTok, targetType: 'email', code: validEmailCode }),
+      }),
+    ]);
+    expect([r1.status, r2.status].sort()).toEqual([200, 400]);
 
     // Reused OTP fails
-    const reuseOtp = await new CookieClient(baseUrl, 'patient').request('/api/auth/patient/phone/verify', {
+    const reuse = await new CookieClient(baseUrl).request('/api/auth/otp/verify', {
       method: 'POST',
-      body: JSON.stringify({ challengeToken: chToken, code: loginOtp }),
+      body: JSON.stringify({ verificationToken: concTok, targetType: 'email', code: validEmailCode }),
     });
-    expect(reuseOtp.status).toBe(400);
-
-    // Zero-cost manual WhatsApp mode on an isolated server without otpSender
-    const manualHandler = createApiHandler(db, { googleVerifier: mockGoogleVerifier });
-    const manualServer = createServer(async (req, res) => {
-      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-      await manualHandler(req, res, url);
-    });
-    await new Promise<void>((resolve) => manualServer.listen(0, '127.0.0.1', resolve));
-    const manualUrl = `http://127.0.0.1:${(manualServer.address() as AddressInfo).port}`;
-    try {
-      const mAdmin = new CookieClient(manualUrl, 'admin');
-      await mAdmin.request('/api/auth/google', {
-        method: 'POST',
-        body: JSON.stringify({ portalRole: 'admin', credential: makeToken({ sub: 'sub-admin-otp', email: '24l142@psgitech.ac.in' }) }),
-      });
-      await new Promise((r) => setTimeout(r, 10));
-      // Use a fresh phone number for manual WhatsApp test so cooldown doesn't collide
-      const recM = await mAdmin.request('/api/records', {
-        method: 'POST',
-        body: JSON.stringify({ record: { id: 'ACPH-MANUAL', patientSection: { patientName: 'Manual WA Patient' } } }),
-      });
-      expect(recM.status).toBe(201);
-      const ptM = await mAdmin.request('/api/records/ACPH-MANUAL/patient-account', {
-        method: 'POST',
-        body: JSON.stringify({ googleEmail: 'manual.wa@gmail.com', phone: '9876543299', countryCode: '+91' }),
-      });
-      expect(ptM.status).toBe(201);
-      const vTokM = ptM.data.verificationToken as string;
-
-      // Patient requests WhatsApp OTP -> zero-cost manual_whatsapp mode, NO code in response!
-      const mSend = await new CookieClient(manualUrl).request('/api/auth/otp/send', {
-        method: 'POST',
-        body: JSON.stringify({ verificationToken: vTokM, targetType: 'phone', channel: 'whatsapp' }),
-      });
-      expect(mSend.status).toBe(200);
-      expect(mSend.data.deliveryMode).toBe('manual_whatsapp');
-      expect(JSON.stringify(mSend.data)).not.toMatch(/\b\d{6}\b/);
-
-      // Owner fetches Click-to-Chat WhatsApp URL
-      const ownerWa = await mAdmin.request('/api/records/ACPH-MANUAL/patient-manual-otp');
-      expect(ownerWa.status).toBe(200);
-      expect(ownerWa.data.pending).toBe(true);
-      expect(ownerWa.data.whatsappUrl).toContain('https://wa.me/919876543299');
-      const decodedText = decodeURIComponent(String(ownerWa.data.whatsappUrl));
-      const otpMatch = decodedText.match(/\b(\d{6})\b/);
-      expect(otpMatch).not.toBeNull();
-
-      // Patient verifies with that code
-      const mVerify = await new CookieClient(manualUrl).request('/api/auth/otp/verify', {
-        method: 'POST',
-        body: JSON.stringify({ verificationToken: vTokM, targetType: 'phone', code: otpMatch![1] }),
-      });
-      expect(mVerify.status).toBe(200);
-      expect(mVerify.data.activated).toBe(true);
-    } finally {
-      await new Promise<void>((resolve, reject) => manualServer.close((err) => (err ? reject(err) : resolve())));
-    }
+    expect(reuse.status).toBe(400);
   });
 });

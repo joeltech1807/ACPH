@@ -127,14 +127,6 @@ describe('Patient Update Approval, Review & Controlled Import System', () => {
         method: 'POST',
         body: JSON.stringify({ verificationToken: tok, targetType: 'email', code: lastCodeFor(email, 'email') }),
       });
-      await new CookieClient(baseUrl).request('/api/auth/otp/send', {
-        method: 'POST',
-        body: JSON.stringify({ verificationToken: tok, targetType: 'phone', channel: 'sms' }),
-      });
-      await new CookieClient(baseUrl).request('/api/auth/otp/verify', {
-        method: 'POST',
-        body: JSON.stringify({ verificationToken: tok, targetType: 'phone', code: lastCodeFor(`+91${phone}`, 'sms') }),
-      });
       const client = new CookieClient(baseUrl, 'healer');
       await client.request('/api/auth/login', {
         method: 'POST',
@@ -157,18 +149,9 @@ describe('Patient Update Approval, Review & Controlled Import System', () => {
         },
       }),
     });
-    const pt1Acc = await healer1.request('/api/records/rec_rev_1/patient-account', {
+    await healer1.request('/api/records/rec_rev_1/patient-account', {
       method: 'POST',
       body: JSON.stringify({ googleEmail: 'rev.pt1@gmail.com', phone: '9876560011', countryCode: '+91' }),
-    });
-    const pt1Tok = pt1Acc.data.verificationToken as string;
-    await new CookieClient(baseUrl).request('/api/auth/otp/send', {
-      method: 'POST',
-      body: JSON.stringify({ verificationToken: pt1Tok, targetType: 'phone', channel: 'sms' }),
-    });
-    await new CookieClient(baseUrl).request('/api/auth/otp/verify', {
-      method: 'POST',
-      body: JSON.stringify({ verificationToken: pt1Tok, targetType: 'phone', code: lastCodeFor('+919876560011', 'sms') }),
     });
     patient1 = new CookieClient(baseUrl, 'patient');
     await patient1.request('/api/auth/google', {
@@ -180,18 +163,9 @@ describe('Patient Update Approval, Review & Controlled Import System', () => {
       method: 'POST',
       body: JSON.stringify({ record: { id: 'rec_rev_2', patientSection: { patientName: 'Jane Other' } } }),
     });
-    const pt2Acc = await healer2.request('/api/records/rec_rev_2/patient-account', {
+    await healer2.request('/api/records/rec_rev_2/patient-account', {
       method: 'POST',
       body: JSON.stringify({ googleEmail: 'rev.pt2@gmail.com', phone: '9876560012', countryCode: '+91' }),
-    });
-    const pt2Tok = pt2Acc.data.verificationToken as string;
-    await new CookieClient(baseUrl).request('/api/auth/otp/send', {
-      method: 'POST',
-      body: JSON.stringify({ verificationToken: pt2Tok, targetType: 'phone', channel: 'sms' }),
-    });
-    await new CookieClient(baseUrl).request('/api/auth/otp/verify', {
-      method: 'POST',
-      body: JSON.stringify({ verificationToken: pt2Tok, targetType: 'phone', code: lastCodeFor('+919876560012', 'sms') }),
     });
     patient2 = new CookieClient(baseUrl, 'patient');
     await patient2.request('/api/auth/google', {

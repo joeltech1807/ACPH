@@ -187,6 +187,11 @@ export async function deliverEmailOtp({ to, code, displayName, customSender }) {
     return { provider: 'custom' };
   }
 
+  if (isOtpTestMode()) {
+    recordTestOtpIfEnabled(to, 'email', code);
+    return { provider: 'test-mode' };
+  }
+
   const apiKey = process.env.RESEND_API_KEY?.trim();
   const from = process.env.OTP_FROM_EMAIL?.trim();
   if (apiKey && from) {
@@ -208,11 +213,6 @@ export async function deliverEmailOtp({ to, code, displayName, customSender }) {
       throw new OtpError(`Email OTP delivery failed (HTTP ${res.status}). ${errBody ? 'Check provider configuration.' : ''}`.trim(), 502, 'EMAIL_DELIVERY_FAILED');
     }
     return { provider: 'resend' };
-  }
-
-  if (isOtpTestMode()) {
-    recordTestOtpIfEnabled(to, 'email', code);
-    return { provider: 'test-mode' };
   }
 
   throw new OtpError(

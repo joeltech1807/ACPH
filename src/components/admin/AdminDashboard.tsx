@@ -511,8 +511,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <input id="h-cc" required value={newCountryCode} onChange={(e) => setNewCountryCode(e.target.value)} placeholder="+91" className="w-full rounded-xl border border-[#D3C5A6] px-2.5 py-2 text-sm" />
                     </div>
                     <div>
-                      <label htmlFor="h-phone" className="block text-xs font-semibold text-[#4A4335] mb-1">Registered Phone Number</label>
-                      <input id="h-phone" type="tel" required placeholder="9876543210" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
+                      <label htmlFor="h-phone" className="block text-xs font-semibold text-[#4A4335] mb-1">Phone Number (optional)</label>
+                      <input id="h-phone" type="tel" placeholder="9876543210" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
                     </div>
                   </div>
                   <button type="submit" disabled={creating} className="acph-btn acph-btn-gold w-full rounded-xl px-4 py-2.5 text-xs font-bold disabled:opacity-50">
@@ -552,9 +552,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             )}
                             <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${h.emailVerified ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-amber-50 border-amber-200 text-amber-800'}`}>
                               Email: {h.emailVerified ? 'Verified' : 'Pending'}
-                            </span>
-                            <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${h.phoneVerified ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-amber-50 border-amber-200 text-amber-800'}`}>
-                              Phone: {h.phoneVerified ? 'Verified' : 'Pending'}
                             </span>
                           </div>
                           <p className="text-xs text-[#786E5C] mt-0.5">
@@ -608,13 +605,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </div>
                         </div>
                         <div className="flex flex-wrap gap-1.5 shrink-0">
-                          {(!h.emailVerified || !h.phoneVerified) && h.active && (
+                          {!h.emailVerified && h.active && (
                             <button
                               type="button"
                               onClick={() => void handleOpenHealerOtp(h)}
                               className="acph-btn acph-btn-gold rounded-xl px-3 py-1.5 text-xs font-bold"
                             >
-                              Verify OTP
+                              Verify Email OTP
                             </button>
                           )}
                           <button

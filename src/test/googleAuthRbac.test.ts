@@ -245,18 +245,10 @@ describe('Google Sign-In & Strict Role Authorization', () => {
     const healerId = h1Res.data.healer.id as string;
     const h1Token = h1Res.data.verificationToken as string;
 
-    // Complete Healer 1 Email + Phone OTP verification
-    await new CookieClient(baseUrl).request('/api/auth/otp/verify', {
-      method: 'POST',
-      body: JSON.stringify({ verificationToken: h1Token, targetType: 'email', code: lastCodeFor('healerone@gmail.com', 'email') }),
-    });
-    await new CookieClient(baseUrl).request('/api/auth/otp/send', {
-      method: 'POST',
-      body: JSON.stringify({ verificationToken: h1Token, targetType: 'phone', channel: 'sms' }),
-    });
+    // Complete Healer 1 Email OTP verification
     const h1Verified = await new CookieClient(baseUrl).request('/api/auth/otp/verify', {
       method: 'POST',
-      body: JSON.stringify({ verificationToken: h1Token, targetType: 'phone', code: lastCodeFor('+919876511111', 'sms') }),
+      body: JSON.stringify({ verificationToken: h1Token, targetType: 'email', code: lastCodeFor('healerone@gmail.com', 'email') }),
     });
     expect(h1Verified.data.activated).toBe(true);
 
@@ -332,22 +324,10 @@ describe('Google Sign-In & Strict Role Authorization', () => {
     // Assign patient1@gmail.com (Google-only, no manual username/password needed)
     const ptAuth = await healerClient.request(`/api/records/${recordId}/patient-account`, {
       method: 'POST',
-      body: JSON.stringify({ googleEmail: 'patient1@gmail.com', phone: '9876511121', countryCode: '+91' }),
+      body: JSON.stringify({ googleEmail: 'patient1@gmail.com' }),
     });
     expect(ptAuth.status).toBe(201);
     expect(ptAuth.data.patientAccount.googleEmail).toBe('patient1@gmail.com');
-
-    // Complete Patient 1 Phone OTP verification
-    const ptToken = ptAuth.data.verificationToken as string;
-    await new CookieClient(baseUrl).request('/api/auth/otp/send', {
-      method: 'POST',
-      body: JSON.stringify({ verificationToken: ptToken, targetType: 'phone', channel: 'sms' }),
-    });
-    const ptVer = await new CookieClient(baseUrl).request('/api/auth/otp/verify', {
-      method: 'POST',
-      body: JSON.stringify({ verificationToken: ptToken, targetType: 'phone', code: lastCodeFor('+919876511121', 'sms') }),
-    });
-    expect(ptVer.data.activated).toBe(true);
 
     // Patient trying Healer Login gets exact role-mismatch message
     const ptWrongPortal = await new CookieClient(baseUrl, 'healer').request('/api/auth/google', {
@@ -455,15 +435,12 @@ describe('Google Sign-In & Strict Role Authorization', () => {
       body: JSON.stringify({
         patientName: 'Invite Patient',
         code,
-        phone: '9876511130',
-        countryCode: '+91',
         credential: makeToken({ sub: 'sub-invite-pt', email: 'invited.pt@gmail.com' }),
       }),
     });
     expect(actRes.status).toBe(201);
     expect(actRes.data.recordId).toBe(recordId);
-    expect(actRes.data.verificationRequired).toBe(true);
-    expect(actRes.data.verification.phoneMasked).toContain('1130');
+    expect(actRes.data.user.googleEmail).toBe('invited.pt@gmail.com');
 
     // Reusing the same invitation fails
     const reuseRes = await new CookieClient(baseUrl, 'patient').request('/api/invitations/activate-google', {
