@@ -166,43 +166,43 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
 
   return (
     <div className="acph-canvas min-h-[100dvh] flex flex-col pb-20">
-      <header className="acph-dark-nav sticky top-0 z-30 safe-x py-2.5 shadow-md" style={{ paddingTop: 'max(0.625rem, env(safe-area-inset-top))' }}>
-        <div className="acph-shimmer-bar absolute inset-x-0 top-0 h-[2px]" aria-hidden="true" />
+      <header className="acph-header-glass sticky top-0 z-30 safe-x py-2.5 shadow-xs" style={{ paddingTop: 'max(0.625rem, env(safe-area-inset-top))' }}>
+        <div className="acph-gold-rule absolute inset-x-0 top-0 h-[2px]" aria-hidden="true" />
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open Patient navigation menu"
-              className="sm:hidden inline-flex shrink-0 items-center justify-center rounded-xl border border-[#BF9B30]/45 bg-[#241E15] p-2 text-[#FFE28A] hover:bg-[#31291D]"
+              className="sm:hidden acph-btn acph-btn-secondary inline-flex shrink-0 items-center justify-center rounded-xl p-2"
             >
-              <Menu className="h-4 w-4" />
+              <Menu className="h-4 w-4 text-[#8E6E1B]" />
             </button>
-            <AcphLogo size="sm" className="shrink-0 border-[#BF9B30]/50" />
+            <AcphLogo size="sm" className="shrink-0" />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
-                <span className="acph-heading truncate text-sm font-bold text-[#FAF6EC]">{record.patientSection.patientName || user.displayName}</span>
+                <span className="acph-heading truncate text-sm font-bold text-[#181510]">{record.patientSection.patientName || user.displayName}</span>
                 <span className="hidden min-[360px]:inline-block shrink-0 rounded-full border border-[#BF9B30]/60 bg-gradient-to-r from-[#FFE28A] to-[#FFC004] px-2 py-0.5 text-[10px] font-extrabold uppercase text-[#181510]">
                   Patient
                 </span>
               </div>
-              <p className="truncate text-[11px] text-[#C7BC9F]">
+              <p className="truncate text-[11px] text-[#786E5C]">
                 Healer: {envelope.meta.ownerDisplayName} ·{' '}
-                {saveState === 'pending' && <span className="font-semibold text-[#FFE28A]">Unsaved changes…</span>}
-                {saveState === 'saving' && <span className="font-semibold text-[#FFC004]">Saving…</span>}
-                {saveState === 'saved' && <span className="font-semibold text-emerald-300">Saved successfully.</span>}
+                {saveState === 'pending' && <span className="font-semibold text-[#8E6E1B]">Unsaved changes…</span>}
+                {saveState === 'saving' && <span className="font-semibold text-[#6E5410]">Saving…</span>}
+                {saveState === 'saved' && <span className="font-semibold text-emerald-700">Saved successfully.</span>}
                 {saveState === 'error' && (
-                  <button type="button" onClick={() => void flushSave()} className="font-semibold text-rose-300 underline">
+                  <button type="button" onClick={() => void flushSave()} className="font-semibold text-rose-700 underline">
                     Save failed – Retry ({saveError})
                   </button>
                 )}
-                {saveState === 'idle' && <span className="inline text-[#D8CEB8]">Synced</span>}
+                {saveState === 'idle' && <span className="inline text-[#5C5343]">Synced</span>}
               </p>
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
             <div className="hidden md:block">
-              <FontSizeControl compact dark />
+              <FontSizeControl compact />
             </div>
             <button
               type="button"
@@ -215,10 +215,10 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
               <Save className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">{saveState === 'saving' ? 'Saving…' : 'Save'}</span>
             </button>
-            <button type="button" onClick={() => void loadMyRecord(true)} title="Refresh latest" aria-label="Refresh latest" className="acph-btn hidden min-[360px]:inline-flex items-center justify-center rounded-lg border border-[#3A3224] bg-[#211C14] p-2 text-[#FFE28A] hover:border-[#BF9B30]/60 hover:bg-[#2C251A]">
-              <RefreshCw className="h-4 w-4" />
+            <button type="button" onClick={() => void loadMyRecord(true)} title="Refresh latest" aria-label="Refresh latest" className="acph-btn acph-btn-secondary hidden min-[360px]:inline-flex items-center justify-center rounded-lg p-2">
+              <RefreshCw className="h-4 w-4 text-[#8E6E1B]" />
             </button>
-            <button type="button" onClick={onLogout} aria-label="Sign Out" className="acph-btn inline-flex items-center justify-center gap-1 rounded-lg border border-rose-400/35 bg-rose-950/40 px-2.5 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-900/60">
+            <button type="button" onClick={onLogout} aria-label="Sign Out" className="acph-btn inline-flex items-center justify-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100">
               <LogOut className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Sign Out</span>
             </button>
@@ -237,7 +237,7 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
                 className={`acph-btn inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${
                   active
                     ? 'acph-btn-gold font-bold'
-                    : 'border border-[#3A3224] bg-[#1F1A13] text-[#E8DFC8] hover:border-[#BF9B30]/60 hover:text-white'
+                    : 'acph-btn-secondary'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />

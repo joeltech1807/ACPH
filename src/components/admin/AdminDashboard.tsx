@@ -187,27 +187,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   return (
     <div className="acph-canvas min-h-[100dvh] pb-16">
-      <header className="acph-dark-nav sticky top-0 z-30 shadow-md safe-top">
-        <div className="acph-shimmer-bar h-[2px] w-full" aria-hidden="true" />
+      <header className="acph-header-glass sticky top-0 z-30 shadow-xs safe-top">
+        <div className="acph-gold-rule h-[2px] w-full" aria-hidden="true" />
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-2.5 px-3 sm:px-6 py-2.5 sm:py-3">
           <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open Admin navigation menu"
-              className="md:hidden inline-flex shrink-0 items-center justify-center rounded-xl border border-[#BF9B30]/45 bg-[#241E15] p-2 text-[#FFE28A] hover:bg-[#31291D]"
+              className="md:hidden acph-btn acph-btn-secondary inline-flex shrink-0 items-center justify-center rounded-xl p-2"
             >
-              <Menu className="h-5 w-5" />
+              <Menu className="h-5 w-5 text-[#8E6E1B]" />
             </button>
-            <AcphLogo size="sm" className="shrink-0 border-[#BF9B30]/50" />
+            <AcphLogo size="sm" className="shrink-0" />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 sm:gap-2">
-                <span className="acph-heading truncate text-sm font-bold text-[#FAF6EC]">ACPH Admin Portal</span>
+                <span className="acph-heading truncate text-sm font-bold text-[#181510]">ACPH Admin Portal</span>
                 <span className="shrink-0 rounded-full border border-[#BF9B30]/60 bg-gradient-to-r from-[#FFE28A] via-[#FFC004] to-[#F1B501] px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[#181510]">
                   Admin
                 </span>
               </div>
-              <p className="truncate text-xs text-[#C7BC9F]">{user.displayName} (@{user.username})</p>
+              <p className="truncate text-xs text-[#786E5C]">{user.displayName} (@{user.username})</p>
             </div>
           </div>
 
@@ -219,7 +219,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               className={`acph-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${
                 tab === 'healers'
                   ? 'acph-btn-gold font-bold'
-                  : 'border border-[#3A3224] bg-[#1F1A13] text-[#E8DFC8] hover:border-[#BF9B30]/60 hover:text-white'
+                  : 'acph-btn-secondary'
               }`}
             >
               <Stethoscope className="h-3.5 w-3.5" /> Healers ({healers.length})
@@ -230,7 +230,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               className={`acph-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${
                 tab === 'patients'
                   ? 'acph-btn-gold font-bold'
-                  : 'border border-[#3A3224] bg-[#1F1A13] text-[#E8DFC8] hover:border-[#BF9B30]/60 hover:text-white'
+                  : 'acph-btn-secondary'
               }`}
             >
               <Users className="h-3.5 w-3.5" /> My Patients ({envelopes.length})
@@ -241,7 +241,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               className={`acph-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${
                 tab === 'profile'
                   ? 'acph-btn-gold font-bold'
-                  : 'border border-[#3A3224] bg-[#1F1A13] text-[#E8DFC8] hover:border-[#BF9B30]/60 hover:text-white'
+                  : 'acph-btn-secondary'
               }`}
             >
               <KeyRound className="h-3.5 w-3.5" /> Profile
@@ -249,16 +249,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <button
               type="button"
               onClick={onOpenSignature}
-              className="acph-btn inline-flex items-center gap-1.5 rounded-xl border border-[#BF9B30]/45 bg-[#251F16] px-3 py-1.5 text-xs font-semibold text-[#FAF6EC] hover:border-[#FFE28A] hover:bg-[#31291D]"
+              className="acph-btn acph-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold"
             >
-              <PenLine className="h-3.5 w-3.5 text-[#FFC004]" />
+              <PenLine className="h-3.5 w-3.5 text-[#8E6E1B]" />
               {user.signatureImage ? 'My Signature ✓' : 'Upload Signature'}
             </button>
-            <FontSizeControl compact dark />
+            <FontSizeControl compact />
             <button
               type="button"
               onClick={onLogout}
-              className="acph-btn inline-flex items-center gap-1.5 rounded-xl border border-rose-400/35 bg-rose-950/35 px-3 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-900/50"
+              className="acph-btn inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100"
             >
               <LogOut className="h-3.5 w-3.5" /> Sign Out
             </button>
@@ -270,7 +270,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               type="button"
               onClick={onLogout}
               aria-label="Sign Out"
-              className="inline-flex items-center justify-center rounded-xl border border-rose-400/35 bg-rose-950/40 p-2 text-rose-200 hover:bg-rose-900/60"
+              className="inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 p-2 text-rose-800 hover:bg-rose-100"
             >
               <LogOut className="h-4 w-4" />
             </button>
