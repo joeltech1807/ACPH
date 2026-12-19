@@ -154,9 +154,10 @@ function buildModuleOptions() {
   const mjsUrl = `${base}moonshine.mjs`;
   return {
     locateFile: (file: string) => `${base}${file}`,
-    factory: async () => {
+    factory: async (moduleArgs?: Record<string, unknown>) => {
       const mod = await import(/* @vite-ignore */ mjsUrl);
-      return mod.default ?? mod;
+      const createMoonshine = mod.default ?? mod;
+      return createMoonshine(moduleArgs);
     },
   };
 }
