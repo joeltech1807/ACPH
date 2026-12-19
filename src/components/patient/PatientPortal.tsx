@@ -7,6 +7,7 @@ import { Section1PatientDetails } from '../sections/Section1PatientDetails';
 import { FeedbackSheetEditor } from '../sections/FeedbackSheetEditor';
 import { Section4ContinuationSheets } from '../sections/Section4ContinuationSheets';
 import { AcphLogo } from '../AcphLogo';
+import { AmbientBlobs } from '../AmbientBlobs';
 import { LoadingScreen } from '../LoadingScreen';
 import { WellnessBannerAccent } from '../Illustrations';
 import { FontSizeControl } from '../FontSizeControl';
@@ -165,7 +166,8 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
   ];
 
   return (
-    <div className="acph-canvas min-h-[100dvh] flex flex-col pb-20">
+    <div className="acph-canvas relative min-h-[100dvh] flex flex-col overflow-x-clip pb-20">
+      <AmbientBlobs intensity="moderate" />
       <header className="acph-header-glass sticky top-0 z-30 safe-x py-2.5 shadow-xs" style={{ paddingTop: 'max(0.625rem, env(safe-area-inset-top))' }}>
         <div className="acph-gold-rule absolute inset-x-0 top-0 h-[2px]" aria-hidden="true" />
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-2">
@@ -299,7 +301,7 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
         </div>
       )}
 
-      <main className="mx-auto w-full max-w-5xl flex-1 safe-x py-5 sm:px-6">
+      <main className="relative z-10 mx-auto w-full max-w-5xl flex-1 safe-x py-5 sm:px-6">
         {tab === 'home' && progress && (
           <div className="space-y-4">
             <div className="acph-card-luxe relative overflow-hidden rounded-2xl p-6 space-y-3.5 acph-enter">

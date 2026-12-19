@@ -4,6 +4,7 @@ import { adminApi, authApi, type AuthUser, type HealerSummary, type RecordEnvelo
 import type { HealingRecord } from '../../types/healingRecord';
 import { Dashboard } from '../Dashboard';
 import { AcphLogo } from '../AcphLogo';
+import { AmbientBlobs } from '../AmbientBlobs';
 import { FontSizeControl } from '../FontSizeControl';
 import { WellnessBannerAccent } from '../Illustrations';
 
@@ -186,7 +187,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   return (
-    <div className="acph-canvas min-h-[100dvh] pb-16">
+    <div className="acph-canvas relative min-h-[100dvh] overflow-x-clip pb-16">
+      <AmbientBlobs intensity="moderate" />
       <header className="acph-header-glass sticky top-0 z-30 shadow-xs safe-top">
         <div className="acph-gold-rule h-[2px] w-full" aria-hidden="true" />
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-2.5 px-3 sm:px-6 py-2.5 sm:py-3">
@@ -343,7 +345,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           onDeleteRecord={onDeleteRecord}
         />
       ) : (
-        <main className="mx-auto max-w-7xl px-4 sm:px-6 py-6 space-y-6 acph-enter">
+        <main className="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 py-6 space-y-6 acph-enter">
           {/* Enterprise Hero & KPI Summary Strip */}
           <div className="acph-card-luxe relative overflow-hidden rounded-2xl p-5 sm:p-6">
             <div className="acph-gold-rule absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />

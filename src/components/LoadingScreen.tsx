@@ -1,6 +1,7 @@
 import React from 'react';
 import { RefreshCw } from 'lucide-react';
 import { AcphLogo } from './AcphLogo';
+import { AmbientBlobs } from './AmbientBlobs';
 import { AmbientLotusBackdrop } from './Illustrations';
 
 interface LoadingScreenProps {
@@ -20,6 +21,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
       aria-live="polite"
       className="acph-fade-in acph-canvas relative min-h-[100dvh] w-full flex flex-col items-center justify-center overflow-hidden px-6 py-10 text-center"
     >
+      <AmbientBlobs intensity="expressive" />
       <AmbientLotusBackdrop className="absolute inset-0 h-full w-full object-cover opacity-95" />
 
       <div className="relative z-10 flex flex-col items-center gap-6 max-w-sm w-full">

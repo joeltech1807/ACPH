@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { AcphLogo } from '../AcphLogo';
+import { AmbientBlobs } from '../AmbientBlobs';
 import { AmbientLotusBackdrop, LuxuryChakraMedallion } from '../Illustrations';
 import { ArrowRight, CheckCircle2, KeyRound, Lock, Mic, ShieldCheck, Sparkles, Stethoscope, User, UserPlus } from 'lucide-react';
 import { authApi, invitationsApi, type AuthUser, type UserRole } from '../../api/client';
@@ -90,12 +91,14 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({ initialInviteCode = ''
 
   return (
     <div className="acph-canvas relative min-h-[100dvh] flex flex-col justify-center overflow-hidden px-4 py-8 sm:py-12">
+      <AmbientBlobs intensity="expressive" />
       <AmbientLotusBackdrop className="absolute inset-0 h-full w-full object-cover opacity-90" />
 
       <div className="relative z-10 mx-auto w-full max-w-[460px] lg:max-w-5xl acph-enter">
         <div className="overflow-hidden rounded-3xl border border-[#D8C9A8] bg-white/95 shadow-[0_28px_68px_-22px_rgba(24,21,16,0.22),0_4px_18px_rgba(191,155,48,0.12)] lg:grid lg:grid-cols-[1.04fr_1fr]">
           {/* Left Desktop Luxury Brand Showcase Panel */}
           <div className="acph-dark-hero relative hidden lg:flex flex-col justify-between overflow-hidden p-10">
+            <AmbientBlobs intensity="expressive" dark />
             <AmbientLotusBackdrop dark className="absolute inset-0 h-full w-full object-cover opacity-80" />
             <div className="acph-shimmer-bar absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
 

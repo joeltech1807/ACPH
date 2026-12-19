@@ -66,6 +66,7 @@ import { PatientPortal } from './components/patient/PatientPortal';
 import { ShareWithPatientModal } from './components/healer/ShareWithPatientModal';
 import { HealerSignatureModal } from './components/healer/HealerSignatureModal';
 import { AcphLogo } from './components/AcphLogo';
+import { AmbientBlobs } from './components/AmbientBlobs';
 import { LoadingScreen } from './components/LoadingScreen';
 import { FontSizeControl } from './components/FontSizeControl';
 
@@ -751,7 +752,8 @@ export function App() {
       )}
 
       {view === 'preview' && activeRecord && (
-        <div className="acph-canvas min-h-[100dvh] flex flex-col">
+        <div className="acph-canvas relative min-h-[100dvh] flex flex-col overflow-x-clip">
+          <AmbientBlobs intensity="subtle" />
           <header className="acph-header-glass sticky top-0 z-30 safe-x py-2.5 flex flex-wrap items-center gap-2.5 shadow-xs" style={{ paddingTop: 'max(0.625rem, env(safe-area-inset-top))' }}>
             <button
               type="button"
@@ -796,7 +798,7 @@ export function App() {
               </button>
             </div>
           </header>
-          <div className="flex-1 p-2 sm:p-5 pb-20 flex justify-center overflow-x-auto">
+          <div className="relative z-10 flex-1 p-2 sm:p-5 pb-20 flex justify-center overflow-x-auto">
             <div className="w-full max-w-5xl">
               <PdfPreview
                 record={activeRecord}
@@ -810,7 +812,8 @@ export function App() {
       )}
 
       {view === 'editor' && activeRecord && progress && (
-        <div className="acph-canvas min-h-[100dvh] flex flex-col">
+        <div className="acph-canvas relative min-h-[100dvh] flex flex-col overflow-x-clip">
+          <AmbientBlobs intensity="subtle" />
           <FloatingTextToolbar />
           {/* Top sticky action bar: full toolbar on wide screens, compact bar + More menu below xl */}
           <header className="no-print acph-header-glass sticky top-0 z-30 shadow-xs" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
@@ -936,7 +939,7 @@ export function App() {
           </header>
 
           {/* Main Editor Workspace: Responsive 2-Column CSS Grid (Sidebar + Document) */}
-          <div className="safe-x mx-auto w-full max-w-[1600px] min-h-[calc(100dvh-5rem)] flex-1 pt-3 pb-24 sm:px-6 md:py-5 md:pb-10 grid grid-cols-1 gap-3 md:gap-5 items-start md:grid-cols-[220px_minmax(0,1fr)] lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)]">
+          <div className="relative z-10 safe-x mx-auto w-full max-w-[1600px] min-h-[calc(100dvh-5rem)] flex-1 pt-3 pb-24 sm:px-6 md:py-5 md:pb-10 grid grid-cols-1 gap-3 md:gap-5 items-start md:grid-cols-[220px_minmax(0,1fr)] lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)]">
             {/* Phone toolbar row: Sections drawer button + quick Preview toggle */}
             <div className="md:hidden flex min-w-0 items-center justify-between gap-2">
               <button

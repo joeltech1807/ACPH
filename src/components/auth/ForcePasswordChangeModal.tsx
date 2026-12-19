@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { KeyRound, ShieldAlert } from 'lucide-react';
 import { authApi, type AuthUser } from '../../api/client';
 import { AcphLogo } from '../AcphLogo';
+import { AmbientBlobs } from '../AmbientBlobs';
 import { AmbientLotusBackdrop } from '../Illustrations';
 
 interface ForcePasswordChangeModalProps {
@@ -34,6 +35,7 @@ export const ForcePasswordChangeModal: React.FC<ForcePasswordChangeModalProps> =
 
   return (
     <div className="acph-canvas relative min-h-[100dvh] flex items-center justify-center overflow-hidden p-4">
+      <AmbientBlobs intensity="expressive" />
       <AmbientLotusBackdrop className="absolute inset-0 h-full w-full object-cover opacity-85" />
       <div className="acph-card-luxe acph-enter relative z-10 w-full max-w-md overflow-hidden rounded-3xl p-6 sm:p-7 shadow-xl space-y-5">
         <div className="acph-shimmer-bar absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />

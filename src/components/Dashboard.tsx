@@ -21,6 +21,7 @@ import {
   matchesSearchQuery,
 } from '../utils/recordFactory';
 import { ConfirmDialog } from './ConfirmDialog';
+import { AmbientBlobs } from './AmbientBlobs';
 import { EmptyRecordsIllustration, EmptySearchIllustration, WellnessBannerAccent } from './Illustrations';
 import { useIsMobile } from '../hooks/useMediaQuery';
 
@@ -71,9 +72,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
   }, [records, statusFilter, searchQuery]);
 
   return (
-    <div className="acph-canvas min-h-[100dvh] pb-20 sm:pb-12">
+    <div className="acph-canvas relative min-h-[100dvh] overflow-x-clip pb-20 sm:pb-12">
+      <AmbientBlobs intensity="moderate" />
       {/* Top Luxury Hero Header */}
-      <header className="acph-header-glass relative overflow-hidden" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+      <header className="acph-header-glass relative z-10 overflow-hidden" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
         <WellnessBannerAccent className="pointer-events-none absolute right-2 top-0 h-36 w-56 opacity-80 hidden sm:block" />
         <div className="safe-x relative z-10 mx-auto flex max-w-7xl flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 sm:px-6 py-4 sm:py-5">
           <div className="flex min-w-0 items-center gap-3.5">
@@ -100,7 +102,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 sm:px-6 py-6 space-y-6 acph-enter">
+      <main className="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 py-6 space-y-6 acph-enter">
         {/* Privacy Banner */}
         <div className="flex items-center gap-3 rounded-2xl border border-[#D8C79F] bg-gradient-to-r from-[#FFFDF7] via-[#FFF8E2] to-[#FAF5E6] px-4 py-3 text-xs text-[#4A4335] shadow-xs">
           <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#BF9B30]/35 bg-white text-[#8E6E1B]">
