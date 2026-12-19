@@ -133,6 +133,11 @@ export function App() {
   const [reviewModalTarget, setReviewModalTarget] = useState<{ recordId: string; patientName: string } | null>(null);
   const [pendingUpdates, setPendingUpdates] = useState<PendingUpdateItem[]>([]);
   const [signatureModalOpen, setSignatureModalOpen] = useState(false);
+  const [signatureReturnContext, setSignatureReturnContext] = useState<{
+    recordId: string;
+    section: SectionId;
+    patientName: string;
+  } | null>(null);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [shareRecord, setShareRecord] = useState<HealingRecord | null>(null);
   const [activeSection, setActiveSection] = useState<SectionId>(1);
@@ -296,6 +301,7 @@ export function App() {
   }, [isDirty]);
 
   const handleNewRecord = () => {
+    setSignatureReturnContext(null);
     const fresh = createBlankHealingRecord();
     if (authUser) fresh.patientSection.nameOfHealer = authUser.displayName;
     setActiveRecord(fresh);
@@ -308,6 +314,7 @@ export function App() {
   };
 
   const handleEditRecord = (record: HealingRecord) => {
+    setSignatureReturnContext(null);
     const env = envelopes.find((e) => e.record.id === record.id) ?? null;
     setActiveRecord(structuredClone(record));
     setActiveMeta(env?.meta ?? null);
@@ -762,6 +769,42 @@ export function App() {
                       className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 py-2.5 text-sm font-semibold text-rose-200 hover:bg-rose-500/25"
                     >
                       <LogOut className="h-4 w-4" /> Sign Out
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+            {signatureReturnContext && activeRecord && activeRecord.id === signatureReturnContext.recordId && (
+              <div className="relative z-10 mx-auto max-w-7xl px-4 pt-4 sm:px-6">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#BF9B30]/55 bg-[#FFF9E6] px-4 py-3 shadow-xs">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[#181510]">
+                      Editing: {signatureReturnContext.patientName} (Page {signatureReturnContext.section})
+                    </p>
+                    <p className="text-[11px] text-[#6E5410]">
+                      Your form changes are preserved. Return to Page 6 when ready.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveSection(signatureReturnContext.section);
+                        setView('editor');
+                        setSignatureReturnContext(null);
+                      }}
+                      className="acph-btn acph-btn-gold inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                      Return to Patient Record
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSignatureReturnContext(null)}
+                      aria-label="Dismiss return banner"
+                      className="rounded-lg p-1.5 text-[#786E5C] hover:bg-[#F3E5B5]/60 hover:text-[#181510]"
+                    >
+                      <X className="h-4 w-4" />
                     </button>
                   </div>
                 </div>
@@ -1226,6 +1269,15 @@ export function App() {
                   <Section6AdditionalComments
                     data={activeRecord.additionalComments}
                     healerSignatureImage={resolvedHealerSignature}
+                    onOpenSignatureUpload={() => {
+                      setSignatureReturnContext({
+                        recordId: activeRecord.id,
+                        section: 6,
+                        patientName: activeRecord.patientSection.patientName || 'Patient Record',
+                      });
+                      setView('dashboard');
+                      setSignatureModalOpen(true);
+                    }}
                     onChange={(updated) =>
                       updateActiveRecord((prev) => ({ ...prev, additionalComments: updated }))
                     }

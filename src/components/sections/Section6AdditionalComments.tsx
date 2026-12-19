@@ -1,15 +1,18 @@
 import React from 'react';
+import { PenTool } from 'lucide-react';
 import { AdditionalCommentsSectionData } from '../../types/healingRecord';
 
 interface Section6AdditionalCommentsProps {
   data: AdditionalCommentsSectionData;
   healerSignatureImage?: string | null;
+  onOpenSignatureUpload?: () => void;
   onChange: (updated: AdditionalCommentsSectionData) => void;
 }
 
 export const Section6AdditionalComments: React.FC<Section6AdditionalCommentsProps> = ({
   data,
   healerSignatureImage,
+  onOpenSignatureUpload,
   onChange,
 }) => {
   const updateField = <K extends keyof AdditionalCommentsSectionData>(
@@ -144,7 +147,7 @@ export const Section6AdditionalComments: React.FC<Section6AdditionalCommentsProp
             Signature of the Healer
           </label>
           {healerSignatureImage ? (
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               <div className="rounded-xl border border-[#BF9B30]/50 bg-gradient-to-b from-white to-[#FFF9E6] px-3 py-2 flex items-center justify-center min-h-[60px] shadow-xs">
                 <img
                   src={healerSignatureImage}
@@ -152,12 +155,24 @@ export const Section6AdditionalComments: React.FC<Section6AdditionalCommentsProp
                   className="max-h-12 max-w-full object-contain grayscale contrast-125"
                 />
               </div>
-              <p className="text-[11px] font-medium text-[#6E5410]">
-                Applied automatically from your profile signature.
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] font-medium text-[#6E5410]">
+                  Applied automatically from your profile signature.
+                </p>
+                {onOpenSignatureUpload && (
+                  <button
+                    type="button"
+                    onClick={onOpenSignatureUpload}
+                    className="acph-btn acph-btn-secondary inline-flex w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold"
+                  >
+                    <PenTool className="h-3.5 w-3.5 text-[#8E6E1B]" />
+                    Update Signature
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
-            <div className="space-y-1">
+            <div className="space-y-2">
               <input
                 id="signature-healer-final"
                 type="text"
@@ -166,8 +181,18 @@ export const Section6AdditionalComments: React.FC<Section6AdditionalCommentsProp
                 placeholder="Healer signature / full name"
                 className="w-full rounded-lg border border-[#D3C5A6] px-3 py-2 text-sm text-[#181510]"
               />
+              {onOpenSignatureUpload && (
+                <button
+                  type="button"
+                  onClick={onOpenSignatureUpload}
+                  className="acph-btn acph-btn-gold inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold"
+                >
+                  <PenTool className="h-3.5 w-3.5" />
+                  Upload Healer Signature
+                </button>
+              )}
               <p className="text-[11px] text-[#786E5C]">
-                Upload once via <strong>Upload Signature</strong> in the top bar in home dashboard page to apply automatically.
+                No healer signature found. Upload your signature to automatically apply it to your records.
               </p>
             </div>
           )}
