@@ -40,7 +40,7 @@ export function PwaControls({ blockUpdate }: PwaControlsProps) {
   }, [blockUpdate]);
 
   useEffect(() => {
-    const hadController = Boolean(navigator.serviceWorker?.controller);
+    let sawInitialController = Boolean(navigator.serviceWorker?.controller);
     const triggerReload = () => {
       if (reloadingRef.current) return;
       if (blockUpdateRef.current) {
@@ -53,7 +53,12 @@ export function PwaControls({ blockUpdate }: PwaControlsProps) {
       window.location.reload();
     };
     const onControllerChange = () => {
-      if (hadController) triggerReload();
+      if (sawInitialController) {
+        triggerReload();
+      } else {
+        // First-ever SW claim on a fresh visit; subsequent claims will trigger mandatory reload
+        sawInitialController = true;
+      }
     };
     navigator.serviceWorker?.addEventListener('controllerchange', onControllerChange);
 
@@ -97,11 +102,25 @@ export function PwaControls({ blockUpdate }: PwaControlsProps) {
           if (registration) {
             const checkForUpdate = () => {
               if (navigator.onLine && document.visibilityState === 'visible') {
-                void registration.update().catch((error) => console.error('ACPH service worker update check failed:', error));
+                void registration
+                  .update()
+                  .then(() => {
+                    if (registration.waiting) {
+                      setUpdating(true);
+                      if (blockUpdateRef.current) {
+                        pendingReloadRef.current = true;
+                        void updateSW.current?.(false);
+                      } else {
+                        reloadingRef.current = true;
+                        void updateSW.current?.(true);
+                      }
+                    }
+                  })
+                  .catch((error) => console.error('ACPH service worker update check failed:', error));
               }
             };
             checkForUpdate();
-            const interval = window.setInterval(checkForUpdate, 2 * 60 * 1000);
+            const interval = window.setInterval(checkForUpdate, 30 * 1000);
             window.addEventListener('focus', checkForUpdate);
             window.addEventListener('online', checkForUpdate);
             document.addEventListener('visibilitychange', checkForUpdate);
