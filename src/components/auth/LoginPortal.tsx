@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { AcphLogo } from '../AcphLogo';
 import { AmbientBlobs } from '../AmbientBlobs';
 import { AmbientLotusBackdrop, LuxuryChakraMedallion } from '../Illustrations';
-import { ArrowRight, CheckCircle2, KeyRound, Lock, Mic, ShieldCheck, Sparkles, Stethoscope, User, UserPlus } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Eye, EyeOff, KeyRound, Lock, Mic, ShieldCheck, Sparkles, Stethoscope, User, UserPlus } from 'lucide-react';
 import { authApi, invitationsApi, type AuthUser, type UserRole } from '../../api/client';
 
 interface LoginPortalProps {
@@ -21,6 +21,7 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({ initialInviteCode = ''
   const [activateMode, setActivateMode] = useState(Boolean(initialInviteCode));
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
 
   // Invitation activation state
   const [inviteStep, setInviteStep] = useState<'verify' | 'create'>('verify');
@@ -245,16 +246,27 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({ initialInviteCode = ''
                       <label htmlFor="login-password" className="block text-xs font-semibold text-[#4A4335] mb-1">
                         Password
                       </label>
-                      <input
-                        id="login-password"
-                        type="password"
-                        autoComplete="current-password"
-                        required
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Enter password"
-                        className="w-full rounded-xl border border-[#D3C5A6] bg-white px-3.5 py-2.5 text-sm text-[#181510]"
-                      />
+                      <div className="relative">
+                        <input
+                          id="login-password"
+                          type={showPassword ? 'text' : 'password'}
+                          autoComplete="current-password"
+                          required
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="Enter password"
+                          className="w-full rounded-xl border border-[#D3C5A6] bg-white pl-3.5 pr-11 py-2.5 text-sm text-[#181510]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((v) => !v)}
+                          aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          title={showPassword ? 'Hide password' : 'Show password'}
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex items-center justify-center rounded-lg p-1.5 text-[#786E5C] hover:bg-[#FAF6EC] hover:text-[#181510]"
+                        >
+                          {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        </button>
+                      </div>
                     </div>
 
                     {error && (
