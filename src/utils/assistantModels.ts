@@ -239,7 +239,8 @@ export interface LocalEnhanceOptions {
 function cleanGeneratedOutput(raw: string): string {
   return raw
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
-    .replace(/^(?:(?:rewritten|shortened|improved|revised|corrected)\s*)?(?:text|note|output|answer)\s*:\s*/i, '')
+    .replace(/^(?:here(?:'s| is)\s+(?:the\s+)?(?:rewritten|shortened|improved|revised|corrected)\s+(?:text|note|version)\s*:\s*)/i, '')
+    .replace(/^(?:(?:rewritten|shortened|improved|revised|corrected|rewrite|shorten)\s*)?(?:text|note|output|answer)?\s*:\s*/i, '')
     .replace(/^["“']+|["”']+$/g, '')
     .trim();
 }
@@ -253,17 +254,16 @@ export async function enhanceFieldTextLocally(
   const sourceText = input.text.trim().slice(0, 4000);
 
   const systemPrompt = mode === 'concise'
-    ? 'You are a concise clinical copy editor. Shorten the text by removing repetition and filler while keeping every fact, number, date, chakra name, color code, and negation unchanged. Never diagnose or overstate improvement. Output ONLY the shortened text.'
-    : 'You are a clinical copy editor. Fix grammar, spelling, and phrasing into clear, professional English while keeping every fact, number, date, chakra name, color code, and negation unchanged. Never diagnose or overstate improvement. Output ONLY the rewritten text.';
+    ? 'Shorten the user text to be clear and concise. Keep every fact, number, date, chakra name, color code, and negation unchanged. Never diagnose or overstate improvement. Output ONLY the shortened text with no label or commentary.'
+    : 'Rewrite the user text in clear, natural, professional English. Fix grammar, spelling, and awkward phrasing while keeping every fact, number, date, chakra name, color code, and negation unchanged. Never diagnose or overstate improvement. Output ONLY the rewritten text with no label or commentary.';
 
-  const prompt = mode === 'concise'
-    ? `Shorten this "${input.fieldLabel}" note (max ${input.maxCharacters} chars):\n${sourceText}`
-    : `Rewrite this "${input.fieldLabel}" note (max ${input.maxCharacters} chars):\n${sourceText}`;
+  // Keep user prompt free of field labels or character-limit numbers so compact models never echo metadata
+  const prompt = sourceText;
 
-  const estTokens = Math.ceil(sourceText.length / 3.6);
+  const estTokens = Math.ceil(sourceText.length / 3.5);
   const maxNewTokens = mode === 'concise'
-    ? Math.min(160, Math.max(24, Math.ceil(estTokens * 0.9) + 10))
-    : Math.min(200, Math.max(28, Math.ceil(estTokens * 1.25) + 12));
+    ? Math.min(180, Math.max(40, Math.ceil(estTokens * 1.15) + 16))
+    : Math.min(220, Math.max(48, Math.ceil(estTokens * 1.45) + 20));
 
   const res = await requestRaw(
     'enhance',
