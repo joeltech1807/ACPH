@@ -210,7 +210,20 @@ export async function deliverEmailOtp({ to, code, displayName, customSender }) {
     });
     if (!res.ok) {
       const errBody = await res.text().catch(() => '');
-      throw new OtpError(`Email OTP delivery failed (HTTP ${res.status}). ${errBody ? 'Check provider configuration.' : ''}`.trim(), 502, 'EMAIL_DELIVERY_FAILED');
+      let detail = '';
+      try {
+        const parsed = JSON.parse(errBody);
+        if (typeof parsed?.message === 'string' && parsed.message.trim()) {
+          detail = parsed.message.trim();
+        }
+      } catch {
+        // Ignore non-JSON error body
+      }
+      throw new OtpError(
+        `Email OTP delivery failed (HTTP ${res.status}). ${detail || 'Check provider configuration.'}`.trim(),
+        502,
+        'EMAIL_DELIVERY_FAILED',
+      );
     }
     return { provider: 'resend' };
   }
