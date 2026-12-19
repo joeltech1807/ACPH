@@ -236,7 +236,20 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 const progress = getRecordProgress(record, { role: 'healer', healerSignatureImage });
                 const healingNumbers = extractAllHealingNumbers(record);
                 return (
-                  <div key={record.id} className="p-4 space-y-3 hover:bg-[#FFFDF8]">
+                  <div
+                    key={record.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Open healing record for ${record.patientSection.patientName || 'Untitled Patient'}`}
+                    onClick={() => onEditRecord(record)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onEditRecord(record);
+                      }
+                    }}
+                    className="p-4 space-y-3 cursor-pointer hover:bg-[#FFFDF8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#BF9B30]"
+                  >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="truncate font-bold text-[#181510]">
@@ -270,7 +283,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         <div className="text-xs text-[#786E5C]">Healing #: {healingNumbers.join(', ')}</div>
                       )}
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <div
+                      className="flex flex-wrap items-center gap-1.5 pt-1"
+                      onClick={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => e.stopPropagation()}
+                    >
                       <button type="button" onClick={() => onEditRecord(record)} className="acph-btn acph-btn-gold inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold"><Edit3 className="h-3.5 w-3.5" />Edit</button>
                       <button type="button" onClick={() => onDuplicateRecord(record)} className="acph-btn acph-btn-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium"><Copy className="h-3.5 w-3.5 text-[#8E6E1B]" />Make a Copy</button>
                       <button type="button" onClick={() => onPreviewRecord(record)} className="acph-btn acph-btn-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium"><Eye className="h-3.5 w-3.5 text-[#8E6E1B]" />Preview</button>
@@ -301,7 +318,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     const progress = getRecordProgress(record, { role: 'healer', healerSignatureImage });
                     const healingNumbers = extractAllHealingNumbers(record);
                     return (
-                      <tr key={record.id}>
+                      <tr
+                        key={record.id}
+                        tabIndex={0}
+                        aria-label={`Open healing record for ${record.patientSection.patientName || 'Untitled Patient'}`}
+                        onClick={() => onEditRecord(record)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onEditRecord(record);
+                          }
+                        }}
+                        className="cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#BF9B30]"
+                      >
                         <td className="px-4 py-3">
                           <div className="font-bold text-[#181510]">
                             {record.patientSection.patientName || 'Untitled Patient'}
@@ -348,7 +377,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           {new Date(record.updatedAt).toLocaleString()}
                         </td>
 
-                        <td className="px-3 py-3 whitespace-nowrap">
+                        <td
+                          className="px-3 py-3 whitespace-nowrap"
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => e.stopPropagation()}
+                        >
                           <div className="flex items-center justify-end gap-1 whitespace-nowrap [&_button]:whitespace-nowrap [&_button]:shrink-0 [&_button]:px-2 [&_button]:py-1 [&_button]:text-[11px]">
                             <button
                               type="button"
