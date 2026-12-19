@@ -242,7 +242,10 @@ export function useContinuousMicrophone({
     rec.lang = langRef.current;
     rec.interimResults = true;
     rec.maxAlternatives = 5;
-    rec.continuous = true;
+    // Use single-utterance mode (continuous=false) with automatic instant restart on onend:
+    // Chrome's continuous=true endpoint detector drops short 1-syllable digits ("one", "3"),
+    // whereas continuous=false uses the short-command detector and still runs continuously hands-free.
+    rec.continuous = false;
 
     rec.onresult = (ev) => {
       if (recGenRef.current !== myGen || instanceCommitted) return;
@@ -305,11 +308,10 @@ export function useContinuousMicrophone({
         if (silenceTimerRef.current !== null) {
           window.clearTimeout(silenceTimerRef.current);
         }
-        // Commit short 1–2 word utterances (e.g. "one", "3", "Normal", "Yes") briskly (~200ms)
-        // while preserving the full silence threshold (~1800ms) for multi-word dates/phrases
+        // Commit short 1–2 word utterances briskly if Chrome stalls on interim, without cutting off multi-word dates
         const isShortSingleAnswer = interim.split(/\s+/).length <= 2 && interim.length <= 16;
         const commitDelayMs = isShortSingleAnswer
-          ? Math.min(200, silenceMsRef.current)
+          ? Math.min(600, silenceMsRef.current)
           : silenceMsRef.current;
         silenceTimerRef.current = window.setTimeout(() => {
           silenceTimerRef.current = null;
@@ -395,8 +397,8 @@ export function useContinuousMicrophone({
       }
       if (!sessionActiveRef.current) return;
       if (ttsSpeakingRef.current || processingLockRef.current) return;
-      // Browser-native SpeechRecognition naturally terminates after silence; recover automatically
-      scheduleRestart(consecutiveErrorsRef.current > 0 ? 500 : 200);
+      // Browser-native SpeechRecognition naturally terminates after each utterance or silence; recover immediately
+      scheduleRestart(consecutiveErrorsRef.current > 0 ? 450 : 80);
     };
 
     recognitionRef.current = rec;
