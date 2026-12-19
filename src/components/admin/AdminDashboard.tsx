@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, CheckCircle2, Copy, Eye, EyeOff, FileText, KeyRound, LogOut, Menu, PenLine, ShieldCheck, Stethoscope, UserPlus, Users, X, XCircle } from 'lucide-react';
-import { adminApi, authApi, type AuthUser, type HealerSummary, type RecordEnvelope } from '../../api/client';
+import { adminApi, authApi, type AuthUser, type HealerSummary, type RecordEnvelope, type VerificationState } from '../../api/client';
 import type { HealingRecord } from '../../types/healingRecord';
+import { OtpVerificationPanel } from '../auth/OtpVerificationPanel';
 import { Dashboard } from '../Dashboard';
 import { AcphLogo } from '../AcphLogo';
 import { AmbientBlobs } from '../AmbientBlobs';
@@ -65,13 +66,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [newPass, setNewPass] = useState('');
   const [newName, setNewName] = useState('');
   const [newGoogleEmail, setNewGoogleEmail] = useState('');
+  const [newCountryCode, setNewCountryCode] = useState('+91');
   const [newPhone, setNewPhone] = useState('');
   const [creating, setCreating] = useState(false);
+
+  // OTP Verification Modal for pending healers
+  const [healerOtpModal, setHealerOtpModal] = useState<{
+    token: string;
+    state: VerificationState;
+    notice?: string;
+  } | null>(null);
 
   // Edit / Reset password modal inline
   const [editingHealer, setEditingHealer] = useState<HealerSummary | null>(null);
   const [editName, setEditName] = useState('');
   const [editGoogleEmail, setEditGoogleEmail] = useState('');
+  const [editCountryCode, setEditCountryCode] = useState('+91');
   const [editPhone, setEditPhone] = useState('');
   const [editPassword, setEditPassword] = useState('');
 
@@ -114,21 +124,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     e.preventDefault();
     setError(''); setNotice(''); setCreating(true);
     try {
-      const { healer } = await adminApi.createHealer({
+      const res = await adminApi.createHealer({
         username: newUser.trim(),
         password: newPass,
         displayName: newName.trim(),
         googleEmail: newGoogleEmail.trim(),
         email: newGoogleEmail.trim(),
         phone: newPhone.trim(),
+        countryCode: newCountryCode.trim() || '+91',
       });
-      setHealers((prev) => [healer, ...prev]);
+      setHealers((prev) => [res.healer, ...prev]);
       setNewUser(''); setNewPass(''); setNewName(''); setNewGoogleEmail(''); setNewPhone('');
-      setNotice(`Healer "${healer.displayName}" created.`);
+      setNotice(`Healer "${res.healer.displayName}" registered (awaiting Email & Phone OTP verification). ${res.emailOtpMessage}`);
+      setHealerOtpModal({
+        token: res.verificationToken,
+        state: res.verification,
+        notice: res.emailOtpSent ? res.emailOtpMessage : undefined,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create healer.');
     } finally {
       setCreating(false);
+    }
+  };
+
+  const handleOpenHealerOtp = async (h: HealerSummary) => {
+    setError('');
+    try {
+      const res = await adminApi.getHealerVerificationToken(h.id);
+      setHealerOtpModal({ token: res.verificationToken, state: res.verification });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to open verification panel.');
     }
   };
 
@@ -185,6 +211,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         googleEmail: editGoogleEmail.trim(),
         email: editGoogleEmail.trim() || editingHealer.email,
         phone: editPhone.trim(),
+        countryCode: editCountryCode.trim() || '+91',
         ...(editPassword ? { password: editPassword } : {}),
       });
       setHealers((prev) => prev.map((x) => (x.id === healer.id ? healer : x)));
@@ -473,8 +500,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <input id="h-name" required value={newName} onChange={(e) => setNewName(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
                   </div>
                   <div>
-                    <label htmlFor="h-google-email" className="block text-xs font-semibold text-[#4A4335] mb-1">Authorised Google Account (Email)</label>
-                    <input id="h-google-email" type="email" placeholder="healer@gmail.com" value={newGoogleEmail} onChange={(e) => setNewGoogleEmail(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
+                    <label htmlFor="h-google-email" className="block text-xs font-semibold text-[#4A4335] mb-1">Registered &amp; Authorised Google Email</label>
+                    <input id="h-google-email" type="email" required placeholder="healer@gmail.com" value={newGoogleEmail} onChange={(e) => setNewGoogleEmail(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
                   </div>
                   <div>
                     <label htmlFor="h-user" className="block text-xs font-semibold text-[#4A4335] mb-1">ACPH Username</label>
@@ -484,9 +511,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <label htmlFor="h-pass" className="block text-xs font-semibold text-[#4A4335] mb-1">Temporary Password (min 6)</label>
                     <input id="h-pass" type="password" required minLength={6} value={newPass} onChange={(e) => setNewPass(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
                   </div>
-                  <div>
-                    <label htmlFor="h-phone" className="block text-xs font-semibold text-[#4A4335] mb-1">Phone (optional)</label>
-                    <input id="h-phone" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
+                  <div className="grid grid-cols-[5.5rem_1fr] gap-2">
+                    <div>
+                      <label htmlFor="h-cc" className="block text-xs font-semibold text-[#4A4335] mb-1">Code</label>
+                      <input id="h-cc" required value={newCountryCode} onChange={(e) => setNewCountryCode(e.target.value)} placeholder="+91" className="w-full rounded-xl border border-[#D3C5A6] px-2.5 py-2 text-sm" />
+                    </div>
+                    <div>
+                      <label htmlFor="h-phone" className="block text-xs font-semibold text-[#4A4335] mb-1">Registered Phone Number</label>
+                      <input id="h-phone" type="tel" required placeholder="9876543210" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
+                    </div>
                   </div>
                   <button type="submit" disabled={creating} className="acph-btn acph-btn-gold w-full rounded-xl px-4 py-2.5 text-xs font-bold disabled:opacity-50">
                     {creating ? 'Creating…' : 'Create Healer'}
@@ -515,10 +548,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <span className="font-bold text-sm text-[#181510]">{h.displayName}</span>
                             <span className="text-xs font-medium text-[#786E5C]">@{h.username}</span>
                             {h.active ? (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-800"><CheckCircle2 className="h-3 w-3" />Active</span>
+                              h.accountStatus === 'ACTIVE' ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-800"><CheckCircle2 className="h-3 w-3" />Active</span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-semibold text-amber-800">Pending Verification</span>
+                              )
                             ) : (
                               <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 border border-rose-200 px-2 py-0.5 text-[10px] font-semibold text-rose-800"><XCircle className="h-3 w-3" />Inactive</span>
                             )}
+                            <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${h.emailVerified ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-amber-50 border-amber-200 text-amber-800'}`}>
+                              Email: {h.emailVerified ? 'Verified' : 'Pending'}
+                            </span>
+                            <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${h.phoneVerified ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-amber-50 border-amber-200 text-amber-800'}`}>
+                              Phone: {h.phoneVerified ? 'Verified' : 'Pending'}
+                            </span>
                             {h.googleEmail ? (
                               h.googleLinked ? (
                                 <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 border border-sky-200 px-2 py-0.5 text-[10px] font-semibold text-sky-800">Google: Linked</span>
@@ -578,9 +621,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </div>
                         </div>
                         <div className="flex flex-wrap gap-1.5 shrink-0">
+                          {(!h.emailVerified || !h.phoneVerified) && h.active && (
+                            <button
+                              type="button"
+                              onClick={() => void handleOpenHealerOtp(h)}
+                              className="acph-btn acph-btn-gold rounded-xl px-3 py-1.5 text-xs font-bold"
+                            >
+                              Verify OTP
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={() => { setEditingHealer(h); setEditName(h.displayName); setEditGoogleEmail(h.googleEmail || h.email || ''); setEditPhone(h.phone); setEditPassword(''); }}
+                            onClick={() => {
+                              setEditingHealer(h);
+                              setEditName(h.displayName);
+                              setEditGoogleEmail(h.googleEmail || h.email || '');
+                              setEditCountryCode(h.countryCode || '+91');
+                              setEditPhone(h.phoneE164 || h.phone);
+                              setEditPassword('');
+                            }}
                             className="acph-btn acph-btn-secondary rounded-xl px-3 py-1.5 text-xs font-semibold"
                           >
                             Edit / Reset PW
@@ -725,9 +784,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </p>
               )}
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-[#4A4335] mb-1">Phone</label>
-              <input value={editPhone} onChange={(e) => setEditPhone(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
+            <div className="grid grid-cols-[5.5rem_1fr] gap-2">
+              <div>
+                <label className="block text-xs font-semibold text-[#4A4335] mb-1">Code</label>
+                <input value={editCountryCode} onChange={(e) => setEditCountryCode(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-2.5 py-2 text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#4A4335] mb-1">Phone</label>
+                <input value={editPhone} onChange={(e) => setEditPhone(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
+              </div>
             </div>
             <div>
               <label className="block text-xs font-semibold text-[#4A4335] mb-1">Reset Password (leave blank to keep)</label>
@@ -738,6 +803,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <button type="submit" className="acph-btn acph-btn-gold rounded-xl px-4 py-1.5 text-xs font-bold">Save Changes</button>
             </div>
           </form>
+        </div>
+      )}
+
+      {healerOtpModal && (
+        <div className="fixed inset-0 z-[95] flex items-center justify-center bg-[#12100C]/60 p-4 backdrop-blur-[2px]" role="dialog" aria-modal="true">
+          <div className="acph-card-luxe acph-enter relative w-full max-w-lg overflow-hidden rounded-2xl p-5 shadow-2xl space-y-4 max-h-[92dvh] overflow-y-auto">
+            <div className="acph-gold-rule absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => { setHealerOtpModal(null); void loadHealers(); }}
+                aria-label="Close OTP verification"
+                className="rounded-lg p-1 text-[#786E5C] hover:bg-[#F3EDE0] hover:text-[#181510]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <OtpVerificationPanel
+              verificationToken={healerOtpModal.token}
+              initialState={healerOtpModal.state}
+              initialNotice={healerOtpModal.notice}
+              onActivated={() => {
+                setHealerOtpModal(null);
+                void loadHealers();
+              }}
+            />
+          </div>
         </div>
       )}
     </div>

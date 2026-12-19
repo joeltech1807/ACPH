@@ -9,6 +9,24 @@ import {
   verifyGoogleIdToken,
 } from './googleAuth.mjs';
 import {
+  OTP_LOCKOUT_MS,
+  OTP_MAX_ATTEMPTS,
+  OTP_RESEND_COOLDOWN_MS,
+  OTP_TTL_MS,
+  OtpError,
+  deliverEmailOtp,
+  deliverPhoneOtp,
+  generateSixDigitOtp,
+  getOtpProviderStatus,
+  hashOtpCode,
+  maskEmail,
+  maskPhone,
+  normalizePhoneE164,
+  signVerificationToken,
+  verifyOtpHash,
+  verifyVerificationToken,
+} from './otpService.mjs';
+import {
   INVITE_TTL_MS,
   MAX_INVITE_ATTEMPTS,
   SESSION_COOKIE,
@@ -82,7 +100,17 @@ export function createApiHandler(db, options = {}) {
       JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1
     `, tokenHash, now);
-    return row ?? null;
+    if (!row) return null;
+    if (row.role === 'healer') {
+      if (row.account_status !== 'ACTIVE' || !Number(row.email_verified) || !Number(row.phone_verified)) {
+        return null;
+      }
+    } else if (row.role === 'patient') {
+      if (row.account_status !== 'ACTIVE' || !Number(row.phone_verified)) {
+        return null;
+      }
+    }
+    return row;
   };
 
   const getSessionUser = async (req) => {
@@ -183,6 +211,17 @@ export function createApiHandler(db, options = {}) {
         now,
         userId,
       );
+      if (role === 'healer') {
+        await tx.run(
+          `UPDATE users SET email_verified = 0, email_verified_at = NULL, account_status = CASE WHEN active = 1 THEN 'PENDING_VERIFICATION' ELSE 'DISABLED' END WHERE id = ?`,
+          userId,
+        );
+        await tx.run(
+          `UPDATE otp_challenges SET invalidated_at = ? WHERE user_id = ? AND purpose = 'healer_email' AND consumed_at IS NULL AND invalidated_at IS NULL`,
+          now,
+          userId,
+        );
+      }
       if (revokeIfChanged) {
         await tx.run('DELETE FROM sessions WHERE user_id = ?', userId);
         await tx.run('UPDATE users SET session_version = session_version + 1 WHERE id = ?', userId);
@@ -211,6 +250,150 @@ export function createApiHandler(db, options = {}) {
     return { changed: false, emailNorm };
   };
 
+  /**
+   * Atomically normalizes and assigns a unique E.164 phone number to a user.
+   * When the phone number changes, `phone_verified` is reset and active sessions are revoked.
+   */
+  const syncUserPhone = async (tx, { userId, role, phone, countryCode = '+91', revokeIfChanged = true }) => {
+    const { e164, countryCode: cc } = normalizePhoneE164(phone, countryCode);
+    const dup = await tx.get('SELECT id FROM users WHERE phone_e164 = ? AND id != ?', e164, userId);
+    if (dup) {
+      throw new HttpError(409, 'This phone number is already registered to another ACPH account.', 'PHONE_IN_USE');
+    }
+    const current = await tx.get('SELECT phone_e164, active FROM users WHERE id = ?', userId);
+    if (!current) throw new HttpError(404, 'User not found.');
+    const now = new Date().toISOString();
+    const changed = (current.phone_e164 ?? '') !== e164;
+    if (changed) {
+      const nextStatus = Number(current.active) ? 'PENDING_VERIFICATION' : 'DISABLED';
+      await tx.run(
+        'UPDATE users SET phone = ?, country_code = ?, phone_e164 = ?, phone_verified = 0, phone_verified_at = NULL, account_status = ?, updated_at = ? WHERE id = ?',
+        e164,
+        cc,
+        e164,
+        nextStatus,
+        now,
+        userId,
+      );
+      const purpose = role === 'healer' ? 'healer_phone' : 'patient_phone';
+      await tx.run(
+        'UPDATE otp_challenges SET invalidated_at = ? WHERE user_id = ? AND purpose = ? AND consumed_at IS NULL AND invalidated_at IS NULL',
+        now,
+        userId,
+        purpose,
+      );
+      if (revokeIfChanged) {
+        await tx.run('DELETE FROM sessions WHERE user_id = ?', userId);
+        await tx.run('UPDATE users SET session_version = session_version + 1 WHERE id = ?', userId);
+      }
+    }
+    return { changed, e164, countryCode: cc };
+  };
+
+  const recomputeAccountStatus = async (tx, userId) => {
+    const u = await tx.get('SELECT * FROM users WHERE id = ?', userId);
+    if (!u) return 'DISABLED';
+    let nextStatus = 'PENDING_VERIFICATION';
+    if (!Number(u.active)) {
+      nextStatus = 'DISABLED';
+    } else if (u.role === 'admin') {
+      nextStatus = 'ACTIVE';
+    } else if (u.role === 'healer') {
+      nextStatus = Number(u.email_verified) && Number(u.phone_verified) ? 'ACTIVE' : 'PENDING_VERIFICATION';
+    } else if (u.role === 'patient') {
+      const rec = await tx.get('SELECT id FROM patient_records WHERE patient_user_id = ? LIMIT 1', userId);
+      nextStatus = Number(u.phone_verified) && Boolean(rec) ? 'ACTIVE' : 'PENDING_VERIFICATION';
+    }
+    if (u.account_status !== nextStatus) {
+      await tx.run('UPDATE users SET account_status = ?, updated_at = ? WHERE id = ?', nextStatus, new Date().toISOString(), userId);
+    }
+    return nextStatus;
+  };
+
+  const buildVerificationPayload = (user) => ({
+    role: user.role,
+    displayName: user.display_name,
+    emailMasked: user.email || user.google_email_norm ? maskEmail(user.google_email_norm || user.email) : '',
+    phoneMasked: user.phone_e164 ? maskPhone(user.phone_e164) : (user.phone ? maskPhone(user.phone) : ''),
+    emailVerified: Boolean(Number(user.email_verified)),
+    phoneVerified: Boolean(Number(user.phone_verified)),
+    accountStatus: user.account_status ?? (Number(user.active) ? 'PENDING_VERIFICATION' : 'DISABLED'),
+    providers: getOtpProviderStatus(),
+  });
+
+  /**
+   * Enforces role-specific activation & OTP verification gates before issuing any session cookie.
+   * Returns null if allowed to log in, or `{ status, body }` if blocked.
+   */
+  const checkUserVerificationGate = async (user) => {
+    if (user.role === 'admin') return null;
+
+    if (user.role === 'healer') {
+      if (!Number(user.active) || user.account_status === 'DISABLED') {
+        return {
+          status: 403,
+          body: { error: 'Your account is currently inactive. Please contact your Admin.' },
+        };
+      }
+      const ev = Boolean(Number(user.email_verified));
+      const pv = Boolean(Number(user.phone_verified));
+      if (!ev || !pv) {
+        const message =
+          !ev && !pv
+            ? 'Your account is awaiting email and phone verification.'
+            : !ev
+              ? 'Your email address has not been verified. Please complete email verification before logging in.'
+              : 'Your phone number has not been verified. Please complete phone verification before logging in.';
+        return {
+          status: 403,
+          body: {
+            error: message,
+            code: 'VERIFICATION_REQUIRED',
+            verificationToken: signVerificationToken(user.id, 'healer'),
+            verification: buildVerificationPayload(user),
+          },
+        };
+      }
+      if (user.account_status !== 'ACTIVE') {
+        await db.run("UPDATE users SET account_status = 'ACTIVE' WHERE id = ?", user.id);
+      }
+      return null;
+    }
+
+    if (user.role === 'patient') {
+      if (!Number(user.active) || user.account_status === 'DISABLED') {
+        return {
+          status: 403,
+          body: { error: 'Your patient account is currently inactive. Please contact your assigned healer.' },
+        };
+      }
+      const rec = await db.get('SELECT id FROM patient_records WHERE patient_user_id = ? LIMIT 1', user.id);
+      if (!rec) {
+        return {
+          status: 403,
+          body: { error: 'Your patient account has not been activated. Please contact your assigned healer.' },
+        };
+      }
+      if (!Number(user.phone_verified)) {
+        return {
+          status: 403,
+          body: {
+            error: 'Please verify your registered phone number before accessing your patient account.',
+            code: 'VERIFICATION_REQUIRED',
+            verificationToken: signVerificationToken(user.id, 'patient'),
+            verification: buildVerificationPayload(user),
+          },
+        };
+      }
+      if (user.account_status !== 'ACTIVE') {
+        await db.run("UPDATE users SET account_status = 'ACTIVE' WHERE id = ?", user.id);
+      }
+      return null;
+    }
+
+    return null;
+  };
+
   const serializeRecord = async (row, viewer, { includePatientPassword = false } = {}) => {
     const data = JSON.parse(row.data_json);
     // Keep JSON payload id strictly synced to the authoritative DB primary key
@@ -222,7 +405,7 @@ export function createApiHandler(db, options = {}) {
     const isOwner = Boolean(viewer && (viewer.role === 'admin' || viewer.role === 'healer') && row.owner_id === viewer.id && row.owner_type === viewer.role);
     let patientAccount = null;
     if (isOwner && row.patient_user_id) {
-      const pu = await db.get('SELECT id, username, display_name, active, updated_at, password_enc, google_email_norm, google_sub, google_linked_at, last_login_at FROM users WHERE id = ?', row.patient_user_id);
+      const pu = await db.get('SELECT id, username, display_name, active, updated_at, password_enc, phone, country_code, phone_e164, phone_verified, phone_verified_at, account_status, google_email_norm, google_sub, google_linked_at, last_login_at FROM users WHERE id = ?', row.patient_user_id);
       if (pu) {
         patientAccount = {
           id: pu.id,
@@ -230,6 +413,12 @@ export function createApiHandler(db, options = {}) {
           displayName: pu.display_name,
           active: Boolean(Number(pu.active)),
           updatedAt: pu.updated_at,
+          phone: pu.phone ?? '',
+          countryCode: pu.country_code ?? '+91',
+          phoneE164: pu.phone_e164 ?? '',
+          phoneVerified: Boolean(Number(pu.phone_verified)),
+          phoneVerifiedAt: pu.phone_verified_at ?? null,
+          accountStatus: pu.account_status ?? (Number(pu.active) ? 'PENDING_VERIFICATION' : 'DISABLED'),
           googleEmail: pu.google_email_norm ?? '',
           googleLinked: Boolean(pu.google_sub),
           googleLinkedAt: pu.google_linked_at ?? null,
@@ -334,11 +523,15 @@ export function createApiHandler(db, options = {}) {
         if (!verifyPassword(password, user.password_hash)) {
           return sendJson(res, 401, { error: 'Invalid username or password.' });
         }
-        if (!user.active) {
-          return sendJson(res, 403, { error: 'This account has been deactivated. Contact your administrator or assigned healer.' });
-        }
         if (portalRole && ['admin', 'healer', 'patient'].includes(portalRole) && user.role !== portalRole) {
           return sendJson(res, 403, { error: `Please sign in through the ${user.role.charAt(0).toUpperCase() + user.role.slice(1)} Login portal.` });
+        }
+        const gate = await checkUserVerificationGate(user);
+        if (gate) {
+          return sendJson(res, gate.status, gate.body);
+        }
+        if (!user.active) {
+          return sendJson(res, 403, { error: 'This account has been deactivated. Contact your administrator or assigned healer.' });
         }
         await db.run('UPDATE users SET last_login_at = ? WHERE id = ?', new Date().toISOString(), user.id);
         const freshUser = await db.get('SELECT * FROM users WHERE id = ?', user.id);
@@ -428,19 +621,10 @@ export function createApiHandler(db, options = {}) {
           return sendJson(res, 403, { error: 'This Google account does not match the linked Google identity.' });
         }
 
-        if (!user.active) {
-          await logAudit(null, user, 'auth.google_rejected', 'inactive');
-          if (portalRole === 'healer') {
-            return sendJson(res, 403, { error: 'This Google account is not authorised for the Healer Portal. Please contact your Admin.' });
-          }
-          return sendJson(res, 403, { error: 'This account has been deactivated. Contact your administrator or assigned healer.' });
-        }
-
-        if (portalRole === 'patient') {
-          const rec = await db.get('SELECT id FROM patient_records WHERE patient_user_id = ? LIMIT 1', user.id);
-          if (!rec) {
-            return sendJson(res, 403, { error: 'This Google account is not linked to an active patient record.' });
-          }
+        const gate = await checkUserVerificationGate(user);
+        if (gate) {
+          await logAudit(identity.record_id ?? null, user, 'auth.google_verification_pending', `portal=${portalRole}`);
+          return sendJson(res, gate.status, gate.body);
         }
 
         const now = new Date().toISOString();
@@ -474,6 +658,264 @@ export function createApiHandler(db, options = {}) {
         const cookies = await createSession(user.id, req, user.role);
         await logAudit(identity.record_id ?? null, freshUser, 'auth.google_login', `portal=${portalRole}`);
         return sendJson(res, 200, { user: publicUser(freshUser) }, { 'set-cookie': cookies });
+      }
+
+      // ── Mandatory OTP Verification (Healer Email+Phone, Patient Phone) ────
+      if (path === '/api/auth/otp/providers' && method === 'GET') {
+        return sendJson(res, 200, { providers: getOtpProviderStatus() });
+      }
+
+      if (path === '/api/auth/otp/status' && method === 'POST') {
+        const body = await readJson(req, 16 * 1024);
+        const { userId, role } = verifyVerificationToken(body.verificationToken);
+        const u = await db.get('SELECT * FROM users WHERE id = ? AND role = ?', userId, role);
+        if (!u) return sendJson(res, 404, { error: 'Account not found.' });
+        if (!Number(u.active) || u.account_status === 'DISABLED') {
+          return sendJson(res, 403, { error: 'This account is currently inactive.' });
+        }
+        return sendJson(res, 200, { verification: buildVerificationPayload(u) });
+      }
+
+      if (path === '/api/auth/otp/send' && method === 'POST') {
+        if (!checkRateLimit(`otp-send-ip:${ip}`, 30, 10 * 60 * 1000)) {
+          return sendJson(res, 429, { error: 'Too many verification code requests from this network. Please wait and try again.' });
+        }
+        const body = await readJson(req, 16 * 1024);
+        const { userId, role } = verifyVerificationToken(body.verificationToken);
+        const targetType = String(body.targetType ?? '').trim().toLowerCase();
+        const requestedChannel = String(body.channel ?? '').trim().toLowerCase();
+
+        const u = await db.get('SELECT * FROM users WHERE id = ? AND role = ?', userId, role);
+        if (!u) return sendJson(res, 404, { error: 'Account not found.' });
+        if (!Number(u.active) || u.account_status === 'DISABLED') {
+          return sendJson(res, 403, { error: 'This account is currently inactive.' });
+        }
+        if (role !== 'healer' && role !== 'patient') {
+          return sendJson(res, 400, { error: 'OTP verification is only applicable to Healer and Patient accounts.' });
+        }
+        if (role === 'patient' && targetType !== 'phone') {
+          return sendJson(res, 400, { error: 'Patients only require phone number verification.' });
+        }
+        if (targetType !== 'email' && targetType !== 'phone') {
+          return sendJson(res, 400, { error: 'targetType must be "email" or "phone".' });
+        }
+
+        const purpose = targetType === 'email' ? 'healer_email' : role === 'healer' ? 'healer_phone' : 'patient_phone';
+        let channel = 'email';
+        let targetNorm = '';
+        let targetMasked = '';
+
+        if (targetType === 'email') {
+          if (Number(u.email_verified)) {
+            return sendJson(res, 400, { error: 'Email address is already verified.' });
+          }
+          targetNorm = normalizeGoogleEmail(u.google_email_norm || u.email);
+          if (!isValidEmail(targetNorm)) {
+            return sendJson(res, 400, { error: 'No valid registered email address is set on this healer account.' });
+          }
+          targetMasked = maskEmail(targetNorm);
+        } else {
+          if (Number(u.phone_verified)) {
+            return sendJson(res, 400, { error: 'Phone number is already verified.' });
+          }
+          if (requestedChannel !== 'sms' && requestedChannel !== 'whatsapp') {
+            return sendJson(res, 400, { error: 'Select a delivery channel: "sms" or "whatsapp".' });
+          }
+          channel = requestedChannel;
+          const norm = normalizePhoneE164(u.phone_e164 || u.phone, u.country_code || '+91');
+          targetNorm = norm.e164;
+          targetMasked = norm.masked;
+        }
+
+        if (!checkRateLimit(`otp-send-target:${purpose}:${targetNorm}`, 8, 15 * 60 * 1000)) {
+          return sendJson(res, 429, { error: 'Too many OTP requests for this destination. Please wait 15 minutes and try again.' });
+        }
+
+        const latest = await db.get(
+          'SELECT id, created_at, locked_until FROM otp_challenges WHERE user_id = ? AND purpose = ? ORDER BY created_at DESC LIMIT 1',
+          userId,
+          purpose,
+        );
+        const nowMs = Date.now();
+        if (latest?.locked_until && new Date(latest.locked_until).getTime() > nowMs) {
+          return sendJson(res, 429, { error: 'Too many failed attempts. Verification is temporarily locked. Please try again later.' });
+        }
+        if (latest?.created_at && nowMs - new Date(latest.created_at).getTime() < OTP_RESEND_COOLDOWN_MS) {
+          const waitSec = Math.ceil((OTP_RESEND_COOLDOWN_MS - (nowMs - new Date(latest.created_at).getTime())) / 1000);
+          return sendJson(res, 429, {
+            error: `Please wait ${waitSec} seconds before requesting another verification code.`,
+            retryAfterSeconds: waitSec,
+          });
+        }
+
+        const challengeId = `otp_${randomUUID()}`;
+        const code = generateSixDigitOtp();
+        const codeHash = hashOtpCode(challengeId, code);
+        const now = new Date(nowMs).toISOString();
+        const expiresAt = new Date(nowMs + OTP_TTL_MS).toISOString();
+
+        await db.transaction(async (tx) => {
+          await tx.run(
+            'UPDATE otp_challenges SET invalidated_at = ? WHERE user_id = ? AND purpose = ? AND consumed_at IS NULL AND invalidated_at IS NULL',
+            now,
+            userId,
+            purpose,
+          );
+          await tx.run(
+            `INSERT INTO otp_challenges (id, user_id, purpose, channel, target_norm, code_hash, expires_at, attempts, max_attempts, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+            challengeId,
+            userId,
+            purpose,
+            channel,
+            targetNorm,
+            codeHash,
+            expiresAt,
+            OTP_MAX_ATTEMPTS,
+            now,
+          );
+        });
+
+        try {
+          if (targetType === 'email') {
+            await deliverEmailOtp({ to: targetNorm, code, displayName: u.display_name, customSender: options.otpSender });
+          } else {
+            await deliverPhoneOtp({ toE164: targetNorm, channel, code, customSender: options.otpSender });
+          }
+        } catch (err) {
+          await db.run('UPDATE otp_challenges SET invalidated_at = ? WHERE id = ?', new Date().toISOString(), challengeId);
+          throw err;
+        }
+
+        await logAudit(null, { id: userId, role }, 'otp.sent', `purpose=${purpose},channel=${channel}`);
+        return sendJson(res, 200, {
+          ok: true,
+          channel,
+          targetMasked,
+          expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
+          cooldownSeconds: Math.floor(OTP_RESEND_COOLDOWN_MS / 1000),
+          message:
+            targetType === 'email'
+              ? 'An email verification code has been sent to your registered email address.'
+              : `A verification code has been sent via ${channel === 'whatsapp' ? 'WhatsApp' : 'SMS'} to your registered phone number.`,
+        });
+      }
+
+      if (path === '/api/auth/otp/verify' && method === 'POST') {
+        if (!checkRateLimit(`otp-verify-ip:${ip}`, 40, 10 * 60 * 1000)) {
+          return sendJson(res, 429, { error: 'Too many verification attempts. Please wait and try again.' });
+        }
+        const body = await readJson(req, 16 * 1024);
+        const { userId, role } = verifyVerificationToken(body.verificationToken);
+        const targetType = String(body.targetType ?? '').trim().toLowerCase();
+        const code = String(body.code ?? '').trim();
+
+        if (!/^\d{6}$/.test(code)) {
+          return sendJson(res, 400, { error: 'Please enter the 6-digit verification code.' });
+        }
+        if (role === 'patient' && targetType !== 'phone') {
+          return sendJson(res, 400, { error: 'Patients only require phone number verification.' });
+        }
+        if (targetType !== 'email' && targetType !== 'phone') {
+          return sendJson(res, 400, { error: 'targetType must be "email" or "phone".' });
+        }
+        const purpose = targetType === 'email' ? 'healer_email' : role === 'healer' ? 'healer_phone' : 'patient_phone';
+
+        const result = await db.transaction(async (tx) => {
+          const u = await tx.get('SELECT * FROM users WHERE id = ? AND role = ?', userId, role);
+          if (!u) throw new HttpError(404, 'Account not found.');
+          if (!Number(u.active) || u.account_status === 'DISABLED') {
+            throw new HttpError(403, 'This account is currently inactive.');
+          }
+
+          const ch = await tx.get(
+            `SELECT * FROM otp_challenges
+             WHERE user_id = ? AND purpose = ? AND consumed_at IS NULL AND invalidated_at IS NULL
+             ORDER BY created_at DESC LIMIT 1`,
+            userId,
+            purpose,
+          );
+          if (!ch) {
+            throw new HttpError(400, 'No active verification code found. Please request a new code.', 'OTP_NOT_FOUND');
+          }
+          const nowMs = Date.now();
+          const now = new Date(nowMs).toISOString();
+          if (ch.locked_until && new Date(ch.locked_until).getTime() > nowMs) {
+            throw new HttpError(429, 'Too many incorrect attempts. This challenge is temporarily locked.', 'OTP_LOCKED');
+          }
+          if (new Date(ch.expires_at).getTime() <= nowMs) {
+            throw new HttpError(400, 'This verification code has expired. Please request a new code.', 'OTP_EXPIRED');
+          }
+          if (Number(ch.attempts) >= Number(ch.max_attempts)) {
+            throw new HttpError(429, 'Maximum verification attempts exceeded. Please request a new code.', 'OTP_MAX_ATTEMPTS');
+          }
+
+          const valid = verifyOtpHash(ch.id, code, ch.code_hash);
+          if (!valid) {
+            const nextAttempts = Number(ch.attempts) + 1;
+            const lockedUntil = nextAttempts >= Number(ch.max_attempts) ? new Date(nowMs + OTP_LOCKOUT_MS).toISOString() : null;
+            await tx.run(
+              'UPDATE otp_challenges SET attempts = ?, locked_until = ? WHERE id = ?',
+              nextAttempts,
+              lockedUntil,
+              ch.id,
+            );
+            return {
+              ok: false,
+              attemptsLeft: Math.max(0, Number(ch.max_attempts) - nextAttempts),
+              locked: Boolean(lockedUntil),
+            };
+          }
+
+          // Atomic consumption guard: ensures concurrent requests cannot consume the same challenge twice
+          await tx.run(
+            'UPDATE otp_challenges SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND invalidated_at IS NULL',
+            now,
+            ch.id,
+          );
+          const consumedCheck = await tx.get('SELECT consumed_at FROM otp_challenges WHERE id = ?', ch.id);
+          if (!consumedCheck || consumedCheck.consumed_at !== now) {
+            throw new HttpError(409, 'This verification code has already been used.', 'OTP_ALREADY_USED');
+          }
+
+          if (targetType === 'email') {
+            await tx.run('UPDATE users SET email_verified = 1, email_verified_at = ?, updated_at = ? WHERE id = ?', now, now, userId);
+          } else {
+            await tx.run('UPDATE users SET phone_verified = 1, phone_verified_at = ?, updated_at = ? WHERE id = ?', now, now, userId);
+          }
+          const accountStatus = await recomputeAccountStatus(tx, userId);
+          const updated = await tx.get('SELECT * FROM users WHERE id = ?', userId);
+          return {
+            ok: true,
+            accountStatus,
+            user: updated,
+          };
+        });
+
+        if (!result.ok) {
+          await logAudit(null, { id: userId, role }, 'otp.failed', `purpose=${purpose}`);
+          return sendJson(res, result.locked ? 429 : 400, {
+            error: result.locked
+              ? 'Too many incorrect attempts. Please wait 15 minutes before requesting a new code.'
+              : `Incorrect verification code. ${result.attemptsLeft} attempt(s) remaining.`,
+            attemptsLeft: result.attemptsLeft,
+          });
+        }
+
+        await logAudit(null, { id: userId, role }, 'otp.verified', `purpose=${purpose},status=${result.accountStatus}`);
+        const verification = buildVerificationPayload(result.user);
+        const activated = result.accountStatus === 'ACTIVE';
+        return sendJson(res, 200, {
+          ok: true,
+          activated,
+          verification,
+          message:
+            role === 'healer' && activated
+              ? 'Healer Account Activated Successfully.'
+              : role === 'patient' && targetType === 'phone'
+                ? 'Your phone number has been successfully verified.'
+                : 'Email verified successfully. Please complete phone verification to activate your account.',
+        });
       }
 
       if (path === '/api/auth/logout-all' && method === 'POST') {
@@ -729,14 +1171,18 @@ export function createApiHandler(db, options = {}) {
         const displayName = String(body.displayName ?? '').trim();
         const googleEmailRaw = body.googleEmail !== undefined ? body.googleEmail : body.email;
         const googleEmail = normalizeGoogleEmail(googleEmailRaw);
-        const email = googleEmail || String(body.email ?? '').trim();
-        const phone = String(body.phone ?? '').trim();
+        const rawPhone = String(body.phone ?? '').trim();
+        const rawCountryCode = String(body.countryCode ?? '+91').trim() || '+91';
         const mustChange = body.mustChangePassword !== false;
         if (!/^[A-Za-z0-9._-]{3,40}$/.test(username)) {
           return sendJson(res, 400, { error: 'Username must be 3–40 characters (letters, numbers, ., _, -).' });
         }
         if (password.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters.' });
         if (!displayName) return sendJson(res, 400, { error: 'Healer full name is required.' });
+        if (!isValidEmail(googleEmail)) {
+          return sendJson(res, 400, { error: 'A valid registered & authorised Google email address is required for Healers.' });
+        }
+        const phoneNorm = normalizePhoneE164(rawPhone, rawCountryCode);
         if (await db.get('SELECT id FROM users WHERE LOWER(username) = LOWER(?)', username)) {
           return sendJson(res, 409, { error: 'That username is already taken.' });
         }
@@ -744,15 +1190,44 @@ export function createApiHandler(db, options = {}) {
         const id = `usr_${randomUUID()}`;
         await db.transaction(async (tx) => {
           await tx.run(`
-            INSERT INTO users (id, username, password_hash, password_enc, role, display_name, email, phone, active, must_change_password, created_by, created_at, updated_at)
-            VALUES (?, ?, ?, ?, 'healer', ?, ?, ?, 1, ?, ?, ?, ?)
-          `, id, username, hashPassword(password), encryptCredential(password), displayName, email, phone, mustChange ? 1 : 0, user.id, now, now);
-          if (googleEmail) {
-            await syncUserGoogleIdentity(tx, { userId: id, role: 'healer', googleEmail, revokeIfChanged: false });
-          }
+            INSERT INTO users (id, username, password_hash, password_enc, role, display_name, email, phone, country_code, email_verified, phone_verified, account_status, active, must_change_password, created_by, created_at, updated_at)
+            VALUES (?, ?, ?, ?, 'healer', ?, ?, ?, ?, 0, 0, 'PENDING_VERIFICATION', 1, ?, ?, ?, ?)
+          `, id, username, hashPassword(password), encryptCredential(password), displayName, googleEmail, phoneNorm.e164, phoneNorm.countryCode, mustChange ? 1 : 0, user.id, now, now);
+          await syncUserGoogleIdentity(tx, { userId: id, role: 'healer', googleEmail, revokeIfChanged: false });
+          await syncUserPhone(tx, { userId: id, role: 'healer', phone: phoneNorm.e164, countryCode: phoneNorm.countryCode, revokeIfChanged: false });
         });
         const created = await db.get('SELECT * FROM users WHERE id = ?', id);
-        await logAudit(null, user, 'admin.create_healer', `healer=${username},googleEmail=${googleEmail || 'none'}`);
+        await logAudit(null, user, 'admin.create_healer', `healer=${username},googleEmail=${googleEmail},status=PENDING_VERIFICATION`);
+
+        // Automatically attempt initial Email OTP delivery if an email provider or test mode is configured
+        let emailOtpSent = false;
+        let emailOtpMessage = 'Email OTP pending: verify email when provider is configured.';
+        const providerStatus = getOtpProviderStatus();
+        if (providerStatus.emailConfigured || providerStatus.testMode || typeof options.otpSender === 'function') {
+          try {
+            const chId = `otp_${randomUUID()}`;
+            const code = generateSixDigitOtp();
+            const expAt = new Date(Date.now() + OTP_TTL_MS).toISOString();
+            await db.run(
+              `INSERT INTO otp_challenges (id, user_id, purpose, channel, target_norm, code_hash, expires_at, attempts, max_attempts, created_at)
+               VALUES (?, ?, 'healer_email', 'email', ?, ?, ?, 0, ?, ?)`,
+              chId,
+              id,
+              googleEmail,
+              hashOtpCode(chId, code),
+              expAt,
+              OTP_MAX_ATTEMPTS,
+              now,
+            );
+            await deliverEmailOtp({ to: googleEmail, code, displayName, customSender: options.otpSender });
+            emailOtpSent = true;
+            emailOtpMessage = 'An email verification code has been sent to your registered email address.';
+            await logAudit(null, { id, role: 'healer' }, 'otp.sent', 'purpose=healer_email,channel=email,auto=1');
+          } catch (otpErr) {
+            emailOtpMessage = otpErr instanceof Error ? otpErr.message : 'Email OTP could not be sent automatically.';
+          }
+        }
+
         return sendJson(res, 201, {
           healer: {
             ...publicUser(created),
@@ -760,6 +1235,24 @@ export function createApiHandler(db, options = {}) {
             patientCount: 0,
             password: created.password_enc ? decryptCredential(created.password_enc) : null,
           },
+          emailOtpSent,
+          emailOtpMessage,
+          verificationToken: signVerificationToken(id, 'healer'),
+          verification: buildVerificationPayload(created),
+        });
+      }
+
+      const healerVerifyTokenMatch = path.match(/^\/api\/admin\/healers\/([^/]+)\/verification-token$/);
+      if (healerVerifyTokenMatch && method === 'POST') {
+        const user = await requireAuth(req, res);
+        if (!user) return;
+        if (user.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required.' });
+        const healerId = decodeURIComponent(healerVerifyTokenMatch[1]);
+        const target = await db.get("SELECT * FROM users WHERE id = ? AND role = 'healer'", healerId);
+        if (!target) return sendJson(res, 404, { error: 'Healer not found.' });
+        return sendJson(res, 200, {
+          verificationToken: signVerificationToken(target.id, 'healer'),
+          verification: buildVerificationPayload(target),
         });
       }
 
@@ -833,30 +1326,40 @@ export function createApiHandler(db, options = {}) {
         if (!target) return sendJson(res, 404, { error: 'Healer not found.' });
         const body = await readJson(req, 16 * 1024);
         const displayName = body.displayName !== undefined ? String(body.displayName).trim() : target.display_name;
-        const email = body.email !== undefined ? String(body.email).trim() : target.email;
-        const phone = body.phone !== undefined ? String(body.phone).trim() : target.phone;
         const active = body.active !== undefined ? (body.active ? 1 : 0) : target.active;
         const newPassword = body.password !== undefined ? String(body.password) : '';
         if (!displayName) return sendJson(res, 400, { error: 'Display name cannot be empty.' });
         if (newPassword && newPassword.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters.' });
         const now = new Date().toISOString();
         let googleChanged = false;
+        let phoneChanged = false;
         await db.transaction(async (tx) => {
           if (newPassword) {
-            await tx.run('UPDATE users SET display_name = ?, email = ?, phone = ?, active = ?, password_hash = ?, password_enc = ?, must_change_password = 1, updated_at = ? WHERE id = ?', displayName, email, phone, active, hashPassword(newPassword), encryptCredential(newPassword), now, healerId);
+            await tx.run('UPDATE users SET display_name = ?, active = ?, password_hash = ?, password_enc = ?, must_change_password = 1, updated_at = ? WHERE id = ?', displayName, active, hashPassword(newPassword), encryptCredential(newPassword), now, healerId);
             await tx.run('DELETE FROM sessions WHERE user_id = ?', healerId);
           } else {
-            await tx.run('UPDATE users SET display_name = ?, email = ?, phone = ?, active = ?, updated_at = ? WHERE id = ?', displayName, email, phone, active, now, healerId);
+            await tx.run('UPDATE users SET display_name = ?, active = ?, updated_at = ? WHERE id = ?', displayName, active, now, healerId);
             if (!active) await tx.run('DELETE FROM sessions WHERE user_id = ?', healerId);
           }
           if (body.googleEmail !== undefined) {
             const resSync = await syncUserGoogleIdentity(tx, { userId: healerId, role: 'healer', googleEmail: body.googleEmail, revokeIfChanged: true });
             googleChanged = resSync.changed;
           }
+          if (body.phone !== undefined) {
+            const pSync = await syncUserPhone(tx, {
+              userId: healerId,
+              role: 'healer',
+              phone: body.phone,
+              countryCode: body.countryCode ?? target.country_code ?? '+91',
+              revokeIfChanged: true,
+            });
+            phoneChanged = pSync.changed;
+          }
+          await recomputeAccountStatus(tx, healerId);
         });
         const updated = await db.get('SELECT * FROM users WHERE id = ?', healerId);
         const cnt = Number((await db.get("SELECT COUNT(*) AS cnt FROM patient_records WHERE owner_type = 'healer' AND owner_id = ?", healerId))?.cnt ?? 0);
-        await logAudit(null, user, 'admin.update_healer', `healer=${updated.username},active=${active},pwReset=${Boolean(newPassword)},googleChanged=${googleChanged}`);
+        await logAudit(null, user, 'admin.update_healer', `healer=${updated.username},active=${active},pwReset=${Boolean(newPassword)},googleChanged=${googleChanged},phoneChanged=${phoneChanged}`);
         return sendJson(res, 200, {
           healer: {
             ...publicUser(updated),
@@ -925,20 +1428,29 @@ export function createApiHandler(db, options = {}) {
         if (await db.get('SELECT id FROM users WHERE LOWER(username) = LOWER(?)', username)) {
           return sendJson(res, 409, { error: 'That username is already taken. Please choose another.' });
         }
+        const recData = JSON.parse(rec.data_json || '{}');
+        const rawPhone = String(body.phone ?? recData.patientSection?.contactWhatsapp ?? '').trim();
+        const rawCountryCode = String(body.countryCode ?? '+91').trim() || '+91';
+        const phoneNorm = normalizePhoneE164(rawPhone, rawCountryCode);
         const now = new Date().toISOString();
         const userId = `usr_${randomUUID()}`;
         await db.transaction(async (tx) => {
           await tx.run(`
-            INSERT INTO users (id, username, password_hash, password_enc, role, display_name, email, phone, active, must_change_password, created_by, created_at, updated_at)
-            VALUES (?, ?, ?, ?, 'patient', ?, '', '', 1, 0, ?, ?, ?)
-          `, userId, username, hashPassword(password), encryptCredential(password), rawName, inv.owner_id, now, now);
+            INSERT INTO users (id, username, password_hash, password_enc, role, display_name, email, phone, country_code, email_verified, phone_verified, account_status, active, must_change_password, created_by, created_at, updated_at)
+            VALUES (?, ?, ?, ?, 'patient', ?, '', ?, ?, 0, 0, 'PENDING_VERIFICATION', 1, 0, ?, ?, ?)
+          `, userId, username, hashPassword(password), encryptCredential(password), rawName, phoneNorm.e164, phoneNorm.countryCode, inv.owner_id, now, now);
+          await syncUserPhone(tx, { userId, role: 'patient', phone: phoneNorm.e164, countryCode: phoneNorm.countryCode, revokeIfChanged: false });
           await tx.run('UPDATE patient_records SET patient_user_id = ?, updated_at = ? WHERE id = ? AND patient_user_id IS NULL', userId, now, rec.id);
           await tx.run('UPDATE invitations SET used_at = ?, used_by = ? WHERE id = ?', now, userId, inv.id);
         });
         const created = await db.get('SELECT * FROM users WHERE id = ?', userId);
-        await logAudit(rec.id, created, 'invitation.activated', `username=${username}`);
-        const cookies = await createSession(userId, req, 'patient');
-        return sendJson(res, 201, { user: publicUser(created), recordId: rec.id }, { 'set-cookie': cookies });
+        await logAudit(rec.id, created, 'invitation.activated', `username=${username},status=PENDING_VERIFICATION`);
+        return sendJson(res, 201, {
+          verificationRequired: true,
+          verificationToken: signVerificationToken(userId, 'patient'),
+          verification: buildVerificationPayload(created),
+          recordId: rec.id,
+        });
       }
 
       if (path === '/api/invitations/activate-google' && method === 'POST') {
@@ -978,15 +1490,20 @@ export function createApiHandler(db, options = {}) {
         if (await db.get('SELECT user_id FROM google_identities WHERE google_sub = ?', verified.sub)) {
           return sendJson(res, 409, { error: 'This Google account is already linked to another ACPH account.' });
         }
+        const recData = JSON.parse(rec.data_json || '{}');
+        const rawPhone = String(body.phone ?? recData.patientSection?.contactWhatsapp ?? '').trim();
+        const rawCountryCode = String(body.countryCode ?? '+91').trim() || '+91';
+        const phoneNorm = normalizePhoneE164(rawPhone, rawCountryCode);
         const now = new Date().toISOString();
         const userId = `usr_${randomUUID()}`;
         const genUsername = `pt_${randomBytes(5).toString('hex')}`;
         const genPassword = randomBytes(18).toString('base64url');
         await db.transaction(async (tx) => {
           await tx.run(`
-            INSERT INTO users (id, username, password_hash, password_enc, role, display_name, email, phone, google_sub, google_email_norm, google_linked_at, last_login_at, active, must_change_password, created_by, created_at, updated_at)
-            VALUES (?, ?, ?, ?, 'patient', ?, ?, '', ?, ?, ?, ?, 1, 0, ?, ?, ?)
-          `, userId, genUsername, hashPassword(genPassword), encryptCredential(genPassword), rawName, verified.emailNorm, verified.sub, verified.emailNorm, now, now, inv.owner_id, now, now);
+            INSERT INTO users (id, username, password_hash, password_enc, role, display_name, email, phone, country_code, email_verified, phone_verified, account_status, google_sub, google_email_norm, google_linked_at, active, must_change_password, created_by, created_at, updated_at)
+            VALUES (?, ?, ?, ?, 'patient', ?, ?, ?, ?, 0, 0, 'PENDING_VERIFICATION', ?, ?, ?, 1, 0, ?, ?, ?)
+          `, userId, genUsername, hashPassword(genPassword), encryptCredential(genPassword), rawName, verified.emailNorm, phoneNorm.e164, phoneNorm.countryCode, verified.sub, verified.emailNorm, now, inv.owner_id, now, now);
+          await syncUserPhone(tx, { userId, role: 'patient', phone: phoneNorm.e164, countryCode: phoneNorm.countryCode, revokeIfChanged: false });
           await tx.run(`
             INSERT INTO google_identities (email_norm, google_sub, user_id, role, record_id, linked_at, updated_at)
             VALUES (?, ?, ?, 'patient', ?, ?, ?)
@@ -995,9 +1512,13 @@ export function createApiHandler(db, options = {}) {
           await tx.run('UPDATE invitations SET used_at = ?, used_by = ? WHERE id = ?', now, userId, inv.id);
         });
         const created = await db.get('SELECT * FROM users WHERE id = ?', userId);
-        await logAudit(rec.id, created, 'invitation.activated_google', `email=${verified.emailNorm}`);
-        const cookies = await createSession(userId, req, 'patient');
-        return sendJson(res, 201, { user: publicUser(created), recordId: rec.id }, { 'set-cookie': cookies });
+        await logAudit(rec.id, created, 'invitation.activated_google', `email=${verified.emailNorm},status=PENDING_VERIFICATION`);
+        return sendJson(res, 201, {
+          verificationRequired: true,
+          verificationToken: signVerificationToken(userId, 'patient'),
+          verification: buildVerificationPayload(created),
+          recordId: rec.id,
+        });
       }
 
       // ── Patient Self Record (Dedicated Patient-Only Endpoint) ────────────
@@ -1206,7 +1727,24 @@ export function createApiHandler(db, options = {}) {
         }
       }
 
-      // ── Record Owner: Patient Account Credentials & Google Email (STRICT OWNER ONLY) ──
+      // ── Record Owner: Patient Account Credentials, Phone & Google Email (STRICT OWNER ONLY) ──
+      const ptVerifyTokenMatch = path.match(/^\/api\/records\/([^/]+)\/patient-verification-token$/);
+      if (ptVerifyTokenMatch && method === 'POST') {
+        const recordId = decodeURIComponent(ptVerifyTokenMatch[1]);
+        const user = await requireAuth(req, res);
+        if (!user) return;
+        const row = await db.get('SELECT * FROM patient_records WHERE id = ?', recordId);
+        if (!row || !canOwnRecord(row, user) || !row.patient_user_id) {
+          return sendJson(res, 404, { error: 'Linked patient account not found.' });
+        }
+        const pu = await db.get('SELECT * FROM users WHERE id = ?', row.patient_user_id);
+        if (!pu) return sendJson(res, 404, { error: 'Linked patient account not found.' });
+        return sendJson(res, 200, {
+          verificationToken: signVerificationToken(pu.id, 'patient'),
+          verification: buildVerificationPayload(pu),
+        });
+      }
+
       const acctMatch = path.match(/^\/api\/records\/([^/]+)\/patient-account$/);
       if (acctMatch && method === 'POST') {
         const recordId = decodeURIComponent(acctMatch[1]);
@@ -1221,6 +1759,7 @@ export function createApiHandler(db, options = {}) {
         const now = new Date().toISOString();
         const hasGoogleField = body.googleEmail !== undefined;
         const googleEmail = hasGoogleField ? normalizeGoogleEmail(body.googleEmail) : undefined;
+        const hasPhoneField = body.phone !== undefined;
 
         if (row.patient_user_id) {
           const pu = await db.get('SELECT * FROM users WHERE id = ?', row.patient_user_id);
@@ -1235,6 +1774,7 @@ export function createApiHandler(db, options = {}) {
           if (dup) return sendJson(res, 409, { error: 'That username is already taken.' });
           if (newPassword && newPassword.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters.' });
           let googleChanged = false;
+          let phoneChanged = false;
           await db.transaction(async (tx) => {
             if (newPassword) {
               await tx.run('UPDATE users SET username = ?, password_hash = ?, password_enc = ?, active = ?, must_change_password = 0, updated_at = ? WHERE id = ?', newUsername, hashPassword(newPassword), encryptCredential(newPassword), active, now, pu.id);
@@ -1247,10 +1787,25 @@ export function createApiHandler(db, options = {}) {
               const syncRes = await syncUserGoogleIdentity(tx, { userId: pu.id, role: 'patient', googleEmail, recordId, revokeIfChanged: true });
               googleChanged = syncRes.changed;
             }
+            if (hasPhoneField) {
+              const pSync = await syncUserPhone(tx, {
+                userId: pu.id,
+                role: 'patient',
+                phone: body.phone,
+                countryCode: body.countryCode ?? pu.country_code ?? '+91',
+                revokeIfChanged: true,
+              });
+              phoneChanged = pSync.changed;
+            }
+            await recomputeAccountStatus(tx, pu.id);
           });
           const updated = await db.get('SELECT * FROM users WHERE id = ?', pu.id);
-          await logAudit(recordId, user, 'patient_account.updated', `active=${active},pwReset=${Boolean(newPassword)},googleChanged=${googleChanged}`);
-          return sendJson(res, 200, { patientAccount: { ...publicUser(updated), password: decryptCredential(updated.password_enc) } });
+          await logAudit(recordId, user, 'patient_account.updated', `active=${active},pwReset=${Boolean(newPassword)},googleChanged=${googleChanged},phoneChanged=${phoneChanged}`);
+          return sendJson(res, 200, {
+            patientAccount: { ...publicUser(updated), password: decryptCredential(updated.password_enc) },
+            verificationToken: signVerificationToken(updated.id, 'patient'),
+            verification: buildVerificationPayload(updated),
+          });
         } else {
           let username = String(body.username ?? '').trim();
           let password = String(body.password ?? '');
@@ -1262,6 +1817,9 @@ export function createApiHandler(db, options = {}) {
             return sendJson(res, 400, { error: 'Username must be 3–40 characters.' });
           }
           if (password.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters.' });
+          const rawPhone = String(body.phone ?? '').trim();
+          const rawCountryCode = String(body.countryCode ?? '+91').trim() || '+91';
+          const phoneNorm = normalizePhoneE164(rawPhone, rawCountryCode);
           if (await db.get('SELECT id FROM users WHERE LOWER(username) = LOWER(?)', username)) {
             return sendJson(res, 409, { error: 'That username is already taken.' });
           }
@@ -1270,17 +1828,22 @@ export function createApiHandler(db, options = {}) {
           const puId = `usr_${randomUUID()}`;
           await db.transaction(async (tx) => {
             await tx.run(`
-              INSERT INTO users (id, username, password_hash, password_enc, role, display_name, email, phone, active, must_change_password, created_by, created_at, updated_at)
-              VALUES (?, ?, ?, ?, 'patient', ?, ?, '', 1, 0, ?, ?, ?)
-            `, puId, username, hashPassword(password), encryptCredential(password), displayName, googleEmail || '', user.id, now, now);
+              INSERT INTO users (id, username, password_hash, password_enc, role, display_name, email, phone, country_code, email_verified, phone_verified, account_status, active, must_change_password, created_by, created_at, updated_at)
+              VALUES (?, ?, ?, ?, 'patient', ?, ?, ?, ?, 0, 0, 'PENDING_VERIFICATION', 1, 0, ?, ?, ?)
+            `, puId, username, hashPassword(password), encryptCredential(password), displayName, googleEmail || '', phoneNorm.e164, phoneNorm.countryCode, user.id, now, now);
             await tx.run('UPDATE patient_records SET patient_user_id = ?, updated_at = ? WHERE id = ?', puId, now, recordId);
             if (googleEmail) {
               await syncUserGoogleIdentity(tx, { userId: puId, role: 'patient', googleEmail, recordId, revokeIfChanged: false });
             }
+            await syncUserPhone(tx, { userId: puId, role: 'patient', phone: phoneNorm.e164, countryCode: phoneNorm.countryCode, revokeIfChanged: false });
           });
           const created = await db.get('SELECT * FROM users WHERE id = ?', puId);
-          await logAudit(recordId, user, 'patient_account.created', `username=${username},googleEmail=${googleEmail || 'none'}`);
-          return sendJson(res, 201, { patientAccount: { ...publicUser(created), password: decryptCredential(created.password_enc) } });
+          await logAudit(recordId, user, 'patient_account.created', `username=${username},googleEmail=${googleEmail || 'none'},status=PENDING_VERIFICATION`);
+          return sendJson(res, 201, {
+            patientAccount: { ...publicUser(created), password: decryptCredential(created.password_enc) },
+            verificationToken: signVerificationToken(created.id, 'patient'),
+            verification: buildVerificationPayload(created),
+          });
         }
       }
 
@@ -1393,6 +1956,7 @@ export function createApiHandler(db, options = {}) {
       return sendJson(res, 404, { error: 'API endpoint not found.' });
     } catch (err) {
       if (err instanceof HttpError) return sendJson(res, err.status, { error: err.message, code: err.code });
+      if (err instanceof OtpError) return sendJson(res, err.status, { error: err.message, code: err.code, ...err.extra });
       if (err?.message === 'BODY_TOO_LARGE') return sendJson(res, 413, { error: 'Request payload is too large.' });
       if (err instanceof SyntaxError) return sendJson(res, 400, { error: 'Invalid JSON body.' });
       console.error('[ACPH API error]', method, path, err?.message ?? err);

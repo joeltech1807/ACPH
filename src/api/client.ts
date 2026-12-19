@@ -3,6 +3,24 @@ import { normalizeHealingRecord } from '../utils/recordFactory';
 
 export type UserRole = 'admin' | 'healer' | 'patient';
 
+export interface OtpProviderStatus {
+  emailConfigured: boolean;
+  smsConfigured: boolean;
+  whatsappConfigured: boolean;
+  testMode: boolean;
+}
+
+export interface VerificationState {
+  role: 'healer' | 'patient';
+  displayName: string;
+  emailMasked: string;
+  phoneMasked: string;
+  emailVerified: boolean;
+  phoneVerified: boolean;
+  accountStatus: 'PENDING_VERIFICATION' | 'ACTIVE' | 'DISABLED';
+  providers: OtpProviderStatus;
+}
+
 export interface AuthUser {
   id: string;
   username: string;
@@ -10,6 +28,13 @@ export interface AuthUser {
   displayName: string;
   email: string;
   phone: string;
+  countryCode?: string;
+  phoneE164?: string;
+  emailVerified?: boolean;
+  emailVerifiedAt?: string | null;
+  phoneVerified?: boolean;
+  phoneVerifiedAt?: string | null;
+  accountStatus?: 'PENDING_VERIFICATION' | 'ACTIVE' | 'DISABLED';
   googleEmail?: string;
   googleLinked?: boolean;
   googleLinkedAt?: string | null;
@@ -33,6 +58,12 @@ export interface PatientAccountSummary {
   displayName: string;
   active: boolean;
   updatedAt: string;
+  phone?: string;
+  countryCode?: string;
+  phoneE164?: string;
+  phoneVerified?: boolean;
+  phoneVerifiedAt?: string | null;
+  accountStatus?: 'PENDING_VERIFICATION' | 'ACTIVE' | 'DISABLED';
   googleEmail?: string;
   googleLinked?: boolean;
   googleLinkedAt?: string | null;
@@ -126,6 +157,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     path === '/api/auth/login' ||
     path === '/api/auth/google' ||
     path === '/api/auth/google/config' ||
+    path.startsWith('/api/auth/otp/') ||
     path.startsWith('/api/invitations/');
   if (!isAuthBootstrap) {
     const portal = getActiveTabPortal();
@@ -191,19 +223,52 @@ export const authApi = {
       method: 'PUT',
       body: JSON.stringify({ signatureImage }),
     }),
+  otpStatus: (verificationToken: string) =>
+    api<{ verification: VerificationState }>('/api/auth/otp/status', {
+      method: 'POST',
+      body: JSON.stringify({ verificationToken }),
+    }),
+  sendOtp: (verificationToken: string, targetType: 'email' | 'phone', channel?: 'email' | 'sms' | 'whatsapp') =>
+    api<{ ok: boolean; channel: string; targetMasked: string; expiresInSeconds: number; cooldownSeconds: number; message: string }>(
+      '/api/auth/otp/send',
+      {
+        method: 'POST',
+        body: JSON.stringify({ verificationToken, targetType, channel }),
+      },
+    ),
+  verifyOtp: (verificationToken: string, targetType: 'email' | 'phone', code: string) =>
+    api<{ ok: boolean; activated: boolean; verification: VerificationState; message: string }>('/api/auth/otp/verify', {
+      method: 'POST',
+      body: JSON.stringify({ verificationToken, targetType, code }),
+    }),
 };
 
 export const adminApi = {
   listHealers: () => api<{ healers: HealerSummary[] }>('/api/admin/healers'),
-  createHealer: (payload: { username: string; password: string; displayName: string; googleEmail?: string; email?: string; phone?: string }) =>
-    api<{ healer: HealerSummary }>('/api/admin/healers', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-  updateHealer: (id: string, payload: { displayName?: string; googleEmail?: string; email?: string; phone?: string; active?: boolean; password?: string }) =>
+  createHealer: (payload: {
+    username: string;
+    password: string;
+    displayName: string;
+    googleEmail: string;
+    email?: string;
+    phone: string;
+    countryCode?: string;
+  }) =>
+    api<{ healer: HealerSummary; emailOtpSent: boolean; emailOtpMessage: string; verificationToken: string; verification: VerificationState }>(
+      '/api/admin/healers',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+  updateHealer: (id: string, payload: { displayName?: string; googleEmail?: string; email?: string; phone?: string; countryCode?: string; active?: boolean; password?: string }) =>
     api<{ healer: HealerSummary }>(`/api/admin/healers/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
+    }),
+  getHealerVerificationToken: (id: string) =>
+    api<{ verificationToken: string; verification: VerificationState }>(`/api/admin/healers/${encodeURIComponent(id)}/verification-token`, {
+      method: 'POST',
     }),
   reauthoriseHealerGoogle: (id: string) =>
     api<{ healer: HealerSummary }>(`/api/admin/healers/${encodeURIComponent(id)}/reauthorise-google`, {
@@ -253,10 +318,14 @@ export const recordsApi = {
     api<{ invitations: Array<{ id: string; expires_at: string; used_at: string | null; failed_attempts: number; created_at: string }> }>(
       `/api/records/${encodeURIComponent(id)}/invitations`,
     ),
-  upsertPatientAccount: (id: string, payload: { username?: string; password?: string; googleEmail?: string; active?: boolean }) =>
-    api<{ patientAccount: AuthUser }>(`/api/records/${encodeURIComponent(id)}/patient-account`, {
+  upsertPatientAccount: (id: string, payload: { username?: string; password?: string; googleEmail?: string; phone?: string; countryCode?: string; active?: boolean }) =>
+    api<{ patientAccount: AuthUser; verificationToken: string; verification: VerificationState }>(`/api/records/${encodeURIComponent(id)}/patient-account`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+  getPatientVerificationToken: (id: string) =>
+    api<{ verificationToken: string; verification: VerificationState }>(`/api/records/${encodeURIComponent(id)}/patient-verification-token`, {
+      method: 'POST',
     }),
   uploadAttachment: async (recordId: string, meta: { id: string; name: string; mimeType: string; size: number; category: 'medical_report' | 'protocol' }, file: File) => {
     const dataBase64 = await new Promise<string>((resolve, reject) => {
@@ -296,13 +365,13 @@ export const invitationsApi = {
       method: 'POST',
       body: JSON.stringify({ patientName, code }),
     }),
-  activate: (payload: { patientName: string; code: string; username: string; password: string }) =>
-    api<{ user: AuthUser; recordId: string }>('/api/invitations/activate', {
+  activate: (payload: { patientName: string; code: string; username: string; password: string; phone?: string; countryCode?: string }) =>
+    api<{ verificationRequired?: boolean; verificationToken?: string; verification?: VerificationState; user?: AuthUser; recordId: string }>('/api/invitations/activate', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  activateGoogle: (payload: { patientName: string; code: string; credential: string }) =>
-    api<{ user: AuthUser; recordId: string }>('/api/invitations/activate-google', {
+  activateGoogle: (payload: { patientName: string; code: string; credential: string; phone?: string; countryCode?: string }) =>
+    api<{ verificationRequired?: boolean; verificationToken?: string; verification?: VerificationState; user?: AuthUser; recordId: string }>('/api/invitations/activate-google', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

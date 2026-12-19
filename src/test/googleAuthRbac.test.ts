@@ -71,14 +71,28 @@ describe('Google Sign-In & Strict Role Authorization', () => {
   let db: Awaited<ReturnType<typeof openStore>>;
   let server: Server;
   let baseUrl = '';
+  const sentCodes: Array<{ channel: string; target: string; code: string }> = [];
   const prevClientId = process.env.GOOGLE_CLIENT_ID;
   const prevAdminEmail = process.env.ADMIN_GOOGLE_EMAIL;
+
+  function lastCodeFor(target: string, channel?: string) {
+    for (let i = sentCodes.length - 1; i >= 0; i--) {
+      const s = sentCodes[i];
+      if (s.target === target && (!channel || s.channel === channel)) return s.code;
+    }
+    return '';
+  }
 
   beforeAll(async () => {
     process.env.GOOGLE_CLIENT_ID = 'test-acph-client-id.apps.googleusercontent.com';
     process.env.ADMIN_GOOGLE_EMAIL = '24l142@psgitech.ac.in';
     db = await openStore(':memory:');
-    const handler = createApiHandler(db, { googleVerifier: mockGoogleVerifier });
+    const handler = createApiHandler(db, {
+      googleVerifier: mockGoogleVerifier,
+      otpSender: async (evt: { channel: string; to?: string; toE164?: string; code: string }) => {
+        sentCodes.push({ channel: evt.channel, target: evt.to || evt.toE164 || '', code: evt.code });
+      },
+    });
     server = createServer(async (req, res) => {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
       await handler(req, res, url);
@@ -206,11 +220,13 @@ describe('Google Sign-In & Strict Role Authorization', () => {
         password: 'HealerPass#1',
         displayName: 'Reserved Test',
         googleEmail: '24l142@psgitech.ac.in',
+        phone: '9876511110',
+        countryCode: '+91',
       }),
     });
     expect(reservedRes.status).toBe(409);
 
-    // Create Healer 1 with authorised Google email
+    // Create Healer 1 with authorised Google email & phone
     const h1Res = await admin.request('/api/admin/healers', {
       method: 'POST',
       body: JSON.stringify({
@@ -218,6 +234,8 @@ describe('Google Sign-In & Strict Role Authorization', () => {
         password: 'HealerPass#1',
         displayName: 'Healer One',
         googleEmail: 'HealerOne@gmail.com',
+        phone: '9876511111',
+        countryCode: '+91',
         mustChangePassword: false,
       }),
     });
@@ -225,6 +243,22 @@ describe('Google Sign-In & Strict Role Authorization', () => {
     expect(h1Res.data.healer.googleEmail).toBe('healerone@gmail.com');
     expect(h1Res.data.healer.googleLinked).toBe(false);
     const healerId = h1Res.data.healer.id as string;
+    const h1Token = h1Res.data.verificationToken as string;
+
+    // Complete Healer 1 Email + Phone OTP verification
+    await new CookieClient(baseUrl).request('/api/auth/otp/verify', {
+      method: 'POST',
+      body: JSON.stringify({ verificationToken: h1Token, targetType: 'email', code: lastCodeFor('healerone@gmail.com', 'email') }),
+    });
+    await new CookieClient(baseUrl).request('/api/auth/otp/send', {
+      method: 'POST',
+      body: JSON.stringify({ verificationToken: h1Token, targetType: 'phone', channel: 'sms' }),
+    });
+    const h1Verified = await new CookieClient(baseUrl).request('/api/auth/otp/verify', {
+      method: 'POST',
+      body: JSON.stringify({ verificationToken: h1Token, targetType: 'phone', code: lastCodeFor('+919876511111', 'sms') }),
+    });
+    expect(h1Verified.data.activated).toBe(true);
 
     // Duplicate Google email across another healer must fail
     const hDupRes = await admin.request('/api/admin/healers', {
@@ -234,6 +268,8 @@ describe('Google Sign-In & Strict Role Authorization', () => {
         password: 'HealerPass#1',
         displayName: 'Healer Dup',
         googleEmail: 'healerone@gmail.com',
+        phone: '9876511112',
+        countryCode: '+91',
       }),
     });
     expect(hDupRes.status).toBe(409);
@@ -289,17 +325,29 @@ describe('Google Sign-In & Strict Role Authorization', () => {
     // Cannot assign healerone@gmail.com to a patient (global uniqueness!)
     const clashPatient = await healerClient.request(`/api/records/${recordId}/patient-account`, {
       method: 'POST',
-      body: JSON.stringify({ googleEmail: 'healerone@gmail.com' }),
+      body: JSON.stringify({ googleEmail: 'healerone@gmail.com', phone: '9876511120', countryCode: '+91' }),
     });
     expect(clashPatient.status).toBe(409);
 
     // Assign patient1@gmail.com (Google-only, no manual username/password needed)
     const ptAuth = await healerClient.request(`/api/records/${recordId}/patient-account`, {
       method: 'POST',
-      body: JSON.stringify({ googleEmail: 'patient1@gmail.com' }),
+      body: JSON.stringify({ googleEmail: 'patient1@gmail.com', phone: '9876511121', countryCode: '+91' }),
     });
     expect(ptAuth.status).toBe(201);
     expect(ptAuth.data.patientAccount.googleEmail).toBe('patient1@gmail.com');
+
+    // Complete Patient 1 Phone OTP verification
+    const ptToken = ptAuth.data.verificationToken as string;
+    await new CookieClient(baseUrl).request('/api/auth/otp/send', {
+      method: 'POST',
+      body: JSON.stringify({ verificationToken: ptToken, targetType: 'phone', channel: 'sms' }),
+    });
+    const ptVer = await new CookieClient(baseUrl).request('/api/auth/otp/verify', {
+      method: 'POST',
+      body: JSON.stringify({ verificationToken: ptToken, targetType: 'phone', code: lastCodeFor('+919876511121', 'sms') }),
+    });
+    expect(ptVer.data.activated).toBe(true);
 
     // Patient trying Healer Login gets exact role-mismatch message
     const ptWrongPortal = await new CookieClient(baseUrl, 'healer').request('/api/auth/google', {
@@ -377,7 +425,7 @@ describe('Google Sign-In & Strict Role Authorization', () => {
       }),
     });
     expect(revokedLogin.status).toBe(403);
-    expect(revokedLogin.data.error).toBe('This Google account is not authorised for the Healer Portal. Please contact your Admin.');
+    expect(revokedLogin.data.error).toBe('Your account is currently inactive. Please contact your Admin.');
   });
 
   it('supports single-use invitation activation with Google Sign-In', async () => {
@@ -407,12 +455,15 @@ describe('Google Sign-In & Strict Role Authorization', () => {
       body: JSON.stringify({
         patientName: 'Invite Patient',
         code,
+        phone: '9876511130',
+        countryCode: '+91',
         credential: makeToken({ sub: 'sub-invite-pt', email: 'invited.pt@gmail.com' }),
       }),
     });
     expect(actRes.status).toBe(201);
     expect(actRes.data.recordId).toBe(recordId);
-    expect(actRes.data.user.googleEmail).toBe('invited.pt@gmail.com');
+    expect(actRes.data.verificationRequired).toBe(true);
+    expect(actRes.data.verification.phoneMasked).toContain('1130');
 
     // Reusing the same invitation fails
     const reuseRes = await new CookieClient(baseUrl, 'patient').request('/api/invitations/activate-google', {

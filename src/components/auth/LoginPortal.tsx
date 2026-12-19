@@ -3,8 +3,9 @@ import { AcphLogo } from '../AcphLogo';
 import { AmbientBlobs } from '../AmbientBlobs';
 import { AmbientLotusBackdrop, LuxuryChakraMedallion } from '../Illustrations';
 import { ArrowRight, CheckCircle2, Eye, EyeOff, KeyRound, Lock, Mic, ShieldCheck, Sparkles, Stethoscope, User, UserPlus } from 'lucide-react';
-import { authApi, invitationsApi, type AuthUser, type UserRole } from '../../api/client';
+import { ApiError, authApi, invitationsApi, type AuthUser, type UserRole, type VerificationState } from '../../api/client';
 import { GoogleSignInButton } from './GoogleSignInButton';
+import { OtpVerificationPanel } from './OtpVerificationPanel';
 
 interface LoginPortalProps {
   initialInviteCode?: string;
@@ -32,6 +33,15 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({ initialInviteCode = ''
   const [newUsername, setNewUsername] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [inviteCountryCode, setInviteCountryCode] = useState('+91');
+  const [invitePhone, setInvitePhone] = useState('');
+
+  // Pending OTP verification state
+  const [pendingVerification, setPendingVerification] = useState<{
+    token: string;
+    state: VerificationState;
+    notice?: string;
+  } | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -44,7 +54,15 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({ initialInviteCode = ''
       const { user } = await authApi.login(username.trim(), password, role);
       onAuthenticated(user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Sign-in failed.');
+      if (err instanceof ApiError && err.code === 'VERIFICATION_REQUIRED' && err.data?.verificationToken && err.data?.verification) {
+        setPendingVerification({
+          token: err.data.verificationToken,
+          state: err.data.verification,
+          notice: err.message,
+        });
+      } else {
+        setError(err instanceof Error ? err.message : 'Sign-in failed.');
+      }
     } finally {
       setBusy(false);
     }
@@ -57,7 +75,15 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({ initialInviteCode = ''
       const { user } = await authApi.googleLogin(credential, role);
       onAuthenticated(user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Google Sign-In failed.');
+      if (err instanceof ApiError && err.code === 'VERIFICATION_REQUIRED' && err.data?.verificationToken && err.data?.verification) {
+        setPendingVerification({
+          token: err.data.verificationToken,
+          state: err.data.verification,
+          notice: err.message,
+        });
+      } else {
+        setError(err instanceof Error ? err.message : 'Google Sign-In failed.');
+      }
     } finally {
       setBusy(false);
     }
@@ -67,15 +93,21 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({ initialInviteCode = ''
     setError('');
     setBusy(true);
     try {
-      const { user } = await invitationsApi.activateGoogle({
+      const res = await invitationsApi.activateGoogle({
         patientName: inviteName.trim(),
         code: inviteCode.trim(),
         credential,
+        ...(invitePhone.trim() ? { phone: invitePhone.trim(), countryCode: inviteCountryCode.trim() || '+91' } : {}),
       });
       if (window.location.search.includes('invite=')) {
         window.history.replaceState({}, '', window.location.pathname);
       }
-      onAuthenticated(user);
+      if (res.verificationRequired && res.verificationToken && res.verification) {
+        setActivateMode(false);
+        setPendingVerification({ token: res.verificationToken, state: res.verification });
+      } else if (res.user) {
+        onAuthenticated(res.user);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not activate account with Google.');
     } finally {
@@ -107,16 +139,22 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({ initialInviteCode = ''
     }
     setBusy(true);
     try {
-      const { user } = await invitationsApi.activate({
+      const res = await invitationsApi.activate({
         patientName: inviteName.trim(),
         code: inviteCode.trim(),
         username: newUsername.trim(),
         password: newPassword,
+        ...(invitePhone.trim() ? { phone: invitePhone.trim(), countryCode: inviteCountryCode.trim() || '+91' } : {}),
       });
       if (window.location.search.includes('invite=')) {
         window.history.replaceState({}, '', window.location.pathname);
       }
-      onAuthenticated(user);
+      if (res.verificationRequired && res.verificationToken && res.verification) {
+        setActivateMode(false);
+        setPendingVerification({ token: res.verificationToken, state: res.verification });
+      } else if (res.user) {
+        onAuthenticated(res.user);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not activate account.');
     } finally {
@@ -244,7 +282,21 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({ initialInviteCode = ''
             {/* Active Authentication Card */}
             <div className="acph-card-luxe relative overflow-hidden rounded-2xl p-5 sm:p-6 space-y-4">
               <div className="acph-gold-rule absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
-              {!activateMode ? (
+              {pendingVerification ? (
+                <OtpVerificationPanel
+                  verificationToken={pendingVerification.token}
+                  initialState={pendingVerification.state}
+                  initialNotice={pendingVerification.notice}
+                  onActivated={() => {
+                    setPendingVerification(null);
+                    setError('');
+                  }}
+                  onBack={() => {
+                    setPendingVerification(null);
+                    setError('');
+                  }}
+                />
+              ) : !activateMode ? (
                 <>
                   <div className="flex items-start justify-between gap-2">
                     <div>
@@ -425,7 +477,31 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({ initialInviteCode = ''
                   </div>
 
                   <div className="space-y-2 rounded-xl border border-[#E5DCC8] bg-[#FCF9F0] p-3">
-                    <p className="text-[11px] font-semibold text-[#5E5544] text-center">
+                    <div className="grid grid-cols-[5.5rem_1fr] gap-2">
+                      <div>
+                        <label htmlFor="act-cc" className="block text-[11px] font-semibold text-[#4A4335] mb-1">Code</label>
+                        <input
+                          id="act-cc"
+                          type="text"
+                          value={inviteCountryCode}
+                          onChange={(e) => setInviteCountryCode(e.target.value)}
+                          placeholder="+91"
+                          className="w-full rounded-xl border border-[#D3C5A6] bg-white px-2.5 py-2 text-xs text-[#181510]"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="act-phone" className="block text-[11px] font-semibold text-[#4A4335] mb-1">Mobile Phone (for OTP verification)</label>
+                        <input
+                          id="act-phone"
+                          type="tel"
+                          value={invitePhone}
+                          onChange={(e) => setInvitePhone(e.target.value)}
+                          placeholder="e.g. 9876543210"
+                          className="w-full rounded-xl border border-[#D3C5A6] bg-white px-3 py-2 text-xs text-[#181510]"
+                        />
+                      </div>
+                    </div>
+                    <p className="text-[11px] font-semibold text-[#5E5544] text-center pt-1">
                       Link &amp; activate instantly with your Google account
                     </p>
                     <GoogleSignInButton

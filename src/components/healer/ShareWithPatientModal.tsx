@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Check, Copy, Eye, EyeOff, History, KeyRound, Link2, MessageCircle, ShieldCheck, X } from 'lucide-react';
-import { recordsApi, type AuditLogEntry, type RecordMeta } from '../../api/client';
+import { recordsApi, type AuditLogEntry, type RecordMeta, type VerificationState } from '../../api/client';
+import { OtpVerificationPanel } from '../auth/OtpVerificationPanel';
 
 interface ShareWithPatientModalProps {
   recordId: string;
@@ -33,9 +34,12 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
   const [username, setUsername] = useState(existingAccount?.username ?? '');
   const [password, setPassword] = useState('');
   const [googleEmail, setGoogleEmail] = useState(existingAccount?.googleEmail ?? '');
+  const [countryCode, setCountryCode] = useState(existingAccount?.countryCode ?? '+91');
+  const [phone, setPhone] = useState(existingAccount?.phoneE164 || existingAccount?.phone || patientPhone);
   const [active, setActive] = useState(existingAccount?.active ?? true);
   const [showSavedPassword, setShowSavedPassword] = useState(false);
   const [showInputPassword, setShowInputPassword] = useState(false);
+  const [otpVerification, setOtpVerification] = useState<{ token: string; state: VerificationState } | null>(null);
 
   const inviteUrl = invite ? `${window.location.origin}/?invite=${encodeURIComponent(invite.code)}` : '';
 
@@ -85,16 +89,21 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
     setBusy(true);
     try {
       const trimmedUser = username.trim();
-      await recordsApi.upsertPatientAccount(recordId, {
+      const res = await recordsApi.upsertPatientAccount(recordId, {
         ...(trimmedUser ? { username: trimmedUser } : {}),
         ...(password ? { password } : {}),
         googleEmail: googleEmail.trim(),
+        phone: phone.trim(),
+        countryCode: countryCode.trim() || '+91',
         active,
       });
       setPassword('');
       setNotice(existingAccount
-        ? 'Patient account & Google authorisation updated. Only you can manage their login settings.'
-        : 'Patient account & Google authorisation saved.');
+        ? 'Patient account & phone verification status updated.'
+        : 'Patient account created. Phone OTP verification is required before patient login.');
+      if (res.verification && !res.verification.phoneVerified) {
+        setOtpVerification({ token: res.verificationToken, state: res.verification });
+      }
       onMetaUpdated();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update patient account settings.');
@@ -230,6 +239,13 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
                     }`}>
                       {existingAccount.active ? 'Active' : 'Disabled'}
                     </span>
+                    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                      existingAccount.phoneVerified
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                        : 'border-amber-200 bg-amber-50 text-amber-800'
+                    }`}>
+                      {existingAccount.phoneVerified ? 'Phone: Verified' : 'Phone: Pending OTP'}
+                    </span>
                     {existingAccount.googleEmail ? (
                       <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
                         existingAccount.googleLinked
@@ -302,6 +318,47 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
                 )}
               </div>
             )}
+            {otpVerification && (
+              <div className="rounded-2xl border border-[#BF9B30]/40 bg-[#FFFDF8] p-4">
+                <OtpVerificationPanel
+                  verificationToken={otpVerification.token}
+                  initialState={otpVerification.state}
+                  onActivated={() => {
+                    setOtpVerification(null);
+                    setNotice('Your phone number has been successfully verified.');
+                    onMetaUpdated();
+                  }}
+                />
+              </div>
+            )}
+            <div className="grid grid-cols-[5.5rem_1fr] gap-2">
+              <div>
+                <label htmlFor="pt-cc" className="block text-xs font-semibold text-[#4A4335] mb-1">Code</label>
+                <input
+                  id="pt-cc"
+                  type="text"
+                  required
+                  value={countryCode}
+                  onChange={(e) => setCountryCode(e.target.value)}
+                  placeholder="+91"
+                  className="w-full rounded-xl border border-[#D3C5A6] px-2.5 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="pt-phone" className="block text-xs font-semibold text-[#4A4335] mb-1">
+                  Patient Phone Number (Mandatory for OTP)
+                </label>
+                <input
+                  id="pt-phone"
+                  type="tel"
+                  required
+                  placeholder="9876543210"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
             <div>
               <label htmlFor="pt-google-email" className="block text-xs font-semibold text-[#4A4335] mb-1">
                 Authorised Patient Google Email
@@ -355,9 +412,28 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
                 Account active (uncheck to disable patient login)
               </label>
             )}
-            <button type="submit" disabled={busy} className="acph-btn acph-btn-gold w-full rounded-xl px-4 py-2.5 text-xs font-bold disabled:opacity-50">
-              {busy ? 'Saving…' : existingAccount ? 'Update Patient Credentials' : 'Create Patient Login'}
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button type="submit" disabled={busy} className="acph-btn acph-btn-gold flex-1 rounded-xl px-4 py-2.5 text-xs font-bold disabled:opacity-50">
+                {busy ? 'Saving…' : existingAccount ? 'Update Patient Account' : 'Create Patient Account'}
+              </button>
+              {existingAccount && !existingAccount.phoneVerified && !otpVerification && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setError('');
+                    try {
+                      const res = await recordsApi.getPatientVerificationToken(recordId);
+                      setOtpVerification({ token: res.verificationToken, state: res.verification });
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : 'Failed to open phone verification.');
+                    }
+                  }}
+                  className="acph-btn acph-btn-secondary rounded-xl px-3.5 py-2.5 text-xs font-bold"
+                >
+                  Verify Phone OTP
+                </button>
+              )}
+            </div>
           </form>
         ) : (
           <div className="space-y-2 max-h-72 overflow-y-auto">

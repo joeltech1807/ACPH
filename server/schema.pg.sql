@@ -9,6 +9,13 @@ CREATE TABLE IF NOT EXISTS users (
   display_name TEXT NOT NULL,
   email TEXT NOT NULL DEFAULT '',
   phone TEXT NOT NULL DEFAULT '',
+  country_code TEXT NOT NULL DEFAULT '+91',
+  phone_e164 TEXT,
+  email_verified INTEGER NOT NULL DEFAULT 0,
+  email_verified_at TEXT,
+  phone_verified INTEGER NOT NULL DEFAULT 0,
+  phone_verified_at TEXT,
+  account_status TEXT NOT NULL DEFAULT 'PENDING_VERIFICATION' CHECK (account_status IN ('PENDING_VERIFICATION', 'ACTIVE', 'DISABLED')),
   google_sub TEXT,
   google_email_norm TEXT,
   google_linked_at TEXT,
@@ -22,6 +29,13 @@ CREATE TABLE IF NOT EXISTS users (
   updated_at TEXT NOT NULL
 );
 
+ALTER TABLE users ADD COLUMN IF NOT EXISTS country_code TEXT NOT NULL DEFAULT '+91';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_e164 TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_verified INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_verified_at TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS account_status TEXT NOT NULL DEFAULT 'PENDING_VERIFICATION';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS google_email_norm TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS google_linked_at TEXT;
@@ -31,6 +45,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFA
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users (LOWER(username));
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users (google_sub) WHERE google_sub IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_email_norm ON users (google_email_norm) WHERE google_email_norm IS NOT NULL AND google_email_norm != '';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone_e164 ON users (phone_e164) WHERE phone_e164 IS NOT NULL AND phone_e164 != '';
 
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
@@ -116,3 +131,21 @@ CREATE TABLE IF NOT EXISTS google_identities (
   linked_at TEXT,
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS otp_challenges (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  purpose TEXT NOT NULL CHECK (purpose IN ('healer_email', 'healer_phone', 'patient_phone')),
+  channel TEXT NOT NULL CHECK (channel IN ('email', 'sms', 'whatsapp')),
+  target_norm TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 5,
+  consumed_at TEXT,
+  invalidated_at TEXT,
+  locked_until TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_otp_challenges_user_purpose ON otp_challenges(user_id, purpose, created_at);

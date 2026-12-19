@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { getAllowedAdminGoogleEmail } from './googleAuth.mjs';
+import { normalizePhoneE164 } from './otpService.mjs';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const rootDir = dirname(__dir);
@@ -43,6 +44,27 @@ async function ensureAdminGoogleIdentity(store) {
       now,
     );
   }
+  await store.run(
+    `UPDATE users SET email_verified = 1, phone_verified = 1, account_status = 'ACTIVE' WHERE role = 'admin' AND (account_status != 'ACTIVE' OR email_verified = 0 OR phone_verified = 0)`,
+  );
+}
+
+async function migrateExistingVerificationState(store) {
+  await store.run(`UPDATE users SET account_status = 'DISABLED' WHERE active = 0 AND account_status != 'DISABLED'`);
+  const unmigratedPhones = await store.all(
+    `SELECT id, phone, country_code FROM users WHERE role IN ('healer', 'patient') AND (phone_e164 IS NULL OR phone_e164 = '') AND phone != ''`,
+  );
+  for (const row of unmigratedPhones) {
+    try {
+      const { e164, countryCode } = normalizePhoneE164(row.phone, row.country_code || '+91');
+      const dup = await store.get('SELECT id FROM users WHERE phone_e164 = ? AND id != ?', e164, row.id);
+      if (!dup) {
+        await store.run('UPDATE users SET phone_e164 = ?, country_code = ? WHERE id = ?', e164, countryCode, row.id);
+      }
+    } catch {
+      // Preserve legacy malformed phone string in `phone` without crashing startup
+    }
+  }
 }
 
 async function seedInitialAdmin(store) {
@@ -67,8 +89,8 @@ async function seedInitialAdmin(store) {
   const adminId = `usr_${randomUUID()}`;
   try {
     await store.run(
-      `INSERT INTO users (id, username, password_hash, role, display_name, email, phone, google_email_norm, active, must_change_password, created_at, updated_at)
-       VALUES (?, ?, ?, 'admin', 'ACPH Admin', ?, '', ?, 1, 1, ?, ?)`,
+      `INSERT INTO users (id, username, password_hash, role, display_name, email, phone, country_code, email_verified, phone_verified, account_status, google_email_norm, active, must_change_password, created_at, updated_at)
+       VALUES (?, ?, ?, 'admin', 'ACPH Admin', ?, '', '+91', 1, 1, 'ACTIVE', ?, 1, 1, ?, ?)`,
       adminId,
       initUser,
       hash,
@@ -156,7 +178,9 @@ export async function openStore(dbPath = process.env.ACPH_DB_PATH || join(rootDi
     await store.exec('ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 1;');
     await store.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users (google_sub) WHERE google_sub IS NOT NULL;');
     await store.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_email_norm ON users (google_email_norm) WHERE google_email_norm IS NOT NULL AND google_email_norm != '';");
+    await store.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone_e164 ON users (phone_e164) WHERE phone_e164 IS NOT NULL AND phone_e164 != '';");
     await seedInitialAdmin(store);
+    await migrateExistingVerificationState(store);
     console.log('[ACPH] Connected to PostgreSQL database.');
     return store;
   }
@@ -192,8 +216,30 @@ export async function openStore(dbPath = process.env.ACPH_DB_PATH || join(rootDi
   if (!cols.some((c) => c.name === 'session_version')) {
     db.exec('ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1;');
   }
+  if (!cols.some((c) => c.name === 'country_code')) {
+    db.exec("ALTER TABLE users ADD COLUMN country_code TEXT NOT NULL DEFAULT '+91';");
+  }
+  if (!cols.some((c) => c.name === 'phone_e164')) {
+    db.exec('ALTER TABLE users ADD COLUMN phone_e164 TEXT;');
+  }
+  if (!cols.some((c) => c.name === 'email_verified')) {
+    db.exec('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!cols.some((c) => c.name === 'email_verified_at')) {
+    db.exec('ALTER TABLE users ADD COLUMN email_verified_at TEXT;');
+  }
+  if (!cols.some((c) => c.name === 'phone_verified')) {
+    db.exec('ALTER TABLE users ADD COLUMN phone_verified INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!cols.some((c) => c.name === 'phone_verified_at')) {
+    db.exec('ALTER TABLE users ADD COLUMN phone_verified_at TEXT;');
+  }
+  if (!cols.some((c) => c.name === 'account_status')) {
+    db.exec("ALTER TABLE users ADD COLUMN account_status TEXT NOT NULL DEFAULT 'PENDING_VERIFICATION';");
+  }
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL;');
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_email_norm ON users(google_email_norm) WHERE google_email_norm IS NOT NULL AND google_email_norm != '';");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone_e164 ON users(phone_e164) WHERE phone_e164 IS NOT NULL AND phone_e164 != '';");
 
   const store = {
     isPostgres: false,
@@ -225,6 +271,7 @@ export async function openStore(dbPath = process.env.ACPH_DB_PATH || join(rootDi
     },
   };
   await seedInitialAdmin(store);
+  await migrateExistingVerificationState(store);
   return store;
 }
 
@@ -237,6 +284,13 @@ export function publicUser(row) {
     displayName: row.display_name,
     email: row.email ?? '',
     phone: row.phone ?? '',
+    countryCode: row.country_code ?? '+91',
+    phoneE164: row.phone_e164 ?? '',
+    emailVerified: Boolean(Number(row.email_verified)),
+    emailVerifiedAt: row.email_verified_at ?? null,
+    phoneVerified: Boolean(Number(row.phone_verified)),
+    phoneVerifiedAt: row.phone_verified_at ?? null,
+    accountStatus: row.account_status ?? (Number(row.active) ? 'PENDING_VERIFICATION' : 'DISABLED'),
     googleEmail: row.google_email_norm ?? '',
     googleLinked: Boolean(row.google_sub),
     googleLinkedAt: row.google_linked_at ?? null,

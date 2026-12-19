@@ -1,20 +1,60 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { chromium } from '@playwright/test';
 
 const PORT = 4188;
 const BASE = `http://127.0.0.1:${PORT}`;
 const DB_PATH = 'E:/WEB/PH-ACPH/test-results/test-portals.sqlite';
+const OTP_LOG_PATH = 'E:/WEB/PH-ACPH/test-results/test-otps.jsonl';
 mkdirSync('test-results', { recursive: true });
 for (const suffix of ['', '-wal', '-shm']) {
   if (existsSync(DB_PATH + suffix)) rmSync(DB_PATH + suffix, { force: true });
 }
+if (existsSync(OTP_LOG_PATH)) rmSync(OTP_LOG_PATH, { force: true });
 
 const server = spawn(process.execPath, ['server.mjs'], {
-  env: { ...process.env, API_PORT: String(PORT), ACPH_DB_PATH: DB_PATH, NODE_ENV: 'development' },
+  env: {
+    ...process.env,
+    API_PORT: String(PORT),
+    ACPH_DB_PATH: DB_PATH,
+    NODE_ENV: 'development',
+    ACPH_OTP_TEST_MODE: '1',
+    ACPH_OTP_TEST_LOG: OTP_LOG_PATH,
+  },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
+server.stderr.on('data', (chunk) => process.stderr.write(`[server] ${chunk}`));
+
+function readLastOtp(target, channel) {
+  const lines = readFileSync(OTP_LOG_PATH, 'utf8').trim().split(/\r?\n/).filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const row = JSON.parse(lines[i]);
+    if (row.target === target && (!channel || row.channel === channel)) return row.code;
+  }
+  throw new Error(`No OTP found for ${target} (${channel})`);
+}
+
+async function verifyHealerOtp(client, vToken, email, phoneE164) {
+  const emailCode = readLastOtp(email, 'email');
+  assert.equal((await client('POST', '/api/auth/otp/verify', { verificationToken: vToken, targetType: 'email', code: emailCode })).status, 200);
+  assert.equal((await client('POST', '/api/auth/otp/send', { verificationToken: vToken, targetType: 'phone', channel: 'sms' })).status, 200);
+  const phoneCode = readLastOtp(phoneE164, 'sms');
+  const vPhone = await client('POST', '/api/auth/otp/verify', { verificationToken: vToken, targetType: 'phone', code: phoneCode });
+  assert.equal(vPhone.status, 200);
+  assert.equal(vPhone.data.activated, true);
+}
+
+async function verifyPatientOtpAndLogin(client, vToken, phoneE164, username, password) {
+  assert.equal((await client('POST', '/api/auth/otp/send', { verificationToken: vToken, targetType: 'phone', channel: 'sms' })).status, 200);
+  const phoneCode = readLastOtp(phoneE164, 'sms');
+  const vPhone = await client('POST', '/api/auth/otp/verify', { verificationToken: vToken, targetType: 'phone', code: phoneCode });
+  assert.equal(vPhone.status, 200);
+  assert.equal(vPhone.data.activated, true);
+  const loginRes = await client('POST', '/api/auth/login', { username, password, portalRole: 'patient' });
+  assert.equal(loginRes.status, 200);
+  return loginRes;
+}
 
 async function waitForServer() {
   for (let i = 0; i < 60; i++) {
@@ -100,12 +140,34 @@ try {
   assert.equal(r.status, 200);
   assert.equal(r.data.user.mustChangePassword, false);
 
-  // Admin creates Healer A & Healer B
-  r = await admin('POST', '/api/admin/healers', { username: 'healerA', password: 'TempA#1', displayName: 'Dr. Healer Alpha' });
+  // Admin creates Healer A & Healer B (mandatory Email + Phone OTP verification)
+  r = await admin('POST', '/api/admin/healers', {
+    username: 'healerA',
+    password: 'TempA#1',
+    displayName: 'Dr. Healer Alpha',
+    googleEmail: 'healera.e2e@gmail.com',
+    phone: '9876540001',
+    countryCode: '+91',
+  });
   assert.equal(r.status, 201);
-  r = await admin('POST', '/api/admin/healers', { username: 'healerB', password: 'TempB#1', displayName: 'Dr. Healer Beta' });
+  const healerAToken = r.data.verificationToken;
+  r = await admin('POST', '/api/admin/healers', {
+    username: 'healerB',
+    password: 'TempB#1',
+    displayName: 'Dr. Healer Beta',
+    googleEmail: 'healerb.e2e@gmail.com',
+    phone: '9876540002',
+    countryCode: '+91',
+  });
   assert.equal(r.status, 201);
   const healerBId = r.data.healer.id;
+  const healerBToken = r.data.verificationToken;
+
+  // Unverified healer login must be rejected before OTP verification
+  const unverifiedHealer = makeClient();
+  assert.equal((await unverifiedHealer('POST', '/api/auth/login', { username: 'healerA', password: 'TempA#1', portalRole: 'healer' })).status, 403);
+  await verifyHealerOtp(unverifiedHealer, healerAToken, 'healera.e2e@gmail.com', '+919876540001');
+  await verifyHealerOtp(unverifiedHealer, healerBToken, 'healerb.e2e@gmail.com', '+919876540002');
 
   // Admin creates own patient
   r = await admin('POST', '/api/records', { record: blankRecord('rec_admin_1', 'Admin Patient 1') });
@@ -167,8 +229,19 @@ try {
   // Password = name rejected
   assert.equal((await anon('POST', '/api/invitations/activate', { patientName: 'Patient Alpha', code, username: 'patient_alpha', password: 'Patient Alpha' })).status, 400);
   // Activate properly
-  const actRes = await anon('POST', '/api/invitations/activate', { patientName: 'Patient Alpha', code, username: 'patient_alpha', password: 'PatientPass#1' });
+  const actRes = await anon('POST', '/api/invitations/activate', {
+    patientName: 'Patient Alpha',
+    code,
+    username: 'patient_alpha',
+    password: 'PatientPass#1',
+    phone: '9876540011',
+    countryCode: '+91',
+  });
   assert.equal(actRes.status, 201);
+  assert.equal(actRes.data.verificationRequired, true);
+  // Pre-OTP login must fail
+  assert.equal((await anon('POST', '/api/auth/login', { username: 'patient_alpha', password: 'PatientPass#1', portalRole: 'patient' })).status, 403);
+  await verifyPatientOtpAndLogin(anon, actRes.data.verificationToken, '+919876540011', 'patient_alpha', 'PatientPass#1');
   // Reuse rejected
   assert.equal((await makeClient()('POST', '/api/invitations/verify', { patientName: 'Patient Alpha', code })).status, 410);
   console.log('4. Invitation code verification, activation, and single-use rejection: PASS');
@@ -262,9 +335,16 @@ try {
   assert.equal(adminInv.status, 201);
   const adminPt = makeClient();
   const adminPtAct = await adminPt('POST', '/api/invitations/activate', {
-    patientName: 'Admin Patient 1', code: adminInv.data.invitation.code, username: 'patient_admin1', password: 'AdminPtPass#1',
+    patientName: 'Admin Patient 1',
+    code: adminInv.data.invitation.code,
+    username: 'patient_admin1',
+    password: 'AdminPtPass#1',
+    phone: '9876540012',
+    countryCode: '+91',
   });
   assert.equal(adminPtAct.status, 201);
+  assert.equal(adminPtAct.data.verificationRequired, true);
+  await verifyPatientOtpAndLogin(adminPt, adminPtAct.data.verificationToken, '+919876540012', 'patient_admin1', 'AdminPtPass#1');
   const adminPtSelf = await adminPt('GET', '/api/patient/record');
   assert.equal(adminPtSelf.status, 200);
   assert.equal(adminPtSelf.data.meta.id, 'rec_admin_1');
