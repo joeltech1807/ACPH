@@ -55,7 +55,6 @@ import { EnhanceTextModal, type EnhanceFieldContext } from './EnhanceTextModal';
 import {
   PAGE1,
   PAGE6,
-  PROTOCOL_TABLE,
   QUAL_FEEDBACK_BOXES,
 } from '../export/pdfFieldMap';
 
@@ -146,15 +145,6 @@ function fieldContext(target: Target): FieldContext {
     const s = PAGE1.medicalCondition;
     return { key: 'medical_condition', label: 'Medical Condition / Diagnosis', ...computePdfBoxFit(s.maxWidth, s.maxHeight ?? 120, s.minFontSize ?? 4.5) };
   }
-  if (/^symptom[1-4]$/.test(id)) {
-    const n = id.slice(-1);
-    const s = PAGE1[`symptom${n}`];
-    return { key: `symptom_${n}`, label: `Symptom ${n}`, ...computePdfBoxFit(s.maxWidth, s.maxHeight ?? 21, s.minFontSize ?? 5.0) };
-  }
-  if (id === 'healing-details') {
-    const s = PAGE1.healingDetails;
-    return { key: 'healing_details', label: 'Healing Details / Protocol', ...computePdfBoxFit(s.maxWidth, s.maxHeight ?? 104, s.minFontSize ?? 4.5) };
-  }
   if (id === 'healers-additional-comments') {
     const s = PAGE6.additionalComments;
     return { key: 'additional_comments', label: "Healer's Additional Comments", ...computePdfBoxFit(s.maxWidth, s.maxHeight ?? 622, s.minFontSize ?? 4.5) };
@@ -170,11 +160,6 @@ function fieldContext(target: Target): FieldContext {
       };
     }
   }
-  const label = (target.getAttribute('aria-label') ?? target.labels?.[0]?.textContent ?? '').toLowerCase();
-  const protoFit = computePdfBoxFit(PROTOCOL_TABLE.colWidth, PROTOCOL_TABLE.maxHeight, 4.0);
-  if (/chakras \/ organs \/ affected parts/.test(label)) return { key: 'protocol_reason', label: 'Protocol: affected chakra / organ and reason', ...protoFit };
-  if (/cleansing colors/.test(label)) return { key: 'protocol_cleansing', label: 'Protocol: cleansing colors and properties', ...protoFit };
-  if (/energising colors/.test(label)) return { key: 'protocol_energising', label: 'Protocol: energising colors and properties', ...protoFit };
   return null;
 }
 
@@ -371,7 +356,7 @@ export function FloatingTextToolbar() {
         return;
       }
       const type = el instanceof HTMLInputElement ? el.type : 'textarea';
-      if (el.disabled || el.readOnly || !['text', 'search', 'email', 'url', 'tel', 'textarea'].includes(type)) {
+      if (el.disabled || el.readOnly || !['text', 'search', 'email', 'url', 'tel', 'textarea'].includes(type) || !fieldContext(el)) {
         restoreTargetSpacing();
         targetRef.current = null; setTarget(null); setEnhanceOpen(false);
         return;
