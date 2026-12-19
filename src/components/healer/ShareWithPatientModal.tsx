@@ -266,15 +266,6 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
                     }`}>
                       {existingAccount.phoneVerified ? 'Phone: Verified' : 'Phone: Pending OTP'}
                     </span>
-                    {existingAccount.googleEmail ? (
-                      <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-                        existingAccount.googleLinked
-                          ? 'border-sky-200 bg-sky-50 text-sky-800'
-                          : 'border-amber-200 bg-amber-50 text-amber-800'
-                      }`}>
-                        {existingAccount.googleLinked ? 'Google: Linked' : 'Google: Pending Sign-In'}
-                      </span>
-                    ) : null}
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#5C5343]">

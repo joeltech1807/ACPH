@@ -173,18 +173,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  const handleReauthoriseHealerGoogle = async (h: HealerSummary) => {
-    if (!window.confirm(`Require "${h.displayName}" to re-verify their Google account (${h.googleEmail}) on next sign-in?`)) return;
-    setError(''); setNotice('');
-    try {
-      const { healer } = await adminApi.reauthoriseHealerGoogle(h.id);
-      setHealers((prev) => prev.map((x) => (x.id === h.id ? healer : x)));
-      setNotice(`Google link reset for "${healer.displayName}". They must sign in with ${healer.googleEmail} to re-link.`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to reset Google link.');
-    }
-  };
-
   const handleRevokeHealerGoogle = async (h: HealerSummary) => {
     if (!window.confirm(`Revoke access and sign out all active sessions for "${h.displayName}"?`)) return;
     setError(''); setNotice('');
@@ -568,13 +556,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${h.phoneVerified ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-amber-50 border-amber-200 text-amber-800'}`}>
                               Phone: {h.phoneVerified ? 'Verified' : 'Pending'}
                             </span>
-                            {h.googleEmail ? (
-                              h.googleLinked ? (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 border border-sky-200 px-2 py-0.5 text-[10px] font-semibold text-sky-800">Google: Linked</span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-semibold text-amber-800">Google: Pending Activation</span>
-                              )
-                            ) : null}
                           </div>
                           <p className="text-xs text-[#786E5C] mt-0.5">
                             Google: <strong className="text-[#4A4335]">{h.googleEmail || 'Not assigned'}</strong> · {h.phone || 'No phone'} · <strong className="text-[#4A4335]">{h.patientCount}</strong> private patient record(s)
@@ -650,15 +631,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           >
                             Edit / Reset PW
                           </button>
-                          {h.googleEmail && (
-                            <button
-                              type="button"
-                              onClick={() => void handleReauthoriseHealerGoogle(h)}
-                              className="acph-btn rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-900 hover:bg-sky-100"
-                            >
-                              Reauthorise Google
-                            </button>
-                          )}
                           <button
                             type="button"
                             onClick={() => void toggleHealerActive(h)}

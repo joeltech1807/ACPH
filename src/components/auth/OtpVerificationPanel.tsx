@@ -115,7 +115,7 @@ export const OtpVerificationPanel: React.FC<OtpVerificationPanelProps> = ({
       </div>
 
       {/* Activation Progress Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+      <div className={`grid grid-cols-1 ${isHealer ? 'sm:grid-cols-2' : ''} gap-2 text-xs`}>
         {isHealer && (
           <div className="rounded-xl border border-[#E5DCC8] bg-[#FAF6EC] px-3 py-2 flex items-center justify-between">
             <span className="font-semibold text-[#5E5544]">Email:</span>
@@ -128,12 +128,6 @@ export const OtpVerificationPanel: React.FC<OtpVerificationPanelProps> = ({
           <span className="font-semibold text-[#5E5544]">Phone:</span>
           <span className={`font-bold ${state.phoneVerified ? 'text-emerald-700' : 'text-amber-700'}`}>
             {state.phoneVerified ? 'Verified' : 'Pending'}
-          </span>
-        </div>
-        <div className={`rounded-xl border border-[#E5DCC8] bg-[#FAF6EC] px-3 py-2 flex items-center justify-between ${!isHealer ? 'sm:col-span-2' : ''}`}>
-          <span className="font-semibold text-[#5E5544]">Account:</span>
-          <span className={`font-bold ${isActivated ? 'text-emerald-700' : 'text-amber-700'}`}>
-            {isActivated ? 'Active' : 'Awaiting Verification'}
           </span>
         </div>
       </div>
