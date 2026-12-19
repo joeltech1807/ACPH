@@ -123,10 +123,11 @@ CREATE TABLE IF NOT EXISTS google_identities (
 CREATE TABLE IF NOT EXISTS otp_challenges (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  purpose TEXT NOT NULL CHECK (purpose IN ('healer_email', 'healer_phone', 'patient_phone')),
+  purpose TEXT NOT NULL CHECK (purpose IN ('healer_email', 'healer_phone', 'patient_phone', 'patient_login')),
   channel TEXT NOT NULL CHECK (channel IN ('email', 'sms', 'whatsapp')),
   target_norm TEXT NOT NULL,
   code_hash TEXT NOT NULL,
+  manual_payload_enc TEXT,
   expires_at TEXT NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0,
   max_attempts INTEGER NOT NULL DEFAULT 5,

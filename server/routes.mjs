@@ -581,8 +581,10 @@ export function createApiHandler(db, options = {}) {
 
         if (!identity) {
           await logAudit(null, { id: null, role: portalRole }, 'auth.google_rejected', `unauthorised=${verified.emailNorm}`);
-          if (portalRole === 'healer') {
-            return sendJson(res, 403, { error: 'This Google account has not been authorised by ACPH.' });
+          if (portalRole === 'patient') {
+            return sendJson(res, 403, {
+              error: 'This Google account is not authorised for this patient record. Please use your registered Google account or contact your healer.',
+            });
           }
           return sendJson(res, 403, { error: 'This Google account has not been authorised by ACPH.' });
         }
@@ -776,28 +778,45 @@ export function createApiHandler(db, options = {}) {
           );
         });
 
+        let deliveryMode = 'automated';
         try {
           if (targetType === 'email') {
             await deliverEmailOtp({ to: targetNorm, code, displayName: u.display_name, customSender: options.otpSender });
           } else {
-            await deliverPhoneOtp({ toE164: targetNorm, channel, code, customSender: options.otpSender });
+            const pStatus = getOtpProviderStatus();
+            const hasAutoPhone =
+              typeof options.otpSender === 'function' ||
+              pStatus.testMode ||
+              (channel === 'sms' ? pStatus.smsConfigured : pStatus.whatsappConfigured);
+            if (hasAutoPhone) {
+              await deliverPhoneOtp({ toE164: targetNorm, channel, code, customSender: options.otpSender });
+            } else if (role === 'patient' && channel === 'whatsapp') {
+              // Zero-cost manual WhatsApp Click-to-Chat delivery: store encrypted OTP for owner to send manually
+              await db.run('UPDATE otp_challenges SET manual_payload_enc = ? WHERE id = ?', encryptCredential(code), challengeId);
+              deliveryMode = 'manual_whatsapp';
+            } else {
+              await deliverPhoneOtp({ toE164: targetNorm, channel, code, customSender: options.otpSender });
+            }
           }
         } catch (err) {
           await db.run('UPDATE otp_challenges SET invalidated_at = ? WHERE id = ?', new Date().toISOString(), challengeId);
           throw err;
         }
 
-        await logAudit(null, { id: userId, role }, 'otp.sent', `purpose=${purpose},channel=${channel}`);
+        await logAudit(null, { id: userId, role }, 'otp.sent', `purpose=${purpose},channel=${channel},mode=${deliveryMode}`);
         return sendJson(res, 200, {
           ok: true,
           channel,
+          deliveryMode,
           targetMasked,
           expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
           cooldownSeconds: Math.floor(OTP_RESEND_COOLDOWN_MS / 1000),
           message:
-            targetType === 'email'
-              ? 'An email verification code has been sent to your registered email address.'
-              : `A verification code has been sent via ${channel === 'whatsapp' ? 'WhatsApp' : 'SMS'} to your registered phone number.`,
+            deliveryMode === 'manual_whatsapp'
+              ? 'Pending verification code created for manual WhatsApp delivery. Ask your assigned healer or Admin to send the code via WhatsApp.'
+              : targetType === 'email'
+                ? 'An email verification code has been sent to your registered email address.'
+                : `A verification code has been sent via ${channel === 'whatsapp' ? 'WhatsApp' : 'SMS'} to your registered phone number.`,
         });
       }
 
@@ -916,6 +935,182 @@ export function createApiHandler(db, options = {}) {
                 ? 'Your phone number has been successfully verified.'
                 : 'Email verified successfully. Please complete phone verification to activate your account.',
         });
+      }
+
+      // ── Patient Phone Number Login (Option B: Registered Phone + OTP) ────
+      if (path === '/api/auth/patient/phone/start' && method === 'POST') {
+        if (!checkRateLimit(`pt-phone-ip:${ip}`, 25, 10 * 60 * 1000)) {
+          return sendJson(res, 429, { error: 'Too many login attempts. Please wait and try again.' });
+        }
+        const body = await readJson(req, 16 * 1024);
+        const rawPhone = String(body.phone ?? '').trim();
+        const rawCountryCode = String(body.countryCode ?? '+91').trim() || '+91';
+        const phoneNorm = normalizePhoneE164(rawPhone, rawCountryCode);
+        const requestedChannel = String(body.channel ?? 'whatsapp').trim().toLowerCase() === 'sms' ? 'sms' : 'whatsapp';
+
+        if (!checkRateLimit(`pt-phone-num:${phoneNorm.e164}`, 8, 15 * 60 * 1000)) {
+          return sendJson(res, 429, { error: 'Too many OTP requests for this number. Please wait 15 minutes and try again.' });
+        }
+
+        const user = await db.get("SELECT * FROM users WHERE phone_e164 = ? AND role = 'patient'", phoneNorm.e164);
+        if (!user) {
+          return sendJson(res, 404, {
+            error: 'This phone number is not registered for Patient Login. Please contact your healer.',
+          });
+        }
+
+        const gate = await checkUserVerificationGate(user);
+        if (gate) {
+          return sendJson(res, gate.status, gate.body);
+        }
+
+        const latest = await db.get(
+          "SELECT id, created_at, locked_until FROM otp_challenges WHERE user_id = ? AND purpose = 'patient_login' ORDER BY created_at DESC LIMIT 1",
+          user.id,
+        );
+        const nowMs = Date.now();
+        if (latest?.locked_until && new Date(latest.locked_until).getTime() > nowMs) {
+          return sendJson(res, 429, { error: 'Too many failed attempts. Please wait 15 minutes and try again.' });
+        }
+        if (latest?.created_at && nowMs - new Date(latest.created_at).getTime() < OTP_RESEND_COOLDOWN_MS) {
+          const waitSec = Math.ceil((OTP_RESEND_COOLDOWN_MS - (nowMs - new Date(latest.created_at).getTime())) / 1000);
+          return sendJson(res, 429, {
+            error: `Please wait ${waitSec} seconds before requesting another login code.`,
+            retryAfterSeconds: waitSec,
+          });
+        }
+
+        const challengeId = `otp_${randomUUID()}`;
+        const code = generateSixDigitOtp();
+        const codeHash = hashOtpCode(challengeId, code);
+        const now = new Date(nowMs).toISOString();
+        const expiresAt = new Date(nowMs + OTP_TTL_MS).toISOString();
+
+        const pStatus = getOtpProviderStatus();
+        const hasAutoPhone =
+          typeof options.otpSender === 'function' ||
+          pStatus.testMode ||
+          (requestedChannel === 'sms' ? pStatus.smsConfigured : pStatus.whatsappConfigured);
+
+        const deliveryMode = hasAutoPhone ? 'automated' : 'manual_whatsapp';
+        const manualEnc = deliveryMode === 'manual_whatsapp' ? encryptCredential(code) : null;
+
+        await db.transaction(async (tx) => {
+          await tx.run(
+            "UPDATE otp_challenges SET invalidated_at = ?, manual_payload_enc = NULL WHERE user_id = ? AND purpose = 'patient_login' AND consumed_at IS NULL AND invalidated_at IS NULL",
+            now,
+            user.id,
+          );
+          await tx.run(
+            `INSERT INTO otp_challenges (id, user_id, purpose, channel, target_norm, code_hash, manual_payload_enc, expires_at, attempts, max_attempts, created_at)
+             VALUES (?, ?, 'patient_login', ?, ?, ?, ?, ?, 0, ?, ?)`,
+            challengeId,
+            user.id,
+            deliveryMode === 'manual_whatsapp' ? 'whatsapp' : requestedChannel,
+            phoneNorm.e164,
+            codeHash,
+            manualEnc,
+            expiresAt,
+            OTP_MAX_ATTEMPTS,
+            now,
+          );
+        });
+
+        if (hasAutoPhone) {
+          try {
+            await deliverPhoneOtp({ toE164: phoneNorm.e164, channel: requestedChannel, code, customSender: options.otpSender });
+          } catch (err) {
+            await db.run('UPDATE otp_challenges SET invalidated_at = ? WHERE id = ?', new Date().toISOString(), challengeId);
+            throw err;
+          }
+        }
+
+        await logAudit(null, { id: user.id, role: 'patient' }, 'otp.patient_login_sent', `mode=${deliveryMode}`);
+        return sendJson(res, 200, {
+          ok: true,
+          challengeToken: signVerificationToken(user.id, 'patient_login'),
+          phoneMasked: phoneNorm.masked,
+          deliveryMode,
+          expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
+          cooldownSeconds: Math.floor(OTP_RESEND_COOLDOWN_MS / 1000),
+          message:
+            deliveryMode === 'manual_whatsapp'
+              ? 'Login code generated. Your assigned healer or Admin can send it manually via WhatsApp Click-to-Chat (zero-cost manual delivery).'
+              : `A login verification code has been sent via ${requestedChannel === 'sms' ? 'SMS' : 'WhatsApp'} to ${phoneNorm.masked}.`,
+        });
+      }
+
+      if (path === '/api/auth/patient/phone/verify' && method === 'POST') {
+        if (!checkRateLimit(`pt-phone-verify:${ip}`, 40, 10 * 60 * 1000)) {
+          return sendJson(res, 429, { error: 'Too many verification attempts. Please wait and try again.' });
+        }
+        const body = await readJson(req, 16 * 1024);
+        const { userId, role } = verifyVerificationToken(body.challengeToken);
+        if (role !== 'patient_login') {
+          return sendJson(res, 401, { error: 'Invalid patient login challenge token.' });
+        }
+        const code = String(body.code ?? '').trim();
+        if (!/^\d{6}$/.test(code)) {
+          return sendJson(res, 400, { error: 'Please enter the 6-digit login code.' });
+        }
+
+        const result = await db.transaction(async (tx) => {
+          const u = await tx.get("SELECT * FROM users WHERE id = ? AND role = 'patient'", userId);
+          if (!u) throw new HttpError(404, 'Patient account not found.');
+          const ch = await tx.get(
+            `SELECT * FROM otp_challenges
+             WHERE user_id = ? AND purpose = 'patient_login' AND consumed_at IS NULL AND invalidated_at IS NULL
+             ORDER BY created_at DESC LIMIT 1`,
+            userId,
+          );
+          if (!ch) throw new HttpError(400, 'No active login code found. Please request a new code.', 'OTP_NOT_FOUND');
+          const nowMs = Date.now();
+          const now = new Date(nowMs).toISOString();
+          if (ch.locked_until && new Date(ch.locked_until).getTime() > nowMs) {
+            throw new HttpError(429, 'Too many incorrect attempts. Please wait 15 minutes and try again.', 'OTP_LOCKED');
+          }
+          if (new Date(ch.expires_at).getTime() <= nowMs) {
+            throw new HttpError(400, 'This login code has expired. Please request a new code.', 'OTP_EXPIRED');
+          }
+          if (Number(ch.attempts) >= Number(ch.max_attempts)) {
+            throw new HttpError(429, 'Maximum verification attempts exceeded. Please request a new code.', 'OTP_MAX_ATTEMPTS');
+          }
+          const valid = verifyOtpHash(ch.id, code, ch.code_hash);
+          if (!valid) {
+            const nextAttempts = Number(ch.attempts) + 1;
+            const lockedUntil = nextAttempts >= Number(ch.max_attempts) ? new Date(nowMs + OTP_LOCKOUT_MS).toISOString() : null;
+            await tx.run('UPDATE otp_challenges SET attempts = ?, locked_until = ? WHERE id = ?', nextAttempts, lockedUntil, ch.id);
+            return { ok: false, attemptsLeft: Math.max(0, Number(ch.max_attempts) - nextAttempts), locked: Boolean(lockedUntil) };
+          }
+          await tx.run(
+            'UPDATE otp_challenges SET consumed_at = ?, manual_payload_enc = NULL WHERE id = ? AND consumed_at IS NULL AND invalidated_at IS NULL',
+            now,
+            ch.id,
+          );
+          const check = await tx.get('SELECT consumed_at FROM otp_challenges WHERE id = ?', ch.id);
+          if (!check || check.consumed_at !== now) {
+            throw new HttpError(409, 'This login code has already been used.', 'OTP_ALREADY_USED');
+          }
+          await tx.run('UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?', now, now, userId);
+          return { ok: true, user: await tx.get('SELECT * FROM users WHERE id = ?', userId) };
+        });
+
+        if (!result.ok) {
+          await logAudit(null, { id: userId, role: 'patient' }, 'otp.patient_login_failed');
+          return sendJson(res, result.locked ? 429 : 400, {
+            error: result.locked
+              ? 'Too many incorrect attempts. Please wait 15 minutes before requesting a new code.'
+              : `Incorrect login code. ${result.attemptsLeft} attempt(s) remaining.`,
+          });
+        }
+
+        const gate = await checkUserVerificationGate(result.user);
+        if (gate) return sendJson(res, gate.status, gate.body);
+
+        const rec = await db.get('SELECT id FROM patient_records WHERE patient_user_id = ? LIMIT 1', userId);
+        const cookies = await createSession(userId, req, 'patient');
+        await logAudit(rec?.id ?? null, result.user, 'auth.patient_phone_login');
+        return sendJson(res, 200, { user: publicUser(result.user) }, { 'set-cookie': cookies });
       }
 
       if (path === '/api/auth/logout-all' && method === 'POST') {
@@ -1728,6 +1923,46 @@ export function createApiHandler(db, options = {}) {
       }
 
       // ── Record Owner: Patient Account Credentials, Phone & Google Email (STRICT OWNER ONLY) ──
+      const ptManualOtpMatch = path.match(/^\/api\/records\/([^/]+)\/patient-manual-otp$/);
+      if (ptManualOtpMatch && method === 'GET') {
+        const recordId = decodeURIComponent(ptManualOtpMatch[1]);
+        const user = await requireAuth(req, res);
+        if (!user) return;
+        const row = await db.get('SELECT * FROM patient_records WHERE id = ?', recordId);
+        if (!row || !canOwnRecord(row, user) || !row.patient_user_id) {
+          return sendJson(res, 404, { error: 'Linked patient account not found.' });
+        }
+        const pu = await db.get('SELECT id, display_name, phone_e164 FROM users WHERE id = ?', row.patient_user_id);
+        if (!pu) return sendJson(res, 404, { error: 'Linked patient account not found.' });
+        const now = new Date().toISOString();
+        const ch = await db.get(
+          `SELECT id, purpose, expires_at, manual_payload_enc
+           FROM otp_challenges
+           WHERE user_id = ? AND purpose IN ('patient_phone', 'patient_login')
+             AND consumed_at IS NULL AND invalidated_at IS NULL AND expires_at > ? AND manual_payload_enc IS NOT NULL
+           ORDER BY created_at DESC LIMIT 1`,
+          pu.id,
+          now,
+        );
+        if (!ch) {
+          return sendJson(res, 200, { pending: false });
+        }
+        const code = decryptCredential(ch.manual_payload_enc);
+        if (!code) {
+          return sendJson(res, 200, { pending: false });
+        }
+        const digits = String(pu.phone_e164 ?? '').replace(/\D/g, '');
+        const text = `Hello ${pu.display_name || 'Patient'}, your ACPH ${ch.purpose === 'patient_login' ? 'login' : 'phone verification'} OTP is ${code}. It is valid for 5 minutes. Do not share this code.`;
+        const whatsappUrl = digits ? `https://wa.me/${digits}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`;
+        return sendJson(res, 200, {
+          pending: true,
+          purpose: ch.purpose,
+          expiresAt: ch.expires_at,
+          phoneMasked: maskPhone(pu.phone_e164),
+          whatsappUrl,
+        });
+      }
+
       const ptVerifyTokenMatch = path.match(/^\/api\/records\/([^/]+)\/patient-verification-token$/);
       if (ptVerifyTokenMatch && method === 'POST') {
         const recordId = decodeURIComponent(ptVerifyTokenMatch[1]);

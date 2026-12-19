@@ -237,6 +237,10 @@ export async function openStore(dbPath = process.env.ACPH_DB_PATH || join(rootDi
   if (!cols.some((c) => c.name === 'account_status')) {
     db.exec("ALTER TABLE users ADD COLUMN account_status TEXT NOT NULL DEFAULT 'PENDING_VERIFICATION';");
   }
+  const otpCols = db.prepare('PRAGMA table_info(otp_challenges)').all();
+  if (!otpCols.some((c) => c.name === 'manual_payload_enc')) {
+    db.exec('ALTER TABLE otp_challenges ADD COLUMN manual_payload_enc TEXT;');
+  }
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL;');
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_email_norm ON users(google_email_norm) WHERE google_email_norm IS NOT NULL AND google_email_norm != '';");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone_e164 ON users(phone_e164) WHERE phone_e164 IS NOT NULL AND phone_e164 != '';");

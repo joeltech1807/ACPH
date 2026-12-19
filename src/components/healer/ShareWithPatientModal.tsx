@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Check, Copy, Eye, EyeOff, History, KeyRound, Link2, MessageCircle, ShieldCheck, X } from 'lucide-react';
 import { recordsApi, type AuditLogEntry, type RecordMeta, type VerificationState } from '../../api/client';
 import { OtpVerificationPanel } from '../auth/OtpVerificationPanel';
@@ -40,6 +40,26 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
   const [showSavedPassword, setShowSavedPassword] = useState(false);
   const [showInputPassword, setShowInputPassword] = useState(false);
   const [otpVerification, setOtpVerification] = useState<{ token: string; state: VerificationState } | null>(null);
+  const [manualOtp, setManualOtp] = useState<{ pending: boolean; purpose?: string; expiresAt?: string; phoneMasked?: string; whatsappUrl?: string } | null>(null);
+
+  const loadManualOtp = async () => {
+    if (!existingAccount) {
+      setManualOtp(null);
+      return;
+    }
+    try {
+      const res = await recordsApi.getPatientManualOtp(recordId);
+      setManualOtp(res);
+    } catch {
+      setManualOtp(null);
+    }
+  };
+
+  useEffect(() => {
+    if (tab === 'credentials' && existingAccount) {
+      void loadManualOtp();
+    }
+  }, [tab, recordId, existingAccount?.id]);
 
   const inviteUrl = invite ? `${window.location.origin}/?invite=${encodeURIComponent(invite.code)}` : '';
 
@@ -257,6 +277,19 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
                     ) : null}
                   </div>
                 </div>
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#5C5343]">
+                  <span className="font-semibold">Enabled Login Methods:</span>
+                  {existingAccount.phoneVerified ? (
+                    <>
+                      {existingAccount.googleEmail && (
+                        <span className="rounded-md bg-white border border-[#E5DCC8] px-1.5 py-0.5 font-semibold text-[#181510]">Google Sign-In</span>
+                      )}
+                      <span className="rounded-md bg-white border border-[#E5DCC8] px-1.5 py-0.5 font-semibold text-[#181510]">Phone Number OTP</span>
+                    </>
+                  ) : (
+                    <span className="text-amber-800 font-semibold">Blocked until Phone OTP is verified</span>
+                  )}
+                </div>
                 {existingAccount.lastLoginAt && (
                   <p className="text-[11px] text-[#5C5343]">
                     Last login: {new Date(existingAccount.lastLoginAt).toLocaleString()}
@@ -318,6 +351,34 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
                 )}
               </div>
             )}
+            {manualOtp?.pending && manualOtp.whatsappUrl && (
+              <div className="rounded-2xl border border-emerald-300 bg-emerald-50/70 p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-emerald-900">
+                    Pending {manualOtp.purpose === 'patient_login' ? 'Patient Login' : 'Phone Verification'} OTP
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void loadManualOtp()}
+                    className="text-[11px] font-semibold text-emerald-800 hover:underline"
+                  >
+                    Refresh
+                  </button>
+                </div>
+                <p className="text-[11px] text-emerald-900 leading-relaxed">
+                  Zero-cost manual WhatsApp delivery for <strong>{manualOtp.phoneMasked}</strong>: click below to open WhatsApp Click-to-Chat and manually press Send. (Opening WhatsApp does not auto-verify; the patient must enter the code.)
+                </p>
+                <a
+                  href={manualOtp.whatsappUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="acph-btn inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-800"
+                >
+                  <MessageCircle className="h-4 w-4" />
+                  Send Patient OTP via WhatsApp (Manual)
+                </a>
+              </div>
+            )}
             {otpVerification && (
               <div className="rounded-2xl border border-[#BF9B30]/40 bg-[#FFFDF8] p-4">
                 <OtpVerificationPanel
@@ -326,6 +387,7 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
                   onActivated={() => {
                     setOtpVerification(null);
                     setNotice('Your phone number has been successfully verified.');
+                    void loadManualOtp();
                     onMetaUpdated();
                   }}
                 />

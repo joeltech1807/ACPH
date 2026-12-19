@@ -158,6 +158,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     path === '/api/auth/google' ||
     path === '/api/auth/google/config' ||
     path.startsWith('/api/auth/otp/') ||
+    path.startsWith('/api/auth/patient/phone/') ||
     path.startsWith('/api/invitations/');
   if (!isAuthBootstrap) {
     const portal = getActiveTabPortal();
@@ -240,6 +241,19 @@ export const authApi = {
     api<{ ok: boolean; activated: boolean; verification: VerificationState; message: string }>('/api/auth/otp/verify', {
       method: 'POST',
       body: JSON.stringify({ verificationToken, targetType, code }),
+    }),
+  patientPhoneStart: (phone: string, countryCode = '+91', channel: 'sms' | 'whatsapp' = 'whatsapp') =>
+    api<{ ok: boolean; challengeToken: string; phoneMasked: string; deliveryMode: string; expiresInSeconds: number; cooldownSeconds: number; message: string }>(
+      '/api/auth/patient/phone/start',
+      {
+        method: 'POST',
+        body: JSON.stringify({ phone, countryCode, channel }),
+      },
+    ),
+  patientPhoneVerify: (challengeToken: string, code: string) =>
+    api<{ user: AuthUser }>('/api/auth/patient/phone/verify', {
+      method: 'POST',
+      body: JSON.stringify({ challengeToken, code }),
     }),
 };
 
@@ -327,6 +341,10 @@ export const recordsApi = {
     api<{ verificationToken: string; verification: VerificationState }>(`/api/records/${encodeURIComponent(id)}/patient-verification-token`, {
       method: 'POST',
     }),
+  getPatientManualOtp: (id: string) =>
+    api<{ pending: boolean; purpose?: string; expiresAt?: string; phoneMasked?: string; whatsappUrl?: string }>(
+      `/api/records/${encodeURIComponent(id)}/patient-manual-otp`,
+    ),
   uploadAttachment: async (recordId: string, meta: { id: string; name: string; mimeType: string; size: number; category: 'medical_report' | 'protocol' }, file: File) => {
     const dataBase64 = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();

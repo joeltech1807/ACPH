@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { AcphLogo } from '../AcphLogo';
 import { AmbientBlobs } from '../AmbientBlobs';
 import { AmbientLotusBackdrop, LuxuryChakraMedallion } from '../Illustrations';
-import { ArrowRight, CheckCircle2, Eye, EyeOff, KeyRound, Lock, Mic, ShieldCheck, Sparkles, Stethoscope, User, UserPlus } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Eye, EyeOff, KeyRound, Lock, Mic, Phone, ShieldCheck, Sparkles, Stethoscope, User, UserPlus } from 'lucide-react';
 import { ApiError, authApi, invitationsApi, type AuthUser, type UserRole, type VerificationState } from '../../api/client';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { OtpVerificationPanel } from './OtpVerificationPanel';
@@ -43,8 +43,56 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({ initialInviteCode = ''
     notice?: string;
   } | null>(null);
 
+  // Patient Option B: Registered Phone Number + OTP Login
+  const [ptPhoneCountry, setPtPhoneCountry] = useState('+91');
+  const [ptPhoneNumber, setPtPhoneNumber] = useState('');
+  const [ptPhoneChallenge, setPtPhoneChallenge] = useState<{ token: string; phoneMasked: string; message: string } | null>(null);
+  const [ptPhoneCode, setPtPhoneCode] = useState('');
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  const handlePatientPhoneStart = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      const res = await authApi.patientPhoneStart(ptPhoneNumber.trim(), ptPhoneCountry.trim() || '+91', 'whatsapp');
+      setPtPhoneChallenge({
+        token: res.challengeToken,
+        phoneMasked: res.phoneMasked,
+        message: res.message,
+      });
+      setPtPhoneCode('');
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'VERIFICATION_REQUIRED' && err.data?.verificationToken && err.data?.verification) {
+        setPendingVerification({
+          token: err.data.verificationToken,
+          state: err.data.verification,
+          notice: err.message,
+        });
+      } else {
+        setError(err instanceof Error ? err.message : 'Could not start phone login.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePatientPhoneVerify = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ptPhoneChallenge) return;
+    setError('');
+    setBusy(true);
+    try {
+      const { user } = await authApi.patientPhoneVerify(ptPhoneChallenge.token, ptPhoneCode.trim());
+      onAuthenticated(user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Invalid login code.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -313,6 +361,11 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({ initialInviteCode = ''
                   </div>
 
                   <div className="space-y-2.5">
+                    {role === 'patient' && (
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#6E5410]">
+                        Option A — Continue with Google
+                      </div>
+                    )}
                     <GoogleSignInButton
                       portalLabel={PORTALS.find((p) => p.role === role)?.title ?? role}
                       disabled={busy}
@@ -326,6 +379,79 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({ initialInviteCode = ''
                           : 'Only Patient Google accounts pre-authorised by your Healer or Admin can sign in.'}
                     </p>
                   </div>
+
+                  {role === 'patient' && (
+                    <div className="rounded-2xl border border-[#E5DCC8] bg-[#FCF9F0] p-3.5 space-y-2.5">
+                      <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#6E5410]">
+                        <Phone className="h-3.5 w-3.5 text-[#8E6E1B]" />
+                        <span>Option B — Continue with Registered Phone Number</span>
+                      </div>
+                      {!ptPhoneChallenge ? (
+                        <form onSubmit={handlePatientPhoneStart} className="space-y-2">
+                          <div className="grid grid-cols-[5rem_1fr] gap-2">
+                            <input
+                              type="text"
+                              aria-label="Country Code"
+                              value={ptPhoneCountry}
+                              onChange={(e) => setPtPhoneCountry(e.target.value)}
+                              placeholder="+91"
+                              className="w-full rounded-xl border border-[#D3C5A6] bg-white px-2.5 py-2 text-xs text-[#181510]"
+                            />
+                            <input
+                              type="tel"
+                              required
+                              aria-label="Registered Phone Number"
+                              value={ptPhoneNumber}
+                              onChange={(e) => setPtPhoneNumber(e.target.value)}
+                              placeholder="Registered mobile number"
+                              className="w-full rounded-xl border border-[#D3C5A6] bg-white px-3 py-2 text-xs text-[#181510]"
+                            />
+                          </div>
+                          <button
+                            type="submit"
+                            disabled={busy}
+                            className="acph-btn acph-btn-secondary w-full rounded-xl px-3 py-2 text-xs font-bold disabled:opacity-50"
+                          >
+                            {busy ? 'Requesting OTP…' : 'Continue with Phone Number'}
+                          </button>
+                        </form>
+                      ) : (
+                        <form onSubmit={handlePatientPhoneVerify} className="space-y-2">
+                          <p className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-[11px] text-sky-900">
+                            {ptPhoneChallenge.message} ({ptPhoneChallenge.phoneMasked})
+                          </p>
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              pattern="\d{6}"
+                              maxLength={6}
+                              required
+                              aria-label="Patient Login OTP"
+                              value={ptPhoneCode}
+                              onChange={(e) => setPtPhoneCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                              placeholder="6-digit OTP"
+                              className="flex-1 rounded-xl border border-[#D3C5A6] bg-white px-3 py-2 font-mono text-sm tracking-widest text-[#181510]"
+                            />
+                            <button
+                              type="submit"
+                              disabled={busy || ptPhoneCode.length !== 6}
+                              className="acph-btn acph-btn-gold rounded-xl px-3.5 py-2 text-xs font-bold disabled:opacity-50"
+                            >
+                              Verify &amp; Sign In
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => { setPtPhoneChallenge(null); setPtPhoneCode(''); setError(''); }}
+                            className="text-[11px] font-semibold text-[#6E5410] hover:underline"
+                          >
+                            Use a different phone number
+                          </button>
+                        </form>
+                      )}
+                    </div>
+                  )}
 
                   <div className="relative flex items-center py-0.5">
                     <div className="flex-grow border-t border-[#E5DCC8]" />
