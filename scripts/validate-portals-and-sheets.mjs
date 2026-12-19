@@ -782,7 +782,7 @@ try {
   await page.getByText('Saved successfully.').waitFor({ timeout: 10000 });
   await page.getByRole('button', { name: /Start Feedback Assistant/i }).click();
   await fbPanel.getByText(/Assistant stopped/i).waitFor();
-  await fbPanel.getByRole('button', { name: /View Previous History/i }).click();
+  await fbPanel.getByRole('button', { name: /Sessions/i }).click();
   await fbPanel.getByText(/Conversation History \(Feedback Sheet 1\)/i).waitFor();
   await fbPanel.getByRole('button', { name: /Resume Previous Session/i }).click();
   // Enter spoken date "12th December two thousand and twenty-six" on Row 3
@@ -801,6 +801,14 @@ try {
   await fbPanel.getByRole('button', { name: /Start New Session/i }).click();
   assert.equal(await page.getByLabel('Row 2 Healing No').inputValue(), '3');
   assert.equal(await page.getByLabel('Row 3 Healing No').inputValue(), '3');
+  // Test Restore & Delete in Sessions drawer
+  await fbPanel.getByRole('button', { name: /Sessions \(2\)/i }).click();
+  await fbPanel.getByRole('button', { name: /^Restore$/i }).first().click();
+  await fbPanel.getByText(/Session restored\./i).first().waitFor();
+  await fbPanel.getByRole('button', { name: /Sessions \(2\)/i }).click();
+  await fbPanel.getByRole('button', { name: /^Delete/i }).last().click();
+  await fbPanel.getByText(/1 session stored/i).waitFor();
+  await fbPanel.getByRole('button', { name: /Sessions \(1\)/i }).click();
   // Verify DD-MM-YYYY caption is displayed in the table
   await page.getByText('12-12-2026').first().waitFor();
   // Verify patient's qualitative feedback Box 1 was NOT overwritten

@@ -492,6 +492,18 @@ export const recordsApi = {
         body: JSON.stringify({ history }),
       },
     ),
+  getScanningAssistantHistory: <T = unknown>(recordId: string, sheetId: string) =>
+    api<{ history: T | null; status?: string; updatedAt?: string }>(
+      `/api/records/${encodeURIComponent(recordId)}/scanning-assistant/${encodeURIComponent(sheetId)}`,
+    ),
+  saveScanningAssistantHistory: (recordId: string, sheetId: string, history: unknown) =>
+    api<{ ok: boolean; status: string; updatedAt: string }>(
+      `/api/records/${encodeURIComponent(recordId)}/scanning-assistant/${encodeURIComponent(sheetId)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ history }),
+      },
+    ),
 };
 
 export const invitationsApi = {

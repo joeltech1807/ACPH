@@ -17,6 +17,8 @@ import { ScanningAssistantPanel } from './ScanningAssistantPanel';
 
 interface Section2ScanningResultsProps {
   sheets: ScanningSheet[];
+  recordId?: string;
+  isPersistedOnServer?: boolean;
   onChange: (updated: ScanningSheet[]) => void;
 }
 
@@ -101,6 +103,8 @@ const ScanningCellSelect: React.FC<ScanningCellSelectProps> = ({
 
 export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = ({
   sheets,
+  recordId = '',
+  isPersistedOnServer = false,
   onChange,
 }) => {
   const isMobile = useIsMobile();
@@ -321,6 +325,8 @@ export const Section2ScanningResults: React.FC<Section2ScanningResultsProps> = (
         <ScanningAssistantPanel
           sheet={currentSheet}
           sheetLabel={`Scanning Sheet ${safeIdx + 1}${currentSheet.healingNumber ? ` (#${currentSheet.healingNumber})` : ''}`}
+          recordId={recordId}
+          isPersistedOnServer={isPersistedOnServer}
           onUpdateRow={updateRowField}
           onActiveRowChange={setActiveAssistantRowId}
           onClose={() => {

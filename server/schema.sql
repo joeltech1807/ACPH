@@ -179,3 +179,12 @@ CREATE TABLE IF NOT EXISTS patient_import_history (
 );
 
 CREATE INDEX IF NOT EXISTS idx_patient_import_history_record ON patient_import_history(record_id, created_at);
+
+CREATE TABLE IF NOT EXISTS scanning_assistant_history (
+  record_id TEXT NOT NULL REFERENCES patient_records(id) ON DELETE CASCADE,
+  sheet_id TEXT NOT NULL,
+  history_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'idle',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (record_id, sheet_id)
+);

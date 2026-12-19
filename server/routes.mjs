@@ -2531,11 +2531,14 @@ export function createApiHandler(db, options = {}) {
         }
       }
 
-      // ── Feedback Assistant Conversation History (Healer/Owner-only) ──────
-      const fbHistMatch = path.match(/^\/api\/records\/([^/]+)\/feedback-assistant\/([^/]+)$/);
-      if (fbHistMatch) {
-        const recordId = decodeURIComponent(fbHistMatch[1]);
-        const sheetId = decodeURIComponent(fbHistMatch[2]).slice(0, 120);
+      // ── Assistant Conversation History (Feedback & Scanning, Healer/Owner-only) ──
+      const assistHistMatch = path.match(/^\/api\/records\/([^/]+)\/(feedback-assistant|scanning-assistant)\/([^/]+)$/);
+      if (assistHistMatch) {
+        const recordId = decodeURIComponent(assistHistMatch[1]);
+        const tableName = assistHistMatch[2] === 'scanning-assistant'
+          ? 'scanning_assistant_history'
+          : 'feedback_assistant_history';
+        const sheetId = decodeURIComponent(assistHistMatch[3]).slice(0, 120);
         const user = await requireAuth(req, res);
         if (!user) return;
         const row = await db.get('SELECT * FROM patient_records WHERE id = ?', recordId);
@@ -2545,7 +2548,7 @@ export function createApiHandler(db, options = {}) {
         }
         if (method === 'GET') {
           const hist = await db.get(
-            'SELECT history_json, status, updated_at FROM feedback_assistant_history WHERE record_id = ? AND sheet_id = ?',
+            `SELECT history_json, status, updated_at FROM ${tableName} WHERE record_id = ? AND sheet_id = ?`,
             recordId,
             sheetId,
           );
@@ -2565,7 +2568,7 @@ export function createApiHandler(db, options = {}) {
           const now = new Date().toISOString();
           const historyJson = JSON.stringify({ ...body.history, sheetId, updatedAt: now });
           await db.run(`
-            INSERT INTO feedback_assistant_history (record_id, sheet_id, history_json, status, updated_at)
+            INSERT INTO ${tableName} (record_id, sheet_id, history_json, status, updated_at)
             VALUES (?, ?, ?, ?, ?)
             ON CONFLICT (record_id, sheet_id) DO UPDATE SET
               history_json = excluded.history_json,

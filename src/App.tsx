@@ -1179,6 +1179,8 @@ export function App() {
                 {activeSection === 2 && (
                   <Section2ScanningResults
                     sheets={activeRecord.scanningSheets}
+                    recordId={activeRecord.id}
+                    isPersistedOnServer={isPersistedOnServer}
                     onChange={(updated) =>
                       updateActiveRecord((prev) => ({ ...prev, scanningSheets: updated }))
                     }

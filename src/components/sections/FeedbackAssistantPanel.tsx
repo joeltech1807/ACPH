@@ -12,6 +12,7 @@ import {
   Send,
   SkipForward,
   Square,
+  Trash2,
   Undo2,
   Volume2,
   VolumeX,
@@ -108,12 +109,18 @@ function isValidStep(step: FeedbackStep | undefined | null, rowCount: number): s
   return false;
 }
 
-function createFreshSession(initialMessage: string, nowIso: string): FeedbackHistorySession {
+function createFreshSession(
+  initialMessage: string,
+  nowIso: string,
+  step?: FeedbackStep,
+): FeedbackHistorySession {
   return {
     sessionId: `fbs_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     startedAt: nowIso,
     updatedAt: nowIso,
-    status: 'active',
+    status: step?.kind === 'done' ? 'completed' : 'active',
+    step,
+    lastEnteredStep: null,
     messages: [{ id: 1, role: 'assistant', text: initialMessage, timestamp: nowIso }],
     events: [],
   };
@@ -127,7 +134,7 @@ function createInitialHistory(
   const initialStep = findFirstIncompleteFeedbackStep(sheet, symptoms);
   const isFresh = initialStep.kind === 'field' && initialStep.rowIdx === 0 && initialStep.fieldIdx === 0;
   const q = getFeedbackStepQuestion(sheet, initialStep, symptoms, { isFirstStart: isFresh });
-  const session = createFreshSession(q, now);
+  const session = createFreshSession(q, now, initialStep);
   return {
     sheetId: sheet.id,
     currentSessionId: session.sessionId,
@@ -394,9 +401,15 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
         const events = options.event
           ? [...sess.events, { ...options.event, timestamp: now }]
           : sess.events;
+        const nextSessionStep = options.nextStep ?? sess.step ?? prev.step;
+        const nextSessionLast = options.lastEnteredStep !== undefined
+          ? options.lastEnteredStep
+          : (sess.lastEnteredStep !== undefined ? sess.lastEnteredStep : prev.lastEnteredStep);
         return {
           ...sess,
           status: options.nextStatus ?? sess.status,
+          step: nextSessionStep,
+          lastEnteredStep: nextSessionLast,
           updatedAt: now,
           messages: [...sess.messages, ...added],
           events,
@@ -474,6 +487,85 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
     setShowHistoryDrawer(false);
   }, [appendToActiveSession, speak]);
 
+  const handleRestoreSession = useCallback((sessionId: string) => {
+    const target = historyRef.current.sessions.find((s) => s.sessionId === sessionId);
+    if (!target) return;
+    stopMicrophone();
+    cancelSpeech();
+    const now = new Date().toISOString();
+    const s = sheetRef.current;
+    const syms = symptomsRef.current;
+    const maxRows = Math.min(s.entries.length, FIXED_FEEDBACK_ROWS);
+    const restoredStep = target.step && isValidStep(target.step, maxRows)
+      ? target.step
+      : findFirstIncompleteFeedbackStep(s, syms);
+    const restoredStatus: FeedbackSessionStatus = restoredStep.kind === 'done' ? 'completed' : 'active';
+    const restoredLast = target.lastEnteredStep ?? null;
+    const q = getFeedbackStepQuestion(s, restoredStep, syms);
+    const reply = restoredStep.kind === 'done' ? q : `Session restored. ${q}`;
+    commitHistory((prev) => {
+      const prevId = prev.currentSessionId;
+      const sessions = prev.sessions.map((sess) => {
+        if (sess.sessionId === sessionId) {
+          let nextMsgId = (sess.messages[sess.messages.length - 1]?.id ?? 0) + 1;
+          return {
+            ...sess,
+            status: restoredStatus,
+            step: restoredStep,
+            lastEnteredStep: restoredLast,
+            updatedAt: now,
+            messages: [...sess.messages, { id: nextMsgId++, role: 'assistant' as const, text: reply, timestamp: now }],
+          };
+        }
+        if (sess.sessionId === prevId && sess.status === 'active') {
+          return { ...sess, status: 'paused' as const, step: prev.step, lastEnteredStep: prev.lastEnteredStep, updatedAt: now };
+        }
+        return sess;
+      });
+      return {
+        ...prev,
+        currentSessionId: sessionId,
+        step: restoredStep,
+        status: restoredStatus,
+        lastEnteredStep: restoredLast,
+        updatedAt: now,
+        sessions,
+      };
+    }, { flushNow: true });
+    speak(reply);
+    setShowHistoryDrawer(false);
+  }, [commitHistory, stopMicrophone, cancelSpeech, speak]);
+
+  const handleDeleteSession = useCallback((sessionId: string) => {
+    stopMicrophone();
+    cancelSpeech();
+    const s = sheetRef.current;
+    const syms = symptomsRef.current;
+    const maxRows = Math.min(s.entries.length, FIXED_FEEDBACK_ROWS);
+    commitHistory((prev) => {
+      const remaining = prev.sessions.filter((sess) => sess.sessionId !== sessionId);
+      if (remaining.length === 0) {
+        return createInitialHistory(s, syms);
+      }
+      if (prev.currentSessionId !== sessionId) {
+        return { ...prev, updatedAt: new Date().toISOString(), sessions: remaining };
+      }
+      const fallback = remaining[remaining.length - 1];
+      const nextStep = fallback.step && isValidStep(fallback.step, maxRows)
+        ? fallback.step
+        : findFirstIncompleteFeedbackStep(s, syms);
+      return {
+        ...prev,
+        currentSessionId: fallback.sessionId,
+        step: nextStep,
+        status: fallback.status,
+        lastEnteredStep: fallback.lastEnteredStep ?? null,
+        updatedAt: new Date().toISOString(),
+        sessions: remaining,
+      };
+    }, { flushNow: true });
+  }, [commitHistory, stopMicrophone, cancelSpeech]);
+
   const handleStartNewSession = useCallback(() => {
     stopMicrophone();
     cancelSpeech();
@@ -484,7 +576,7 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
     const startStep: FeedbackStep = firstIncomplete.kind === 'done' ? { kind: 'field', rowIdx: 0, fieldIdx: 0 } : firstIncomplete;
     const isFresh = startStep.kind === 'field' && startStep.rowIdx === 0 && startStep.fieldIdx === 0;
     const q = getFeedbackStepQuestion(s, startStep, syms, { isFirstStart: isFresh });
-    const newSess = createFreshSession(q, now);
+    const newSess = createFreshSession(q, now, startStep);
     commitHistory((prev) => ({
       ...prev,
       currentSessionId: newSess.sessionId,
@@ -898,8 +990,8 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
             }`}
           >
             <History className="h-3 w-3" />
-            View Previous History
-            {history.sessions.length > 1 ? ` (${history.sessions.length})` : ''}
+            Sessions
+            {history.sessions.length > 0 ? ` (${history.sessions.length})` : ''}
           </button>
           <button
             type="button"
@@ -1003,11 +1095,31 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
                 <span className="font-bold text-slate-800">
                   {idx === 0 ? 'Current Session' : `Previous Session ${history.sessions.length - idx}`}
                 </span>
-                <div className="flex items-center gap-2 text-slate-500">
+                <div className="flex flex-wrap items-center gap-1.5 text-slate-500">
                   <span className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold uppercase text-slate-700">
                     {sess.status}
                   </span>
                   <span>Updated {formatTimeShort(sess.updatedAt)}</span>
+                  {sess.sessionId !== currentSession?.sessionId && (
+                    <button
+                      type="button"
+                      onClick={() => handleRestoreSession(sess.sessionId)}
+                      className="inline-flex items-center gap-1 rounded border border-indigo-300 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-800 hover:bg-indigo-100"
+                    >
+                      <RotateCcw className="h-2.5 w-2.5" />
+                      Restore
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteSession(sess.sessionId)}
+                    title="Delete session"
+                    aria-label={`Delete ${idx === 0 ? 'Current Session' : `Previous Session ${history.sessions.length - idx}`}`}
+                    className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-100"
+                  >
+                    <Trash2 className="h-2.5 w-2.5" />
+                    Delete
+                  </button>
                 </div>
               </div>
 

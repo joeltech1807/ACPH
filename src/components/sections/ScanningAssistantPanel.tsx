@@ -2,17 +2,21 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   CheckCircle2,
   ChevronLeft,
+  History,
   Mic,
   MicOff,
   Pause,
   Play,
+  PlusCircle,
   RotateCcw,
   Send,
   SkipForward,
   Square,
+  Trash2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { recordsApi } from '../../api/client';
 import {
   ACTIVATION_OPTIONS,
   ENERGY_OPTIONS,
@@ -53,59 +57,147 @@ const MIC_BADGE_STYLE: Record<MicrophoneStatus, string> = {
   error: 'border-rose-300 bg-rose-50 text-rose-800',
 };
 
+type ScanningSessionStatus = 'active' | 'paused' | 'stopped' | 'completed';
+
 interface ChatMessage {
   id: number;
   role: 'assistant' | 'user' | 'warning';
   text: string;
+  timestamp?: string;
+}
+
+interface ScanningRecordedEvent {
+  timestamp: string;
+  rowLabel: string;
+  fieldLabel: string;
+  value: string;
+}
+
+interface ScanningHistorySession {
+  sessionId: string;
+  startedAt: string;
+  updatedAt: string;
+  status: ScanningSessionStatus;
+  step: ScanStep;
+  messages: ChatMessage[];
+  events: ScanningRecordedEvent[];
+}
+
+interface ScanningAssistantPersistedHistory {
+  sheetId: string;
+  currentSessionId: string | null;
+  step: ScanStep;
+  status: ScanningSessionStatus;
+  updatedAt: string;
+  sessions: ScanningHistorySession[];
 }
 
 interface ScanningAssistantPanelProps {
   sheet: ScanningSheet;
   sheetLabel: string;
+  recordId?: string;
+  isPersistedOnServer?: boolean;
   onUpdateRow: <K extends keyof ScanningRow>(rowId: string, field: K, value: ScanningRow[K]) => void;
   onActiveRowChange: (rowId: string | null) => void;
   onClose: () => void;
 }
 
-interface PersistedState {
-  step: ScanStep;
-  paused: boolean;
+function storageKey(recordId: string, sheetId: string) {
+  return `acph_scan_hist_${recordId || 'local'}_${sheetId}`;
 }
 
-function storageKey(sheetId: string) {
-  return `acph_scan_pos_${sheetId}`;
+function isValidScanStep(s: ScanStep | undefined, rowCount: number): s is ScanStep {
+  if (!s || typeof s !== 'object') return false;
+  if (s.kind === 'done') return true;
+  if (s.kind === 'field') {
+    return s.rowIdx >= 0 && s.rowIdx < rowCount && s.fieldIdx >= 0 && s.fieldIdx < SCAN_FIELDS.length;
+  }
+  if (s.kind === 'organ_prompt' || s.kind === 'organ_name') {
+    return s.organIdx === 0 || s.organIdx === 1;
+  }
+  return false;
 }
 
-function loadPersistedStep(sheet: ScanningSheet): PersistedState | null {
+function loadLocalHistory(recordId: string, sheet: ScanningSheet): ScanningAssistantPersistedHistory | null {
   try {
-    const raw = window.localStorage.getItem(storageKey(sheet.id));
+    const raw = window.localStorage.getItem(storageKey(recordId, sheet.id));
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as PersistedState;
-    if (!parsed || typeof parsed !== 'object' || !parsed.step) return null;
-    const s = parsed.step;
-    if (s.kind === 'field' && (s.rowIdx < 0 || s.rowIdx >= sheet.rows.length || s.fieldIdx < 0 || s.fieldIdx >= SCAN_FIELDS.length)) {
-      return null;
-    }
-    if ((s.kind === 'organ_prompt' || s.kind === 'organ_name') && s.organIdx !== 0 && s.organIdx !== 1) {
-      return null;
-    }
-    return { step: s, paused: Boolean(parsed.paused) };
+    const parsed = JSON.parse(raw) as ScanningAssistantPersistedHistory;
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.sessions)) return null;
+    if (!isValidScanStep(parsed.step, sheet.rows.length)) return null;
+    return parsed;
   } catch {
     return null;
   }
 }
 
-function savePersistedStep(sheetId: string, state: PersistedState) {
+function saveLocalHistory(recordId: string, sheetId: string, data: ScanningAssistantPersistedHistory) {
   try {
-    window.localStorage.setItem(storageKey(sheetId), JSON.stringify(state));
+    window.localStorage.setItem(storageKey(recordId, sheetId), JSON.stringify(data));
   } catch {
     // Ignore quota/storage errors
   }
 }
 
-export function hasSavedScanningPosition(sheetId: string): boolean {
+function createFreshSession(initialMessage: string, nowIso: string, step: ScanStep): ScanningHistorySession {
+  return {
+    sessionId: `scs_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    startedAt: nowIso,
+    updatedAt: nowIso,
+    status: step.kind === 'done' ? 'completed' : 'active',
+    step,
+    messages: [{ id: 1, role: 'assistant', text: initialMessage, timestamp: nowIso }],
+    events: [],
+  };
+}
+
+function createInitialHistory(sheet: ScanningSheet): ScanningAssistantPersistedHistory {
+  const now = new Date().toISOString();
+  const initialStep = findFirstIncompleteStep(sheet);
+  const isFresh = initialStep.kind === 'field' && initialStep.rowIdx === 0 && initialStep.fieldIdx === 0;
+  const q = getStepQuestion(sheet, initialStep, { isFirstStart: isFresh });
+  const session = createFreshSession(q, now, initialStep);
+  return {
+    sheetId: sheet.id,
+    currentSessionId: session.sessionId,
+    step: initialStep,
+    status: initialStep.kind === 'done' ? 'completed' : 'active',
+    updatedAt: now,
+    sessions: [session],
+  };
+}
+
+function capHistory(h: ScanningAssistantPersistedHistory): ScanningAssistantPersistedHistory {
+  const sessions = h.sessions.slice(-25).map((s) => ({
+    ...s,
+    messages: s.messages.slice(-200),
+    events: s.events.slice(-200),
+  }));
+  return { ...h, sessions };
+}
+
+function formatTimeShort(iso?: string): string {
+  if (!iso) return '';
   try {
-    return Boolean(window.localStorage.getItem(storageKey(sheetId)));
+    const d = new Date(iso);
+    if (Number.isNaN(d.valueOf())) return iso;
+    return d.toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return iso;
+  }
+}
+
+export function hasSavedScanningPosition(sheetId: string, recordId = ''): boolean {
+  try {
+    return Boolean(
+      window.localStorage.getItem(storageKey(recordId, sheetId)) ||
+      window.localStorage.getItem(`acph_scan_pos_${sheetId}`),
+    );
   } catch {
     return false;
   }
@@ -114,33 +206,53 @@ export function hasSavedScanningPosition(sheetId: string): boolean {
 export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
   sheet,
   sheetLabel,
+  recordId = '',
+  isPersistedOnServer = false,
   onUpdateRow,
   onActiveRowChange,
   onClose,
 }) => {
-  const msgIdRef = useRef(1);
-  const nextId = () => msgIdRef.current++;
   const processingLockRef = useRef(false);
   const messagesBoxRef = useRef<HTMLDivElement | null>(null);
   const sheetRef = useRef(sheet);
   sheetRef.current = sheet;
+  const recordIdRef = useRef(recordId);
+  recordIdRef.current = recordId;
+  const persistedRef = useRef(isPersistedOnServer);
+  persistedRef.current = isPersistedOnServer;
   const handleSubmitRef = useRef<(text: string) => void>(() => {});
+  const saveTimerRef = useRef<number | null>(null);
+  const dirtyHistoryRef = useRef(false);
 
-  const [step, setStep] = useState<ScanStep>(() => {
-    const saved = loadPersistedStep(sheet);
-    return saved?.step ?? findFirstIncompleteStep(sheet);
+  const [history, setHistory] = useState<ScanningAssistantPersistedHistory>(() => {
+    const local = loadLocalHistory(recordId, sheet);
+    if (local && local.sessions.length > 0) return local;
+    return createInitialHistory(sheet);
   });
-  const stepRef = useRef<ScanStep>(step);
-  stepRef.current = step;
-  const [paused, setPaused] = useState<boolean>(() => Boolean(loadPersistedStep(sheet)?.paused));
+  const historyRef = useRef(history);
+  historyRef.current = history;
+
+  const [showHistoryDrawer, setShowHistoryDrawer] = useState(false);
+  const [hasLoadedContextKey, setHasLoadedContextKey] = useState('');
   const [input, setInput] = useState('');
-  const [messages, setMessages] = useState<ChatMessage[]>(() => {
-    const saved = loadPersistedStep(sheet);
-    const initial = saved?.step ?? findFirstIncompleteStep(sheet);
-    const isFresh = initial.kind === 'field' && initial.rowIdx === 0 && initial.fieldIdx === 0 && !saved;
-    return [{ id: 0, role: 'assistant', text: getStepQuestion(sheet, initial, { isFirstStart: isFresh }) }];
-  });
   const [voiceEnabled, setVoiceEnabled] = useState(true);
+
+  const currentSession = useMemo(() => {
+    if (history.currentSessionId) {
+      const found = history.sessions.find((s) => s.sessionId === history.currentSessionId);
+      if (found) return found;
+    }
+    return history.sessions[history.sessions.length - 1] ?? null;
+  }, [history]);
+
+  const step = history.step;
+  const status = history.status;
+  const paused = status === 'paused' || status === 'stopped';
+  const previousSessions = useMemo(
+    () => history.sessions.filter((s) => s.sessionId !== currentSession?.sessionId).reverse(),
+    [history.sessions, currentSession?.sessionId],
+  );
+  const hasAnyPriorHistory = history.sessions.length > 1 || (currentSession?.events.length ?? 0) > 0;
 
   const mic = useContinuousMicrophone({
     onFinalTranscript: (transcript) => handleSubmitRef.current(transcript),
@@ -148,41 +260,114 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
   });
   const { speak, cancelSpeech, stopMicrophone } = mic;
 
-  // Switch independent session whenever the active scanning sheet changes
-  const prevSheetIdRef = useRef(sheet.id);
+  const flushHistoryToServer = useCallback(async (targetRecordId: string, targetSheetId: string, payload: ScanningAssistantPersistedHistory) => {
+    if (!targetRecordId || !targetSheetId || !persistedRef.current) return;
+    try {
+      await recordsApi.saveScanningAssistantHistory(targetRecordId, targetSheetId, capHistory(payload));
+      dirtyHistoryRef.current = false;
+    } catch {
+      // Keep local copy; will retry on next change or reload
+    }
+  }, []);
+
+  const commitHistory = useCallback((
+    updater: (prev: ScanningAssistantPersistedHistory) => ScanningAssistantPersistedHistory,
+    { flushNow = false }: { flushNow?: boolean } = {},
+  ) => {
+    const next = capHistory(updater(historyRef.current));
+    historyRef.current = next;
+    setHistory(next);
+    const rid = recordIdRef.current;
+    const sid = sheetRef.current.id;
+    saveLocalHistory(rid, sid, next);
+    dirtyHistoryRef.current = true;
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (flushNow && persistedRef.current && rid) {
+      void flushHistoryToServer(rid, sid, next);
+    } else if (persistedRef.current && rid) {
+      saveTimerRef.current = window.setTimeout(() => {
+        saveTimerRef.current = null;
+        void flushHistoryToServer(rid, sid, historyRef.current);
+      }, 350);
+    }
+  }, [flushHistoryToServer]);
+
   useEffect(() => {
-    if (prevSheetIdRef.current === sheet.id) return;
-    prevSheetIdRef.current = sheet.id;
-    stopMicrophone();
-    cancelSpeech();
-    const saved = loadPersistedStep(sheet);
-    const initial = saved?.step ?? findFirstIncompleteStep(sheet);
-    const isFresh = initial.kind === 'field' && initial.rowIdx === 0 && initial.fieldIdx === 0 && !saved;
-    const q = getStepQuestion(sheet, initial, { isFirstStart: isFresh });
-    setStep(initial);
-    setPaused(Boolean(saved?.paused));
-    setInput('');
-    setMessages([{ id: nextId(), role: 'assistant', text: q }]);
-    if (!saved?.paused) speak(q);
-  }, [sheet, speak, cancelSpeech, stopMicrophone]);
+    if (isPersistedOnServer && dirtyHistoryRef.current && recordId) {
+      void flushHistoryToServer(recordId, sheet.id, historyRef.current);
+    }
+  }, [isPersistedOnServer, recordId, sheet.id, flushHistoryToServer]);
+
+  const contextKey = `${recordId}::${sheet.id}`;
+  useEffect(() => {
+    let cancelled = false;
+    if (hasLoadedContextKey && hasLoadedContextKey !== contextKey) {
+      stopMicrophone();
+      cancelSpeech();
+      setInput('');
+      setShowHistoryDrawer(false);
+    }
+
+    const s = sheetRef.current;
+    const local = loadLocalHistory(recordId, s);
+    const localValid = local && local.sessions.length > 0 ? local : null;
+
+    if (hasLoadedContextKey !== contextKey) {
+      const initial = localValid ?? createInitialHistory(s);
+      historyRef.current = initial;
+      setHistory(initial);
+      setHasLoadedContextKey(contextKey);
+    }
+
+    if (recordId && isPersistedOnServer) {
+      recordsApi
+        .getScanningAssistantHistory<ScanningAssistantPersistedHistory>(recordId, s.id)
+        .then((res) => {
+          if (cancelled) return;
+          const remote = res.history;
+          if (remote && Array.isArray(remote.sessions) && remote.sessions.length > 0 && isValidScanStep(remote.step, s.rows.length)) {
+            const current = historyRef.current;
+            const remoteTime = Date.parse(remote.updatedAt || '0') || 0;
+            const localTime = Date.parse(localValid?.updatedAt || '0') || 0;
+            if (!dirtyHistoryRef.current || remoteTime > localTime || remote.sessions.length > current.sessions.length) {
+              historyRef.current = remote;
+              setHistory(remote);
+              saveLocalHistory(recordId, s.id, remote);
+            }
+          }
+        })
+        .catch(() => {
+          // Ignore network error; local history remains available
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [contextKey, recordId, isPersistedOnServer, hasLoadedContextKey, stopMicrophone, cancelSpeech]);
 
   // Speak initial question once on mount (if not paused)
   const spokeInitialRef = useRef(false);
   useEffect(() => {
-    if (!spokeInitialRef.current && !paused && messages[0]) {
+    if (!spokeInitialRef.current && !paused && currentSession?.messages[0]) {
       spokeInitialRef.current = true;
-      speak(messages[0].text);
+      speak(currentSession.messages[0].text);
     }
     return () => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      if (dirtyHistoryRef.current && persistedRef.current && recordIdRef.current) {
+        void flushHistoryToServer(recordIdRef.current, sheetRef.current.id, historyRef.current);
+      }
       onActiveRowChange(null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // Persist position per sheet
-  useEffect(() => {
-    savePersistedStep(sheet.id, { step, paused });
-  }, [sheet.id, step, paused]);
 
   // Notify parent of active row ID for live highlight
   const activeRowIdx = getStepRowIdx(step);
@@ -194,25 +379,182 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
   useEffect(() => {
     const el = messagesBoxRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages]);
+  }, [currentSession?.messages.length, showHistoryDrawer]);
+
+  const appendToActiveSession = useCallback((
+    newMessages: Array<Omit<ChatMessage, 'id' | 'timestamp'>>,
+    options: {
+      nextStep?: ScanStep;
+      nextStatus?: ScanningSessionStatus;
+      event?: Omit<ScanningRecordedEvent, 'timestamp'>;
+      flushNow?: boolean;
+    } = {},
+  ) => {
+    const now = new Date().toISOString();
+    commitHistory((prev) => {
+      const targetId = prev.currentSessionId ?? prev.sessions[prev.sessions.length - 1]?.sessionId;
+      const sessions = prev.sessions.map((sess) => {
+        if (sess.sessionId !== targetId) return sess;
+        let nextMsgId = (sess.messages[sess.messages.length - 1]?.id ?? 0) + 1;
+        const added: ChatMessage[] = newMessages.map((m) => ({
+          ...m,
+          id: nextMsgId++,
+          timestamp: now,
+        }));
+        const events = options.event
+          ? [...sess.events, { ...options.event, timestamp: now }]
+          : sess.events;
+        return {
+          ...sess,
+          status: options.nextStatus ?? sess.status,
+          step: options.nextStep ?? sess.step ?? prev.step,
+          updatedAt: now,
+          messages: [...sess.messages, ...added],
+          events,
+        };
+      });
+      return {
+        ...prev,
+        step: options.nextStep ?? prev.step,
+        status: options.nextStatus ?? prev.status,
+        updatedAt: now,
+        sessions,
+      };
+    }, { flushNow: options.flushNow });
+  }, [commitHistory]);
 
   const appendMessages = useCallback((...items: Array<Omit<ChatMessage, 'id'>>) => {
-    setMessages((prev) => [...prev.slice(-14), ...items.map((m) => ({ ...m, id: nextId() }))]);
-  }, []);
+    appendToActiveSession(items);
+  }, [appendToActiveSession]);
 
   const currentFieldKey = getStepFieldKey(step);
   const progress = useMemo(() => computeScanningProgress(sheet, activeRowIdx), [sheet, activeRowIdx]);
 
-  const moveToStep = useCallback((next: ScanStep, promptText: string, userEcho?: string, warning?: string) => {
-    stepRef.current = next;
-    setStep(next);
-    const batch: Array<Omit<ChatMessage, 'id'>> = [];
+  const moveToStep = useCallback((
+    next: ScanStep,
+    promptText: string,
+    userEcho?: string,
+    warning?: string,
+    event?: Omit<ScanningRecordedEvent, 'timestamp'>,
+  ) => {
+    const batch: Array<Omit<ChatMessage, 'id' | 'timestamp'>> = [];
     if (userEcho) batch.push({ role: 'user', text: userEcho });
     if (warning) batch.push({ role: 'warning', text: warning });
     batch.push({ role: 'assistant', text: promptText });
-    appendMessages(...batch);
+    appendToActiveSession(batch, {
+      nextStep: next,
+      nextStatus: next.kind === 'done' ? 'completed' : 'active',
+      event,
+    });
     speak(promptText);
-  }, [appendMessages, speak]);
+  }, [appendToActiveSession, speak]);
+
+  const handleResumeSession = useCallback(() => {
+    const s = sheetRef.current;
+    const cur = historyRef.current;
+    const resumeStep = cur.step.kind === 'done' ? findFirstIncompleteStep(s) : cur.step;
+    const q = getStepQuestion(s, resumeStep);
+    const reply = resumeStep.kind === 'done' ? q : `Resuming. ${q}`;
+    appendToActiveSession([{ role: 'assistant', text: reply }], {
+      nextStep: resumeStep,
+      nextStatus: resumeStep.kind === 'done' ? 'completed' : 'active',
+    });
+    speak(reply);
+    setShowHistoryDrawer(false);
+  }, [appendToActiveSession, speak]);
+
+  const handleStartNewSession = useCallback(() => {
+    stopMicrophone();
+    cancelSpeech();
+    const s = sheetRef.current;
+    const now = new Date().toISOString();
+    const firstIncomplete = findFirstIncompleteStep(s);
+    const startStep: ScanStep = firstIncomplete.kind === 'done' ? { kind: 'field', rowIdx: 0, fieldIdx: 0 } : firstIncomplete;
+    const isFresh = startStep.kind === 'field' && startStep.rowIdx === 0 && startStep.fieldIdx === 0;
+    const q = getStepQuestion(s, startStep, { isFirstStart: isFresh });
+    const newSess = createFreshSession(q, now, startStep);
+    commitHistory((prev) => ({
+      ...prev,
+      currentSessionId: newSess.sessionId,
+      step: startStep,
+      status: 'active',
+      updatedAt: now,
+      sessions: [...prev.sessions, newSess],
+    }), { flushNow: true });
+    setShowHistoryDrawer(false);
+    speak(q);
+  }, [commitHistory, speak, stopMicrophone, cancelSpeech]);
+
+  const handleRestoreSession = useCallback((sessionId: string) => {
+    const target = historyRef.current.sessions.find((s) => s.sessionId === sessionId);
+    if (!target) return;
+    stopMicrophone();
+    cancelSpeech();
+    const now = new Date().toISOString();
+    const s = sheetRef.current;
+    const restoredStep = isValidScanStep(target.step, s.rows.length)
+      ? target.step
+      : findFirstIncompleteStep(s);
+    const restoredStatus: ScanningSessionStatus = restoredStep.kind === 'done' ? 'completed' : 'active';
+    const q = getStepQuestion(s, restoredStep);
+    const reply = restoredStep.kind === 'done' ? q : `Session restored. ${q}`;
+    commitHistory((prev) => {
+      const prevId = prev.currentSessionId;
+      const sessions = prev.sessions.map((sess) => {
+        if (sess.sessionId === sessionId) {
+          let nextMsgId = (sess.messages[sess.messages.length - 1]?.id ?? 0) + 1;
+          return {
+            ...sess,
+            status: restoredStatus,
+            step: restoredStep,
+            updatedAt: now,
+            messages: [...sess.messages, { id: nextMsgId++, role: 'assistant' as const, text: reply, timestamp: now }],
+          };
+        }
+        if (sess.sessionId === prevId && sess.status === 'active') {
+          return { ...sess, status: 'paused' as const, step: prev.step, updatedAt: now };
+        }
+        return sess;
+      });
+      return {
+        ...prev,
+        currentSessionId: sessionId,
+        step: restoredStep,
+        status: restoredStatus,
+        updatedAt: now,
+        sessions,
+      };
+    }, { flushNow: true });
+    speak(reply);
+    setShowHistoryDrawer(false);
+  }, [commitHistory, stopMicrophone, cancelSpeech, speak]);
+
+  const handleDeleteSession = useCallback((sessionId: string) => {
+    stopMicrophone();
+    cancelSpeech();
+    const s = sheetRef.current;
+    commitHistory((prev) => {
+      const remaining = prev.sessions.filter((sess) => sess.sessionId !== sessionId);
+      if (remaining.length === 0) {
+        return createInitialHistory(s);
+      }
+      if (prev.currentSessionId !== sessionId) {
+        return { ...prev, updatedAt: new Date().toISOString(), sessions: remaining };
+      }
+      const fallback = remaining[remaining.length - 1];
+      const nextStep = isValidScanStep(fallback.step, s.rows.length)
+        ? fallback.step
+        : findFirstIncompleteStep(s);
+      return {
+        ...prev,
+        currentSessionId: fallback.sessionId,
+        step: nextStep,
+        status: fallback.status,
+        updatedAt: new Date().toISOString(),
+        sessions: remaining,
+      };
+    }, { flushNow: true });
+  }, [commitHistory, stopMicrophone, cancelSpeech]);
 
   const handleSkip = useCallback((userEcho?: string) => {
     const s = sheetRef.current;
@@ -242,7 +584,6 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
   const handlePrevious = useCallback(() => {
     const s = sheetRef.current;
     const prev = getPreviousStep(s, step);
-    setPaused(false);
     const q = getStepQuestion(s, prev);
     moveToStep(prev, `Going back. ${q}`);
   }, [step, moveToStep]);
@@ -258,12 +599,14 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
     cancelSpeech();
     const s = sheetRef.current;
     const done: ScanStep = { kind: 'done' };
-    setStep(done);
-    setPaused(false);
     const q = getStepQuestion(s, done);
-    appendMessages({ role: 'assistant', text: q });
+    appendToActiveSession([{ role: 'assistant', text: q }], {
+      nextStep: done,
+      nextStatus: 'completed',
+      flushNow: true,
+    });
     speak(q);
-  }, [appendMessages, speak, cancelSpeech, stopMicrophone]);
+  }, [appendToActiveSession, speak, cancelSpeech, stopMicrophone]);
 
   const handleSubmit = useCallback((rawText: string) => {
     if (processingLockRef.current) return;
@@ -272,9 +615,8 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
     processingLockRef.current = true;
     try {
       setInput('');
-      if (paused) setPaused(false);
       const s = sheetRef.current;
-      const curStep = stepRef.current;
+      const curStep = historyRef.current.step;
       const parsed = parseScanningResponse(text, curStep);
 
       if (parsed.type === 'explain_options') {
@@ -299,14 +641,18 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
       if (parsed.type === 'pause') {
         stopMicrophone();
         cancelSpeech();
-        setPaused(true);
-        appendMessages({ role: 'user', text }, { role: 'assistant', text: 'Scanning paused. Click Resume whenever you are ready.' });
+        appendToActiveSession(
+          [{ role: 'user', text }, { role: 'assistant', text: 'Scanning paused. Click Resume whenever you are ready.' }],
+          { nextStatus: 'paused', flushNow: true },
+        );
         return;
       }
       if (parsed.type === 'resume') {
-        setPaused(false);
         const q = getStepQuestion(s, curStep);
-        appendMessages({ role: 'user', text }, { role: 'assistant', text: `Resuming. ${q}` });
+        appendToActiveSession(
+          [{ role: 'user', text }, { role: 'assistant', text: `Resuming. ${q}` }],
+          { nextStatus: curStep.kind === 'done' ? 'completed' : 'active' },
+        );
         speak(`Resuming. ${q}`);
         return;
       }
@@ -369,7 +715,13 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
           sheetRef.current = virtualSheet;
           const next: ScanStep = { kind: 'field', rowIdx, fieldIdx: 0 };
           const q = getStepQuestion(virtualSheet, next);
-          moveToStep(next, `${parsed.name} added. Let's record its scanning results. ${q}`, parsed.name);
+          moveToStep(
+            next,
+            `${parsed.name} added. Let's record its scanning results. ${q}`,
+            parsed.name,
+            undefined,
+            { rowLabel: `Organ / Mini Chakra ${curStep.organIdx + 1}`, fieldLabel: 'Name', value: parsed.name },
+          );
         }
         return;
       }
@@ -390,14 +742,18 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
         const isOrganRow = targetRow.category === 'organ_mini';
         const nextQ = getStepQuestion(virtualSheet, next, { transitionFrom: completedName, isOrganTransition: isOrganRow });
         const reply = sameRow ? `Good. ${nextQ}` : nextQ;
-        moveToStep(next, reply, `${parsed.label} (${parsed.code})`);
+        moveToStep(next, reply, `${parsed.label} (${parsed.code})`, undefined, {
+          rowLabel: getRowDisplayName(targetRow, curStep.rowIdx),
+          fieldLabel: SCAN_FIELD_LABELS[fieldKey],
+          value: `${parsed.label} (${parsed.code})`,
+        });
       }
     } finally {
       queueMicrotask(() => {
         processingLockRef.current = false;
       });
     }
-  }, [paused, appendMessages, speak, cancelSpeech, handleRepeat, handlePrevious, handleSkip, stopMicrophone, onClose, moveToStep, onUpdateRow]);
+  }, [appendMessages, appendToActiveSession, speak, cancelSpeech, handleRepeat, handlePrevious, handleSkip, stopMicrophone, onClose, moveToStep, onUpdateRow]);
 
   handleSubmitRef.current = handleSubmit;
 
@@ -469,6 +825,19 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
         <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
+            onClick={() => setShowHistoryDrawer((v) => !v)}
+            className={`acph-btn inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold ${
+              showHistoryDrawer
+                ? 'border-indigo-400 bg-indigo-50 text-indigo-900'
+                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <History className="h-3 w-3" />
+            Sessions
+            {history.sessions.length > 0 ? ` (${history.sessions.length})` : ''}
+          </button>
+          <button
+            type="button"
             onClick={() => {
               const next = !voiceEnabled;
               setVoiceEnabled(next);
@@ -484,12 +853,14 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
             type="button"
             onClick={() => {
               if (paused) {
-                setPaused(false);
-                handleRepeat();
+                handleResumeSession();
               } else {
                 stopMicrophone();
                 cancelSpeech();
-                setPaused(true);
+                appendToActiveSession(
+                  [{ role: 'assistant', text: 'Scanning paused. Click Resume whenever you are ready.' }],
+                  { nextStatus: 'paused', flushNow: true },
+                );
               }
             }}
             className="acph-btn acph-btn-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold"
@@ -528,9 +899,116 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
         />
       </div>
 
+      {/* Session management bar (Resume Previous / Start New) */}
+      {(hasAnyPriorHistory || paused || step.kind === 'done') && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/90 px-3 py-2 text-[11px]">
+          <span className="text-slate-600">
+            Session {history.sessions.length}
+            {currentSession ? ` · ${currentSession.events.length} field event${currentSession.events.length === 1 ? '' : 's'} recorded` : ''}
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {paused && (
+              <button
+                type="button"
+                onClick={handleResumeSession}
+                className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800 hover:bg-emerald-100"
+              >
+                <Play className="h-3 w-3" />
+                Resume Previous Session
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleStartNewSession}
+              className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-white px-2.5 py-1 font-semibold text-indigo-800 hover:bg-indigo-50"
+            >
+              <PlusCircle className="h-3 w-3" />
+              Start New Session
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Sessions Drawer (View / Restore / Delete) */}
+      {showHistoryDrawer && (
+        <div
+          aria-label="Scanning Assistant Sessions"
+          className="max-h-64 overflow-y-auto rounded-lg border border-indigo-200 bg-white p-3 space-y-3 text-xs"
+        >
+          <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
+            <h4 className="font-bold text-slate-900">
+              Conversation History ({sheetLabel})
+            </h4>
+            <span className="text-[11px] text-slate-500">
+              {history.sessions.length} session{history.sessions.length === 1 ? '' : 's'} stored
+            </span>
+          </div>
+
+          {[...(currentSession ? [currentSession] : []), ...previousSessions].map((sess, idx) => (
+            <div key={sess.sessionId} className="rounded-md border border-slate-200 bg-slate-50/70 p-2.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                <span className="font-bold text-slate-800">
+                  {idx === 0 ? 'Current Session' : `Previous Session ${history.sessions.length - idx}`}
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5 text-slate-500">
+                  <span className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold uppercase text-slate-700">
+                    {sess.status}
+                  </span>
+                  <span>Updated {formatTimeShort(sess.updatedAt)}</span>
+                  {sess.sessionId !== currentSession?.sessionId && (
+                    <button
+                      type="button"
+                      onClick={() => handleRestoreSession(sess.sessionId)}
+                      className="inline-flex items-center gap-1 rounded border border-indigo-300 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-800 hover:bg-indigo-100"
+                    >
+                      <RotateCcw className="h-2.5 w-2.5" />
+                      Restore
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteSession(sess.sessionId)}
+                    title="Delete session"
+                    aria-label={`Delete ${idx === 0 ? 'Current Session' : `Previous Session ${history.sessions.length - idx}`}`}
+                    className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-100"
+                  >
+                    <Trash2 className="h-2.5 w-2.5" />
+                    Delete
+                  </button>
+                </div>
+              </div>
+
+              {sess.events.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {sess.events.map((ev, evIdx) => (
+                    <span
+                      key={evIdx}
+                      className="rounded border border-indigo-100 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-800"
+                    >
+                      {ev.rowLabel} · {ev.fieldLabel}: <strong>{ev.value}</strong>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div className="max-h-36 overflow-y-auto space-y-1 border-t border-slate-200 pt-1.5 text-[11px]">
+                {sess.messages.map((m) => (
+                  <p key={m.id} className="leading-snug text-slate-700">
+                    <span className={`font-bold ${m.role === 'user' ? 'text-indigo-800' : m.role === 'warning' ? 'text-amber-800' : 'text-slate-900'}`}>
+                      {m.role === 'user' ? 'Healer' : m.role === 'warning' ? 'Validation' : 'Assistant'}:
+                    </span>{' '}
+                    {m.text}
+                  </p>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Compact conversation transcript */}
       <div ref={messagesBoxRef} className="max-h-40 overflow-y-auto rounded-xl border border-[#E5DCC8] bg-white p-2.5 space-y-2 text-xs">
-        {messages.map((m) => (
+        {(currentSession?.messages ?? []).map((m) => (
           <div
             key={m.id}
             className={`acph-bubble-in flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}

@@ -54,6 +54,8 @@ export interface FeedbackHistorySession {
   startedAt: string;
   updatedAt: string;
   status: FeedbackSessionStatus;
+  step?: FeedbackStep;
+  lastEnteredStep?: { rowIdx: number; fieldIdx: number } | null;
   messages: FeedbackChatMessage[];
   events: FeedbackRecordedEvent[];
 }
