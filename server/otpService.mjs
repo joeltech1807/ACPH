@@ -1,5 +1,6 @@
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
+import nodemailer from 'nodemailer';
 import { sha256 } from './auth.mjs';
 
 function recordTestOtpIfEnabled(target, channel, code) {
@@ -33,7 +34,9 @@ export function isOtpTestMode() {
 }
 
 export function getOtpProviderStatus() {
-  const emailConfigured = Boolean(process.env.RESEND_API_KEY?.trim() && process.env.OTP_FROM_EMAIL?.trim());
+  const gmailConfigured = Boolean(process.env.GMAIL_SMTP_USER?.trim() && process.env.GMAIL_SMTP_APP_PASSWORD?.trim());
+  const resendConfigured = Boolean(process.env.RESEND_API_KEY?.trim() && process.env.OTP_FROM_EMAIL?.trim());
+  const emailConfigured = gmailConfigured || resendConfigured;
   const twilioSid = process.env.TWILIO_ACCOUNT_SID?.trim();
   const twilioToken = process.env.TWILIO_AUTH_TOKEN?.trim();
   const twilioSmsFrom = process.env.TWILIO_SMS_FROM?.trim() || process.env.TWILIO_MESSAGING_SERVICE_SID?.trim();
@@ -190,6 +193,34 @@ export async function deliverEmailOtp({ to, code, displayName, customSender }) {
   if (isOtpTestMode()) {
     recordTestOtpIfEnabled(to, 'email', code);
     return { provider: 'test-mode' };
+  }
+
+  const gmailUser = process.env.GMAIL_SMTP_USER?.trim();
+  const gmailPass = process.env.GMAIL_SMTP_APP_PASSWORD?.trim();
+  if (gmailUser && gmailPass) {
+    try {
+      const transporter = nodemailer.createTransport({
+        service: 'gmail',
+        auth: {
+          user: gmailUser,
+          pass: gmailPass.replace(/\s+/g, ''),
+        },
+      });
+      const configuredFrom = process.env.OTP_FROM_EMAIL?.trim();
+      const fromHeader = configuredFrom && !configuredFrom.includes('onboarding@resend.dev')
+        ? configuredFrom
+        : `ACPH <${gmailUser}>`;
+      await transporter.sendMail({
+        from: fromHeader,
+        to,
+        subject: 'ACPH Verification Code',
+        text: `Hello ${displayName || 'Practitioner'},\n\nYour ACPH email verification code is: ${code}\n\nThis code expires in 5 minutes. Do not share it with anyone.`,
+      });
+      return { provider: 'gmail-smtp' };
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'SMTP send failed.';
+      throw new OtpError(`Email OTP delivery failed via Gmail SMTP. ${detail}`, 502, 'EMAIL_DELIVERY_FAILED');
+    }
   }
 
   const apiKey = process.env.RESEND_API_KEY?.trim();
