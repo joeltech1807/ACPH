@@ -305,11 +305,11 @@ export function useContinuousMicrophone({
         if (silenceTimerRef.current !== null) {
           window.clearTimeout(silenceTimerRef.current);
         }
-        // Commit short 1–2 word utterances (e.g. "one", "3", "Normal", "Yes") briskly (~650ms)
+        // Commit short 1–2 word utterances (e.g. "one", "3", "Normal", "Yes") briskly (~200ms)
         // while preserving the full silence threshold (~1800ms) for multi-word dates/phrases
         const isShortSingleAnswer = interim.split(/\s+/).length <= 2 && interim.length <= 16;
         const commitDelayMs = isShortSingleAnswer
-          ? Math.min(650, silenceMsRef.current)
+          ? Math.min(200, silenceMsRef.current)
           : silenceMsRef.current;
         silenceTimerRef.current = window.setTimeout(() => {
           silenceTimerRef.current = null;
