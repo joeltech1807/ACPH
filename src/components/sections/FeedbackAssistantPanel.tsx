@@ -207,14 +207,17 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
   const [loadingRemote, setLoadingRemote] = useState(false);
   const [hasLoadedContextKey, setHasLoadedContextKey] = useState('');
 
-  const isNumericStep =
+  const isDateStep =
     history.step.kind === 'field' &&
-    FEEDBACK_FIELDS[history.step.fieldIdx] !== 'healingDate';
+    FEEDBACK_FIELDS[history.step.fieldIdx] === 'healingDate';
+  const isNumericStep =
+    history.step.kind === 'field' && !isDateStep;
 
   const mic = useContinuousMicrophone({
     onFinalTranscript: (transcript, alternatives) => handleSubmitRef.current(transcript, alternatives),
     voiceEnabled,
     numericMode: isNumericStep,
+    multiWordMode: isDateStep,
   });
   const { speak, cancelSpeech, stopMicrophone } = mic;
 

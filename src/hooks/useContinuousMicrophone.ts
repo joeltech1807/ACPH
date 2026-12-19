@@ -73,6 +73,12 @@ interface UseContinuousMicrophoneOptions {
    * Moonshine PCM burst fallback whenever Chrome silently drops a 1-syllable digit.
    */
   numericMode?: boolean;
+  /**
+   * When true (e.g. Healing Date like "11 December 2026"), keeps SpeechRecognition
+   * in continuous multi-word mode and waits for the full phrase/year before committing
+   * so Chrome does not cut off after "11th December".
+   */
+  multiWordMode?: boolean;
 }
 
 export function useContinuousMicrophone({
@@ -81,6 +87,7 @@ export function useContinuousMicrophone({
   silenceThresholdMs = DEFAULT_VAD_CONFIG.silenceThresholdMs,
   lang = 'en-IN',
   numericMode = false,
+  multiWordMode = false,
 }: UseContinuousMicrophoneOptions) {
   const [status, setStatus] = useState<MicrophoneStatus>('off');
   const [interimTranscript, setInterimTranscript] = useState('');
@@ -122,6 +129,8 @@ export function useContinuousMicrophone({
   langRef.current = lang;
   const numericModeRef = useRef(numericMode);
   numericModeRef.current = numericMode;
+  const multiWordModeRef = useRef(multiWordMode);
+  multiWordModeRef.current = multiWordMode;
 
   // Short-digit local PCM burst fallback refs (only used when numericMode is true and Chrome drops a 1-syllable digit)
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -280,14 +289,16 @@ export function useContinuousMicrophone({
       committedSegmentsRef.current.clear();
     }
 
+    const isMultiWord = multiWordModeRef.current;
     const rec = new Ctor();
     rec.lang = numericModeRef.current ? 'en-US' : langRef.current;
     rec.interimResults = true;
     rec.maxAlternatives = 5;
-    // Use single-utterance mode (continuous=false) with automatic instant restart on onend:
-    // Chrome's continuous=true endpoint detector drops short 1-syllable digits ("one", "3"),
-    // whereas continuous=false uses the short-command detector and still runs continuously hands-free.
-    rec.continuous = false;
+    // Use continuous=true on multi-word steps (e.g. Healing Date "11 December 2026") so Chrome
+    // does not cut off mid-phrase after "11th December".
+    // Use continuous=false on short single-answer / numeric steps so Chrome uses its short-command
+    // detector for 1-syllable digits ("one", "3"), with automatic instant restart on onend.
+    rec.continuous = isMultiWord;
 
     rec.onresult = (ev) => {
       if (recGenRef.current !== myGen || instanceCommitted) return;
@@ -328,6 +339,48 @@ export function useContinuousMicrophone({
         }
       }
 
+      // In multi-word mode (e.g. Healing Date: "11 December 2026"), accumulate finalized + interim
+      // chunks and wait for the complete phrase rather than committing on the first fragment.
+      if (isMultiWord) {
+        const combined = [finalText, interim].filter(Boolean).join(' ').trim();
+        if (!combined) return;
+        const combinedAlts = Array.from(new Set([combined, ...finalAlts, ...interimAlts].filter(Boolean)));
+        const unchanged = combined.toLowerCase() === pendingInterimRef.current.toLowerCase();
+        pendingInterimRef.current = combined;
+        pendingInterimAltsRef.current = combinedAlts;
+        setInterimTranscript(combined);
+        if (unchanged && silenceTimerRef.current !== null) {
+          return;
+        }
+        if (silenceTimerRef.current !== null) {
+          window.clearTimeout(silenceTimerRef.current);
+        }
+        // Once a 4-digit year (e.g. 2026) or a quick command ("today", "yesterday", "skip") is heard,
+        // commit briskly after 650ms; otherwise give the user a full 2000ms to finish speaking the year.
+        const looksComplete =
+          /\b(?:19|20)\d{2}\b/.test(combined) ||
+          /\b(?:today|yesterday|skip|repeat|back|previous|pause|stop|finish)\b/i.test(combined);
+        const commitDelayMs = looksComplete
+          ? 650
+          : Math.max(2000, silenceMsRef.current);
+        silenceTimerRef.current = window.setTimeout(() => {
+          silenceTimerRef.current = null;
+          if (recGenRef.current !== myGen || instanceCommitted) return;
+          if (!sessionActiveRef.current || ttsSpeakingRef.current || processingLockRef.current) return;
+          const buffered = pendingInterimRef.current.trim();
+          const bufferedAlts = pendingInterimAltsRef.current;
+          if (!buffered) return;
+          const segKey = `${myGen}:multi:${buffered.toLowerCase()}`;
+          if (committedSegmentsRef.current.has(segKey)) return;
+          committedSegmentsRef.current.add(segKey);
+          instanceCommitted = true;
+          pendingInterimRef.current = '';
+          pendingInterimAltsRef.current = [];
+          commitTranscriptOnce(buffered, bufferedAlts);
+        }, commitDelayMs);
+        return;
+      }
+
       if (finalText && finalIdx >= 0) {
         const segKey = `${myGen}:${finalIdx}`;
         if (committedSegmentsRef.current.has(segKey)) return;
@@ -355,8 +408,10 @@ export function useContinuousMicrophone({
         if (silenceTimerRef.current !== null) {
           window.clearTimeout(silenceTimerRef.current);
         }
-        // Commit short 1–2 word utterances briskly if Chrome stalls on interim, without cutting off multi-word dates
-        const isShortSingleAnswer = interim.split(/\s+/).length <= 2 && interim.length <= 16;
+        // Commit short single-word / numeric answers briskly if Chrome stalls on interim,
+        // without cutting off multi-word answers.
+        const isShortSingleAnswer =
+          numericModeRef.current || (interim.split(/\s+/).length === 1 && interim.length <= 16);
         const commitDelayMs = isShortSingleAnswer
           ? Math.min(600, silenceMsRef.current)
           : silenceMsRef.current;
@@ -648,6 +703,14 @@ export function useContinuousMicrophone({
       setStatus('off');
     }
   }, [abortRecognition, clearTimers, releaseStream]);
+
+  // Reconfigure SpeechRecognition (continuous / lang) when switching between numeric & multi-word steps
+  useEffect(() => {
+    if (!sessionActiveRef.current || !recognitionRef.current) return;
+    if (ttsSpeakingRef.current || processingLockRef.current) return;
+    abortRecognition();
+    scheduleRestart(80);
+  }, [numericMode, multiWordMode, abortRecognition, scheduleRestart]);
 
   const cancelSpeech = useCallback(() => {
     ttsUtteranceIdRef.current += 1;
