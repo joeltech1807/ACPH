@@ -59,6 +59,48 @@ import {
   QUAL_FEEDBACK_BOXES,
 } from '../export/pdfFieldMap';
 
+interface BrowserSpeechResultLike {
+  readonly isFinal?: boolean;
+  readonly length: number;
+  readonly [index: number]: { readonly transcript: string };
+}
+
+interface BrowserSpeechRecognition {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  continuous: boolean;
+  onresult: ((ev: { resultIndex?: number; results: ArrayLike<BrowserSpeechResultLike> }) => void) | null;
+  onerror: ((ev: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+
+type BrowserSpeechCtor = new () => BrowserSpeechRecognition;
+
+function getBrowserSpeechCtor(): BrowserSpeechCtor | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    SpeechRecognition?: BrowserSpeechCtor;
+    webkitSpeechRecognition?: BrowserSpeechCtor;
+  };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
+const SPEECH_LANG_MAP: Record<string, string> = {
+  english: 'en-IN',
+  hindi: 'hi-IN',
+  tamil: 'ta-IN',
+  telugu: 'te-IN',
+  kannada: 'kn-IN',
+  malayalam: 'ml-IN',
+  marathi: 'mr-IN',
+  bengali: 'bn-IN',
+  gujarati: 'gu-IN',
+};
+
 type Target = HTMLInputElement | HTMLTextAreaElement;
 type FieldContext = EnhanceFieldContext | null;
 
@@ -200,6 +242,11 @@ export function FloatingTextToolbar() {
   const lastTargetValueRef = useRef('');
   const flushAudioRef = useRef<(() => void) | null>(null);
   const moonshineSessionRef = useRef<MoonshineMicSession | null>(null);
+  const browserRecRef = useRef<BrowserSpeechRecognition | null>(null);
+  const browserRecGenRef = useRef(0);
+  const browserInterimRef = useRef('');
+  const browserRestartTimerRef = useRef<number | null>(null);
+  const spawnBrowserDictateRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     recPhaseRef.current = recPhase;
@@ -234,6 +281,21 @@ export function FloatingTextToolbar() {
 
   const releaseMediaResources = useCallback(() => {
     stopTimer();
+    browserRecGenRef.current += 1;
+    browserInterimRef.current = '';
+    if (browserRestartTimerRef.current !== null) {
+      window.clearTimeout(browserRestartTimerRef.current);
+      browserRestartTimerRef.current = null;
+    }
+    if (browserRecRef.current) {
+      const rec = browserRecRef.current;
+      browserRecRef.current = null;
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+      try { rec.abort(); } catch { try { rec.stop(); } catch { /* ignore */ } }
+    }
+    spawnBrowserDictateRef.current = null;
     if (moonshineSessionRef.current) {
       moonshineSessionRef.current.close();
       moonshineSessionRef.current = null;
@@ -325,6 +387,7 @@ export function FloatingTextToolbar() {
       if ((recPhaseRef.current === 'recording' || recPhaseRef.current === 'paused')
         && event.target !== activeSessionRef.current?.target
         && !(event.target instanceof Element && event.target.closest('[data-floating-toolbar]'))) {
+        browserRecRef.current?.stop();
         moonshineSessionRef.current?.mute(true);
         mediaStreamRef.current?.getAudioTracks().forEach((track) => { track.enabled = false; });
         stopTimer(); setRecPhase('paused'); return;
@@ -343,6 +406,7 @@ export function FloatingTextToolbar() {
       if (prefix <= insertionRef.current.end) insertionRef.current.end = Math.max(insertionRef.current.start, insertionRef.current.end + delta);
       lastTargetValueRef.current = next;
       if (!syntheticInputRef.current && (recPhaseRef.current === 'recording' || recPhaseRef.current === 'paused')) {
+        browserRecRef.current?.stop();
         moonshineSessionRef.current?.mute(true);
         mediaStreamRef.current?.getAudioTracks().forEach((track) => { track.enabled = false; });
         stopTimer(); setRecPhase('paused');
@@ -609,16 +673,169 @@ export function FloatingTextToolbar() {
     }
   };
 
+  const beginBrowserSpeechRecording = (session: DictationSession) => {
+    const Ctor = getBrowserSpeechCtor();
+    if (!Ctor) {
+      setError('Speech recognition is not supported in this browser.');
+      return;
+    }
+    setError(''); setStatusBanner(''); setLiveInterim(''); releaseMediaResources(); cancelRequestedRef.current = false;
+    activeSessionRef.current = session;
+    const fieldKind = inferFieldContextKind(session.target);
+    const isStructured = fieldKind !== 'free_text' && fieldKind !== 'organ_name';
+
+    const insertAt = session.cursorStart;
+    const initial = session.target.value;
+    lastTargetValueRef.current = initial;
+    const before = initial.slice(0, insertAt);
+    const after = initial.slice(insertAt);
+    const separator = !isStructured && before && !/\s$/.test(before) ? ' ' : '';
+    committedSegmentsRef.current.clear();
+    insertionRef.current = { start: insertAt + separator.length, end: insertAt + separator.length, confirmed: '', separator };
+
+    if (!session.target.isConnected || document.activeElement !== session.target) {
+      session.target.focus();
+      try { session.target.setSelectionRange(insertAt, session.cursorEnd); } catch { /* ignore */ }
+    }
+    if (separator) {
+      applyValueToTarget(session.target, before + separator + after, insertAt + separator.length);
+    }
+
+    const commitPiece = (rawText: string, segId: string) => {
+      if (cancelRequestedRef.current || !activeSessionRef.current) return;
+      if (committedSegmentsRef.current.has(segId)) return;
+      const validated = validateTranscriptForContext(rawText, fieldKind);
+      if (!validated.ok) {
+        setStatusBanner(validated.message);
+        window.setTimeout(() => setStatusBanner((prev) => (prev === validated.message ? '' : prev)), 3000);
+        return;
+      }
+      committedSegmentsRef.current.add(segId);
+      const targetEl = session.target;
+      if (!targetEl.isConnected || activeSessionRef.current?.target !== targetEl) return;
+      const insertion = insertionRef.current;
+      const fragment = validated.value;
+      if (!fragment) return;
+
+      if (isStructured) {
+        syntheticInputRef.current = true;
+        applyValueToTarget(targetEl, fragment, fragment.length);
+        lastTargetValueRef.current = fragment;
+        insertion.confirmed = fragment;
+        insertion.end = fragment.length;
+        syntheticInputRef.current = false;
+        return;
+      }
+
+      const confirmedTrim = insertion.confirmed.trim().toLowerCase();
+      const fragLower = fragment.toLowerCase();
+      if (confirmedTrim && (confirmedTrim === fragLower || confirmedTrim.endsWith(` ${fragLower}`))) return;
+
+      const value = targetEl.value;
+      const lead = insertion.confirmed ? ' ' : '';
+      const next = value.slice(0, insertion.end) + lead + fragment + value.slice(insertion.end);
+      syntheticInputRef.current = true;
+      applyValueToTarget(targetEl, next, insertion.end + lead.length + fragment.length);
+      lastTargetValueRef.current = next;
+      insertion.confirmed += lead + fragment;
+      insertion.end += lead.length + fragment.length;
+      syntheticInputRef.current = false;
+    };
+
+    const spawn = () => {
+      if (cancelRequestedRef.current || recPhaseRef.current === 'paused' || !activeSessionRef.current) return;
+      const myGen = ++browserRecGenRef.current;
+      browserInterimRef.current = '';
+      const rec = new Ctor();
+      rec.lang = SPEECH_LANG_MAP[language] || 'en-IN';
+      rec.interimResults = true;
+      rec.maxAlternatives = 3;
+      rec.continuous = !isStructured;
+
+      rec.onresult = (ev) => {
+        if (browserRecGenRef.current !== myGen || cancelRequestedRef.current || recPhaseRef.current === 'paused') return;
+        const startIdx = isStructured ? 0 : (typeof ev.resultIndex === 'number' && ev.resultIndex >= 0 ? ev.resultIndex : 0);
+        let interim = '';
+        for (let i = startIdx; i < ev.results.length; i++) {
+          const res = ev.results[i];
+          const part = res?.[0]?.transcript?.trim() ?? '';
+          if (!part) continue;
+          if (res.isFinal) {
+            browserInterimRef.current = '';
+            setLiveInterim('');
+            commitPiece(part, `${myGen}:${i}`);
+          } else {
+            interim = interim ? `${interim} ${part}` : part;
+          }
+        }
+        if (interim) {
+          browserInterimRef.current = interim;
+          setLiveInterim(interim);
+        }
+      };
+
+      rec.onerror = (ev) => {
+        if (browserRecGenRef.current !== myGen) return;
+        if (ev.error === 'aborted' || ev.error === 'no-speech') return;
+        if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+          releaseMediaResources();
+          activeSessionRef.current = null;
+          setRecPhase('idle');
+          setError('Microphone permission was denied. Please allow microphone access in browser settings.');
+        }
+      };
+
+      rec.onend = () => {
+        if (browserRecGenRef.current !== myGen) return;
+        browserRecRef.current = null;
+        const trailing = browserInterimRef.current.trim();
+        browserInterimRef.current = '';
+        setLiveInterim('');
+        if (trailing && !cancelRequestedRef.current && activeSessionRef.current) {
+          commitPiece(trailing, `${myGen}:end:${trailing.toLowerCase()}`);
+        }
+        if (recPhaseRef.current === 'recording' && !cancelRequestedRef.current && activeSessionRef.current) {
+          browserRestartTimerRef.current = window.setTimeout(() => {
+            browserRestartTimerRef.current = null;
+            spawn();
+          }, 80);
+        }
+      };
+
+      browserRecRef.current = rec;
+      try {
+        rec.start();
+      } catch {
+        browserRecRef.current = null;
+      }
+    };
+
+    spawnBrowserDictateRef.current = spawn;
+    setPendingSession(null);
+    setElapsedSec(0);
+    recPhaseRef.current = 'recording';
+    setRecPhase('recording');
+    setEngineStatus('ready');
+    setEngineMessage(`Live • ${SPEECH_LANG_MAP[language] || 'en-IN'}`);
+    spawn();
+    timerRef.current = window.setInterval(() => setElapsedSec((prev) => prev + 1), 1000);
+  };
+
   const handleDictateClick = async () => {
     if (recPhaseRef.current !== 'idle') return;
     const active = targetRef.current;
     if (!active) return;
+    setError('');
+    const session = createSessionForTarget(active);
+    // Primary: instant browser SpeechRecognition (same en-IN model as Pages 2, 3 & 4 — zero download)
+    if (getBrowserSpeechCtor()) {
+      beginBrowserSpeechRecording(session);
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia || !(window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)) {
       setError('Live audio capture is not supported in this browser.');
       return;
     }
-    setError('');
-    const session = createSessionForTarget(active);
     if (useMoonshine) {
       const cached = await isMoonshineModelCached(moonshineKey);
       if (!cached && !isMoonshineLoadedInMemory(moonshineKey)) {
@@ -688,22 +905,31 @@ export function FloatingTextToolbar() {
 
   const pauseRecording = () => {
     if (recPhaseRef.current !== 'recording') return;
+    recPhaseRef.current = 'paused';
+    setRecPhase('paused');
+    if (browserRecRef.current) {
+      try { browserRecRef.current.stop(); } catch { /* ignore */ }
+      setLiveInterim('');
+    }
     if (moonshineSessionRef.current) {
       moonshineSessionRef.current.mute(true);
       setLiveInterim('');
     }
     mediaStreamRef.current?.getAudioTracks().forEach((track) => { track.enabled = false; });
     stopTimer();
-    setRecPhase('paused');
   };
 
   const resumeRecording = () => {
     if (recPhaseRef.current !== 'paused') return;
+    recPhaseRef.current = 'recording';
+    setRecPhase('recording');
+    if (spawnBrowserDictateRef.current) {
+      spawnBrowserDictateRef.current();
+    }
     if (moonshineSessionRef.current) {
       moonshineSessionRef.current.mute(false);
     }
     mediaStreamRef.current?.getAudioTracks().forEach((track) => { track.enabled = true; });
-    setRecPhase('recording');
     timerRef.current = window.setInterval(() => {
       setElapsedSec((prev) => prev + 1);
     }, 1000);
@@ -711,6 +937,21 @@ export function FloatingTextToolbar() {
 
   const stopAndTranscribe = async () => {
     if (!activeSessionRef.current) return;
+    if (spawnBrowserDictateRef.current || browserRecRef.current) {
+      const rec = browserRecRef.current;
+      recPhaseRef.current = 'idle';
+      if (rec) {
+        try { rec.stop(); } catch { /* ignore */ }
+        // Give onend a brief tick to commit any trailing interim text
+        await new Promise((r) => window.setTimeout(r, 120));
+      }
+      releaseMediaResources();
+      activeSessionRef.current = null;
+      setEngineStatus('ready'); setEngineMessage('Dictation complete');
+      setStatusBanner('Dictation completed'); window.setTimeout(() => setStatusBanner(''), 2500);
+      setRecPhase('idle');
+      return;
+    }
     setRecPhase('transcribing');
     if (moonshineSessionRef.current) {
       const ms = moonshineSessionRef.current;
