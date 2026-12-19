@@ -353,12 +353,12 @@ export function EnhanceTextModal({
       case 'Quick Correction – Ready':
       case 'Model Ready':
       case 'Enhancement Complete':
-        return 'border-emerald-200 bg-emerald-50 text-emerald-800';
+        return 'border-emerald-300/60 bg-emerald-50 text-emerald-800';
       case 'Loading Model':
       case 'Generating':
-        return 'border-teal-200 bg-teal-50 text-teal-800';
+        return 'border-[#FFC004]/60 bg-[#FFF5CE] text-[#6E5410]';
       case 'Local Model – Download Required':
-        return 'border-amber-200 bg-amber-50 text-amber-800';
+        return 'border-amber-300 bg-amber-50 text-amber-800';
       case 'Enhancement Failed':
         return 'border-rose-200 bg-rose-50 text-rose-800';
     }
@@ -366,23 +366,24 @@ export function EnhanceTextModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/55 p-3 backdrop-blur-[2px] sm:p-4"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-[#12100C]/60 p-3 backdrop-blur-[2px] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="enhance-modal-title"
       data-floating-toolbar="ignore"
     >
-      <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-2xl">
+      <div className="acph-card acph-enter flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl shadow-2xl">
         {/* Header */}
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200/80 bg-[#0c1b2e] px-5 py-4 text-white">
+        <div className="acph-dark-nav relative flex flex-wrap items-start justify-between gap-3 px-5 py-4 text-white">
+          <div className="acph-shimmer-bar absolute inset-x-0 top-0 h-[2px]" aria-hidden="true" />
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <Sparkles className="h-4.5 w-4.5 text-teal-300" />
-              <h2 id="enhance-modal-title" className="text-base font-bold tracking-tight sm:text-lg">
+              <Sparkles className="h-4.5 w-4.5 text-[#FFC004]" />
+              <h2 id="enhance-modal-title" className="acph-heading text-base font-bold tracking-tight text-[#FAF6EC] sm:text-lg">
                 Enhance Text — {context.label}
               </h2>
             </div>
-            <p className="mt-1 text-xs text-slate-300">
+            <p className="mt-1 text-xs text-[#D8CEB8]">
               100% local &amp; private inside your browser. Zero external AI APIs. Your field updates only when you click Apply.
             </p>
           </div>
@@ -407,7 +408,7 @@ export function EnhanceTextModal({
               disabled={loadingModel}
               onClick={handleCancel}
               aria-label="Close"
-              className="rounded-lg p-1.5 text-slate-300 transition hover:bg-white/10 hover:text-white disabled:opacity-40"
+              className="rounded-lg p-1.5 text-[#D8CEB8] transition hover:bg-white/10 hover:text-white disabled:opacity-40"
             >
               <X className="h-4.5 w-4.5" />
             </button>
@@ -415,7 +416,7 @@ export function EnhanceTextModal({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto bg-slate-50/70 p-4 sm:p-5 space-y-4">
+        <div className="flex-1 overflow-y-auto bg-[#FAF6EC]/75 p-4 sm:p-5 space-y-4">
           {/* 3-Mode Selector */}
           <div className="grid gap-2.5 sm:grid-cols-3" role="tablist" aria-label="Enhancement mode">
             {MODE_OPTIONS.map((opt) => {
@@ -431,24 +432,24 @@ export function EnhanceTextModal({
                   onClick={() => handleSelectMode(opt.id)}
                   className={`flex flex-col items-start rounded-xl border p-3 text-left transition ${
                     selected
-                      ? 'border-teal-600 bg-white shadow-sm ring-2 ring-teal-600/15'
-                      : 'border-slate-200 bg-white/80 hover:border-slate-300 hover:bg-white'
+                      ? 'acph-pill-active ring-2 ring-[#FFC004]/25'
+                      : 'border-[#E5DCC8] bg-white/95 hover:border-[#BF9B30]/55 hover:bg-white'
                   } disabled:opacity-50`}
                 >
                   <div className="flex w-full items-center justify-between gap-2">
-                    <span className={`inline-flex items-center gap-1.5 text-xs font-bold ${selected ? 'text-[#0c1b2e]' : 'text-slate-700'}`}>
-                      <Icon className={`h-3.5 w-3.5 ${selected ? 'text-teal-700' : 'text-slate-500'}`} />
+                    <span className={`inline-flex items-center gap-1.5 text-xs font-bold ${selected ? 'text-[#181510]' : 'text-[#4A4335]'}`}>
+                      <Icon className={`h-3.5 w-3.5 ${selected ? 'text-[#8E6E1B]' : 'text-[#786E5C]'}`} />
                       {opt.label}
                     </span>
                     <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                       opt.id === 'quick'
                         ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-slate-100 text-slate-600'
+                        : 'bg-[#F3EDE0] text-[#5C5343]'
                     }`}>
                       {opt.id !== 'quick' && modelLoaded ? 'Loaded' : opt.badge}
                     </span>
                   </div>
-                  <span className="mt-1 text-[11px] leading-snug text-slate-500">{opt.subtitle}</span>
+                  <span className="mt-1 text-[11px] leading-snug text-[#786E5C]">{opt.subtitle}</span>
                 </button>
               );
             })}
@@ -607,16 +608,16 @@ export function EnhanceTextModal({
         </div>
 
         {/* Footer Actions */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white px-5 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E5DCC8] bg-white px-5 py-3.5">
           <div className="flex flex-wrap items-center gap-2">
             {canRestore && (
               <button
                 type="button"
                 disabled={isBusy}
                 onClick={onRestoreOriginal}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                className="acph-btn acph-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold disabled:opacity-40"
               >
-                <RotateCcw className="h-3.5 w-3.5" />
+                <RotateCcw className="h-3.5 w-3.5 text-[#8E6E1B]" />
                 Restore Original
               </button>
             )}
@@ -624,9 +625,9 @@ export function EnhanceTextModal({
               type="button"
               disabled={!enhancedText.trim() || isBusy}
               onClick={() => void handleCopy()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+              className="acph-btn acph-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold disabled:opacity-40"
             >
-              {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+              {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5 text-[#8E6E1B]" />}
               {copied ? 'Copied' : 'Copy'}
             </button>
           </div>
@@ -636,7 +637,7 @@ export function EnhanceTextModal({
               type="button"
               disabled={loadingModel}
               onClick={handleCancel}
-              className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+              className="acph-btn acph-btn-secondary rounded-xl px-3.5 py-2 text-xs font-semibold disabled:opacity-40"
             >
               {streaming ? 'Cancel' : 'Close'}
             </button>
@@ -644,16 +645,16 @@ export function EnhanceTextModal({
               type="button"
               disabled={isBusy || needsLlmLoad}
               onClick={handleRetry}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-40"
+              className="acph-btn acph-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold disabled:opacity-40"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
+              <RefreshCw className="h-3.5 w-3.5 text-[#8E6E1B]" />
               Retry
             </button>
             <button
               type="button"
               disabled={!canApply}
               onClick={() => onApply(enhancedText)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-40"
+              className="acph-btn acph-btn-gold inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Check className="h-3.5 w-3.5" />
               Apply

@@ -110,13 +110,13 @@ export const PdfPreview: React.FC<Props> = ({ record, activePage = 1, onPageChan
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center gap-4 py-16 text-center acph-fade-in">
-        <AcphLogo size="lg" className="acph-logo-pulse ring-1 ring-amber-700/15" />
+        <AcphLogo size="lg" className="acph-logo-pulse ring-1 ring-[#BF9B30]/35" />
         <div className="space-y-1">
-          <p className="acph-heading text-sm font-bold text-[#0c1b2e]">Preparing ACPH Document Preview…</p>
-          <p className="text-xs text-slate-500">Rendering official template pages and signatures</p>
+          <p className="acph-heading text-sm font-bold text-[#181510]">Preparing ACPH Document Preview…</p>
+          <p className="text-xs text-[#786E5C]">Rendering official template pages and signatures</p>
         </div>
-        <div className="h-1 w-40 overflow-hidden rounded-full bg-slate-200">
-          <div className="acph-progress-bar h-full w-2/5 rounded-full bg-gradient-to-r from-[#0c1b2e] via-teal-700 to-[#0c1b2e]" />
+        <div className="acph-progress-track h-1.5 w-44 overflow-hidden rounded-full">
+          <div className="acph-progress-bar acph-progress-fill-gold h-full w-2/5 rounded-full" />
         </div>
       </div>
     );
@@ -133,29 +133,30 @@ export const PdfPreview: React.FC<Props> = ({ record, activePage = 1, onPageChan
   return (
     <div
       ref={containerRef}
-      className={`flex w-full flex-col items-center gap-4 acph-enter ${isFullscreen ? 'bg-slate-200/95 p-4 overflow-auto' : ''}`}
+      className={`flex w-full flex-col items-center gap-4 acph-enter ${isFullscreen ? 'bg-[#181510]/95 p-4 overflow-auto' : ''}`}
     >
-      {/* Premium Document Toolbar */}
-      <div className="acph-card flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 sm:gap-3 rounded-2xl px-3 sm:px-4 py-2.5">
+      {/* Premium Document Viewer Control Suite */}
+      <div className="acph-card-luxe relative flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 sm:gap-3 overflow-hidden rounded-2xl px-3.5 sm:px-5 py-3">
+        <div className="acph-gold-rule absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => changePage(activePage - 1)}
             disabled={activePage <= 1}
-            className="acph-btn inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+            className="acph-btn acph-btn-secondary inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-40"
           >
-            <ChevronLeft className="h-3.5 w-3.5" /> Prev
+            <ChevronLeft className="h-3.5 w-3.5 text-[#8E6E1B]" /> Prev
           </button>
-          <span className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-bold tabular-nums text-[#0c1b2e]">
+          <span className="rounded-xl border border-[#BF9B30]/45 bg-gradient-to-r from-[#FFFDF7] to-[#FFF5CE] px-3.5 py-1.5 text-xs font-extrabold tabular-nums text-[#181510]">
             Page {activePage} of {pageCount}
           </span>
           <button
             type="button"
             onClick={() => changePage(activePage + 1)}
             disabled={activePage >= pageCount}
-            className="acph-btn inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+            className="acph-btn acph-btn-secondary inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-40"
           >
-            Next <ChevronRight className="h-3.5 w-3.5" />
+            Next <ChevronRight className="h-3.5 w-3.5 text-[#8E6E1B]" />
           </button>
         </div>
 
@@ -165,16 +166,16 @@ export const PdfPreview: React.FC<Props> = ({ record, activePage = 1, onPageChan
             onClick={() => stepZoom(-1)}
             disabled={scale <= ZOOM_STEPS[0]}
             aria-label="Zoom out"
-            className="acph-btn rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+            className="acph-btn acph-btn-secondary rounded-xl p-1.5 disabled:opacity-40"
           >
-            <ZoomOut className="h-3.5 w-3.5" />
+            <ZoomOut className="h-3.5 w-3.5 text-[#8E6E1B]" />
           </button>
           <label className="sr-only" htmlFor="pdf-zoom-select">Zoom level</label>
           <select
             id="pdf-zoom-select"
             value={scale}
             onChange={(event) => setScale(Number(event.target.value))}
-            className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-800"
+            className="rounded-xl border border-[#D3C5A6] bg-white px-2.5 py-1 text-xs font-bold text-[#181510]"
           >
             {ZOOM_STEPS.map((value) => (
               <option key={value} value={value}>{Math.round(value * 100)}%</option>
@@ -185,23 +186,23 @@ export const PdfPreview: React.FC<Props> = ({ record, activePage = 1, onPageChan
             onClick={() => stepZoom(1)}
             disabled={scale >= ZOOM_STEPS[ZOOM_STEPS.length - 1]}
             aria-label="Zoom in"
-            className="acph-btn rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+            className="acph-btn acph-btn-secondary rounded-xl p-1.5 disabled:opacity-40"
           >
-            <ZoomIn className="h-3.5 w-3.5" />
+            <ZoomIn className="h-3.5 w-3.5 text-[#8E6E1B]" />
           </button>
           <button
             type="button"
             onClick={toggleFullscreen}
             aria-label={isFullscreen ? 'Exit full screen' : 'Full screen preview'}
             title={isFullscreen ? 'Exit full screen' : 'Full screen preview'}
-            className="acph-btn ml-1 rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 hover:bg-slate-50"
+            className="acph-btn acph-btn-dark ml-1 rounded-xl p-1.5"
           >
-            {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+            {isFullscreen ? <Minimize2 className="h-3.5 w-3.5 text-[#FFE28A]" /> : <Maximize2 className="h-3.5 w-3.5 text-[#FFE28A]" />}
           </button>
         </div>
       </div>
 
-      {/* Page Pill Selector */}
+      {/* Page Thumbnail Pill Strip */}
       <nav aria-label="Document pages" className="flex flex-wrap justify-center gap-1.5">
         {Array.from({ length: pageCount }, (_, index) => index + 1).map((page) => (
           <button
@@ -209,10 +210,10 @@ export const PdfPreview: React.FC<Props> = ({ record, activePage = 1, onPageChan
             type="button"
             onClick={() => changePage(page)}
             aria-current={page === activePage ? 'page' : undefined}
-            className={`acph-btn min-w-[30px] rounded-lg border px-2 py-1 text-xs font-semibold tabular-nums ${
+            className={`acph-btn min-w-[34px] rounded-xl border px-2.5 py-1 text-xs font-bold tabular-nums ${
               page === activePage
-                ? 'border-[#0c1b2e] bg-[#0c1b2e] text-white shadow-xs'
-                : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900'
+                ? 'acph-btn-gold'
+                : 'border-[#D8CAAE] bg-white text-[#5C5343] hover:border-[#BF9B30] hover:text-[#181510]'
             }`}
           >
             {page}
@@ -220,9 +221,11 @@ export const PdfPreview: React.FC<Props> = ({ record, activePage = 1, onPageChan
         ))}
       </nav>
 
-      {/* Elevated A4 Sheet Frame (PDF bytes & template 100% untouched) */}
-      <div className="max-w-full overflow-auto rounded-sm bg-white ring-1 ring-slate-900/10 shadow-[0_24px_60px_-20px_rgba(12,27,46,0.28)]">
-        <canvas ref={canvasRef} className="block" />
+      {/* Studio Matting Frame Around Untouched Original ACPH PDF Sheet */}
+      <div className="w-full max-w-4xl rounded-2xl border border-[#D8CAAE] bg-gradient-to-b from-[#231E16] via-[#1B1711] to-[#14110D] p-2.5 sm:p-5 shadow-[0_28px_64px_-22px_rgba(18,16,12,0.45)] flex justify-center overflow-x-auto">
+        <div className="max-w-full overflow-auto rounded-sm bg-white ring-1 ring-[#FFE28A]/30 shadow-[0_20px_50px_rgba(0,0,0,0.45)]">
+          <canvas ref={canvasRef} className="block" />
+        </div>
       </div>
     </div>
   );

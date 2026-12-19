@@ -794,7 +794,7 @@ try {
   await adminPage.locator('#login-username').fill('PH1');
   await adminPage.locator('#login-password').fill('AdminStrong#1');
   await adminPage.getByRole('button', { name: /Sign in as Admin/i }).click();
-  await adminPage.getByText('Healer Accounts').waitFor({ timeout: 10000 });
+  await adminPage.getByText('Healer Accounts', { exact: true }).waitFor({ timeout: 10000 });
   // Admin can reveal registered healer username & password
   await adminPage.getByRole('button', { name: /Show password for Dr\. Healer Alpha/i }).click();
   await adminPage.getByText('HealerPassA#1').waitFor();

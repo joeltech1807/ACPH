@@ -26,15 +26,16 @@ export const Section5ProtocolUnderstanding: React.FC<Section5ProtocolUnderstandi
   return (
     <div className="space-y-5">
       {/* Header matching Page 5 */}
-      <div className="border-b border-slate-200 pb-4">
-        <h2 className="text-lg font-bold uppercase tracking-wide text-slate-900">
+      <div className="border-b border-[#E5DCC8] pb-4">
+        <p className="acph-eyebrow">Section 05 · Clinical Rationale</p>
+        <h2 className="acph-heading text-lg font-bold uppercase tracking-wide text-[#181510]">
           HEALER&apos;S UNDERSTANDING OF PROTOCOL USED
         </h2>
-        <p className="mt-1 text-sm text-slate-700">
+        <p className="mt-1 text-sm text-[#4A4335]">
           Name the treated chakras and explain why have they been treated with these specific colors
           for this ailment
         </p>
-        <p className="mt-0.5 text-xs text-slate-500">ACPH Guidebook – Page 26 (PDF Page 5)</p>
+        <p className="mt-0.5 text-xs text-[#786E5C]">ACPH Guidebook – Page 26 (PDF Page 5)</p>
       </div>
 
       {/* Mobile stacked cards vs. Tablet/Desktop three-column table */}
@@ -49,9 +50,9 @@ export const Section5ProtocolUnderstanding: React.FC<Section5ProtocolUnderstandi
             <p><strong>Energising:</strong> LWG, LWB (pain relief), LWV (increase potency)</p>
           </div>
           {normalizedRows.map((row, idx) => (
-            <div key={row.id} className="rounded-lg border border-slate-300 bg-white p-3 space-y-3 shadow-xs">
-              <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-800">
+            <div key={row.id} className="acph-subcard rounded-xl p-3.5 space-y-3">
+              <div className="flex items-center justify-between border-b border-[#ECE3D0] pb-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#6E5410]">
                   Row {idx + 1} of 13
                 </span>
               </div>
@@ -98,38 +99,38 @@ export const Section5ProtocolUnderstanding: React.FC<Section5ProtocolUnderstandi
           ))}
         </div>
       ) : (
-      <div className="overflow-x-auto rounded-lg border border-slate-300 bg-white">
-        <table className="w-full min-w-[820px] border-collapse text-left text-xs">
+      <div className="acph-table-wrap overflow-x-auto rounded-xl">
+        <table className="acph-table w-full min-w-[820px] border-collapse text-left text-xs">
           <thead>
-            <tr className="bg-slate-100 text-slate-800">
-              <th className="border border-slate-300 px-3 py-2.5 font-bold uppercase tracking-wide w-1/3 align-top">
+            <tr>
+              <th className="border border-[#DED2B8] px-3 py-2.5 font-bold uppercase tracking-wide w-1/3 align-top">
                 CHAKRAS / ORGANS / AFFECTED PARTS AND REASON FOR TREATING THEM IN THIS HEALING
               </th>
-              <th className="border border-slate-300 px-3 py-2.5 font-bold uppercase tracking-wide w-1/3 align-top">
+              <th className="border border-[#DED2B8] px-3 py-2.5 font-bold uppercase tracking-wide w-1/3 align-top">
                 CLEANSING COLORS AND THEIR PROPERTIES USED IN THIS PROTOCOL
               </th>
-              <th className="border border-slate-300 px-3 py-2.5 font-bold uppercase tracking-wide w-1/3 align-top">
+              <th className="border border-[#DED2B8] px-3 py-2.5 font-bold uppercase tracking-wide w-1/3 align-top">
                 ENERGISING COLORS AND THEIR PROPERTIES USED IN THIS PROTOCOL
               </th>
             </tr>
             {/* Instructional Example Row (not patient data) */}
-            <tr className="bg-slate-50/90 text-slate-600 italic">
-              <td className="border border-slate-300 px-3 py-2 align-top leading-relaxed">
-                <span className="not-italic font-semibold text-slate-500 block text-[10px] uppercase mb-0.5">
+            <tr className="bg-[#FFFDF6] text-[#5C5343] italic">
+              <td className="border border-[#E5DCC8] px-3 py-2 align-top leading-relaxed">
+                <span className="not-italic font-bold text-[#8E6E1B] block text-[10px] uppercase mb-0.5">
                   Instructional Example (Reference Only)
                 </span>
                 e.g. case of lower back pain (1 chakra per row)
                 <br />
                 Front &amp; back SP &amp; Liver (suppressed emotions)
               </td>
-              <td className="border border-slate-300 px-3 py-2 align-top leading-relaxed">
-                <span className="not-italic font-semibold text-slate-500 block text-[10px] uppercase mb-0.5">
+              <td className="border border-[#E5DCC8] px-3 py-2 align-top leading-relaxed">
+                <span className="not-italic font-bold text-[#8E6E1B] block text-[10px] uppercase mb-0.5">
                   Instructional Example (Reference Only)
                 </span>
                 LWG (cleansing), LWO (expelling stress)
               </td>
-              <td className="border border-slate-300 px-3 py-2 align-top leading-relaxed">
-                <span className="not-italic font-semibold text-slate-500 block text-[10px] uppercase mb-0.5">
+              <td className="border border-[#E5DCC8] px-3 py-2 align-top leading-relaxed">
+                <span className="not-italic font-bold text-[#8E6E1B] block text-[10px] uppercase mb-0.5">
                   Instructional Example (Reference Only)
                 </span>
                 LWG (cleansing), LWB (pain relief), LWV (increase the potency of previous colors).
@@ -139,18 +140,18 @@ export const Section5ProtocolUnderstanding: React.FC<Section5ProtocolUnderstandi
           </thead>
           <tbody>
             {normalizedRows.map((row, idx) => (
-              <tr key={row.id} className="hover:bg-slate-50/50">
-                <td className="border border-slate-300 p-2 align-top">
+              <tr key={row.id}>
+                <td className="border border-[#E5DCC8] p-2 align-top">
                   <textarea
                     rows={3}
                     value={row.chakrasOrgansReason}
                     onChange={(e) => updateCell(row.id, 'chakrasOrgansReason', e.target.value)}
                     aria-label={`Row ${idx + 1} Chakras / Organs / Affected Parts and Reason`}
                     placeholder="Enter treated chakra / organ and reason..."
-                    className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                    className="w-full rounded-lg border border-[#D3C5A6] px-2.5 py-1.5 text-xs text-[#181510]"
                   />
                 </td>
-                <td className="border border-slate-300 p-2 align-top">
+                <td className="border border-[#E5DCC8] p-2 align-top">
                   <textarea
                     rows={3}
                     value={row.cleansingColorsProperties}
@@ -159,10 +160,10 @@ export const Section5ProtocolUnderstanding: React.FC<Section5ProtocolUnderstandi
                     }
                     aria-label={`Row ${idx + 1} Cleansing Colors and Properties`}
                     placeholder="Enter cleansing colors and their properties..."
-                    className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                    className="w-full rounded-lg border border-[#D3C5A6] px-2.5 py-1.5 text-xs text-[#181510]"
                   />
                 </td>
-                <td className="border border-slate-300 p-2 align-top">
+                <td className="border border-[#E5DCC8] p-2 align-top">
                   <textarea
                     rows={3}
                     value={row.energisingColorsProperties}
@@ -171,7 +172,7 @@ export const Section5ProtocolUnderstanding: React.FC<Section5ProtocolUnderstandi
                     }
                     aria-label={`Row ${idx + 1} Energising Colors and Properties`}
                     placeholder="Enter energising colors and their properties..."
-                    className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                    className="w-full rounded-lg border border-[#D3C5A6] px-2.5 py-1.5 text-xs text-[#181510]"
                   />
                 </td>
               </tr>

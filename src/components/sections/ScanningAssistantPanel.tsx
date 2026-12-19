@@ -427,16 +427,17 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
   return (
     <section
       aria-label="Guided Scanning Assistant"
-      className="no-print acph-card acph-enter rounded-2xl border-teal-200/80 bg-gradient-to-b from-teal-50/50 to-white p-3.5 sm:p-4 space-y-3"
+      className="no-print acph-card-luxe acph-enter relative overflow-hidden rounded-2xl p-3.5 sm:p-4 space-y-3"
     >
+      <div className="acph-shimmer-bar absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
       {/* Top status bar */}
-      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-blue-100 pb-2.5">
+      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#E5DCC8] pb-2.5">
         <div className="min-w-0 space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-blue-900">
+            <span className="text-xs font-extrabold uppercase tracking-wider text-[#181510]">
               Scanning Assistant
             </span>
-            <span className="rounded-full border border-blue-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-blue-800">
+            <span className="rounded-full border border-[#BF9B30]/45 bg-[#FFF5CE] px-2.5 py-0.5 text-[10px] font-bold text-[#6E5410]">
               {sheetLabel}
             </span>
             {paused && (
@@ -445,17 +446,17 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
               </span>
             )}
           </div>
-          <p className="text-xs font-semibold text-slate-900">
+          <p className="text-xs font-semibold text-[#181510]">
             {progress.activeRowLabel ? (
               <>
                 {progress.activeRowLabel}
-                <span className="font-normal text-slate-500"> · {currentLocationLabel}</span>
+                <span className="font-normal text-[#786E5C]"> · {currentLocationLabel}</span>
               </>
             ) : (
               currentLocationLabel
             )}
           </p>
-          <p className="text-[11px] text-slate-600">
+          <p className="text-[11px] text-[#5C5343]">
             {progress.activeRowLabel && step.kind === 'field' && (
               <>
                 <strong>{progress.activeRowLabel}</strong> – {progress.rowFilled} of {progress.rowTotal} fields completed ·{' '}
@@ -475,9 +476,9 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
             }}
             title={voiceEnabled ? 'Mute spoken questions' : 'Speak questions aloud'}
             aria-label={voiceEnabled ? 'Mute spoken questions' : 'Speak questions aloud'}
-            className="rounded-md border border-slate-300 bg-white p-1.5 text-slate-700 hover:bg-slate-50"
+            className="acph-btn acph-btn-secondary rounded-lg p-1.5"
           >
-            {voiceEnabled ? <Volume2 className="h-3.5 w-3.5 text-blue-700" /> : <VolumeX className="h-3.5 w-3.5 text-slate-400" />}
+            {voiceEnabled ? <Volume2 className="h-3.5 w-3.5 text-[#8E6E1B]" /> : <VolumeX className="h-3.5 w-3.5 text-[#9A8F7A]" />}
           </button>
           <button
             type="button"
@@ -491,15 +492,15 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
                 setPaused(true);
               }
             }}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+            className="acph-btn acph-btn-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold"
           >
-            {paused ? <Play className="h-3 w-3 text-emerald-700" /> : <Pause className="h-3 w-3 text-amber-700" />}
+            {paused ? <Play className="h-3 w-3 text-emerald-700" /> : <Pause className="h-3 w-3 text-[#8E6E1B]" />}
             {paused ? 'Resume' : 'Pause'}
           </button>
           <button
             type="button"
             onClick={handleFinishSheet}
-            className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+            className="acph-btn inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
           >
             <CheckCircle2 className="h-3 w-3" />
             Finish Sheet
@@ -511,7 +512,7 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
               cancelSpeech();
               onClose();
             }}
-            className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+            className="acph-btn inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
           >
             <Square className="h-3 w-3" />
             Stop Scanning
@@ -520,27 +521,27 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
       </div>
 
       {/* Progress bar */}
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+      <div className="acph-progress-track h-1.5 w-full overflow-hidden rounded-full">
         <div
-          className="h-full bg-blue-600 transition-all duration-300"
+          className="acph-progress-fill-gold h-full transition-all duration-300"
           style={{ width: `${progress.totalRows > 0 ? Math.round((progress.completedRows / progress.totalRows) * 100) : 0}%` }}
         />
       </div>
 
       {/* Compact conversation transcript */}
-      <div ref={messagesBoxRef} className="max-h-40 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2.5 space-y-2 text-xs">
+      <div ref={messagesBoxRef} className="max-h-40 overflow-y-auto rounded-xl border border-[#E5DCC8] bg-white p-2.5 space-y-2 text-xs">
         {messages.map((m) => (
           <div
             key={m.id}
             className={`acph-bubble-in flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
           >
             <div
-              className={`max-w-[90%] rounded-lg px-2.5 py-1.5 leading-relaxed ${
+              className={`max-w-[90%] rounded-xl px-3 py-1.5 leading-relaxed ${
                 m.role === 'user'
-                  ? 'bg-blue-700 text-white font-medium'
+                  ? 'acph-btn-dark text-[#FAF6EC] font-semibold'
                   : m.role === 'warning'
-                    ? 'border border-amber-300 bg-amber-50 text-amber-950 font-medium'
-                    : 'border border-slate-200 bg-slate-50 text-slate-900'
+                    ? 'border border-[#F1B501]/55 bg-[#FFF5CE] text-[#6E5410] font-medium'
+                    : 'border border-[#E5DCC8] bg-[#FAF6EC] text-[#181510]'
               }`}
             >
               {m.text}
@@ -557,12 +558,12 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
               key={opt.label}
               type="button"
               onClick={() => handleSubmit(opt.send)}
-              className={`rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors ${
+              className={`acph-btn rounded-xl border px-3 py-1.5 text-xs font-semibold ${
                 opt.tone === 'primary'
-                  ? 'border-blue-700 bg-blue-700 text-white hover:bg-blue-800'
+                  ? 'acph-btn-gold font-bold'
                   : opt.tone === 'option'
-                    ? 'border-blue-200 bg-white text-blue-900 hover:bg-blue-50 hover:border-blue-400'
-                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                    ? 'border-[#BF9B30]/45 bg-white text-[#181510] hover:border-[#BF9B30] hover:bg-[#FFF6D6]'
+                    : 'acph-btn-secondary'
               }`}
             >
               {opt.label}
@@ -635,7 +636,7 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
             <button
               type="submit"
               aria-label="Send answer"
-              className="inline-flex shrink-0 items-center gap-1 rounded-md bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+              className="acph-btn acph-btn-gold inline-flex shrink-0 items-center gap-1 rounded-xl px-3.5 py-2 text-xs font-bold"
             >
               <Send className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Send</span>
@@ -645,14 +646,14 @@ export const ScanningAssistantPanel: React.FC<ScanningAssistantPanelProps> = ({
       )}
 
       {mic.isSessionActive && mic.isSpeakingTts && (
-        <p className="text-[11px] italic text-slate-600" role="status" aria-live="polite">
+        <p className="text-[11px] italic text-[#786E5C]" role="status" aria-live="polite">
           AI speaking question — microphone paused to prevent echo…
         </p>
       )}
 
       {mic.isSessionActive && !mic.isSpeakingTts && (
-        <p className="inline-flex items-center gap-2 text-[11px] italic text-teal-800" role="status" aria-live="polite">
-          <VoiceWaveform active tone="teal" />
+        <p className="inline-flex items-center gap-2 text-[11px] italic font-medium text-[#6E5410]" role="status" aria-live="polite">
+          <VoiceWaveform active tone="gold" />
           <span>
             {mic.interimTranscript
               ? `Hearing: “${mic.interimTranscript}”…`

@@ -21,18 +21,19 @@ export const Section6AdditionalComments: React.FC<Section6AdditionalCommentsProp
 
   return (
     <div className="space-y-6">
-      <div className="border-b border-slate-200 pb-4">
-        <h2 className="text-lg font-bold uppercase tracking-wide text-slate-900">
+      <div className="border-b border-[#E5DCC8] pb-4">
+        <p className="acph-eyebrow">Section 06 · Concluding Summary &amp; Attestation</p>
+        <h2 className="acph-heading text-lg font-bold uppercase tracking-wide text-[#181510]">
           HEALER&apos;S ADDITIONAL COMMENTS
         </h2>
-        <p className="mt-0.5 text-xs text-slate-500">ACPH Guidebook – Page 27</p>
+        <p className="mt-0.5 text-xs text-[#786E5C]">ACPH Guidebook – Page 27</p>
       </div>
 
       {/* Large multiline text area */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+      <div className="acph-subcard rounded-2xl p-5">
         <label
           htmlFor="healers-additional-comments"
-          className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-2"
+          className="block text-xs font-bold uppercase tracking-wider text-[#6E5410] mb-2"
         >
           Healer&apos;s Additional Comments
         </label>
@@ -42,16 +43,16 @@ export const Section6AdditionalComments: React.FC<Section6AdditionalCommentsProp
           value={data.healersAdditionalComments}
           onChange={(e) => updateField('healersAdditionalComments', e.target.value)}
           placeholder="Enter additional observations, healing progress notes, or concluding comments..."
-          className="w-full rounded-md border border-slate-300 px-3 py-2.5 text-sm text-slate-900 leading-relaxed focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+          className="w-full rounded-xl border border-[#D3C5A6] px-3.5 py-2.5 text-sm text-[#181510] leading-relaxed"
         />
       </div>
 
       {/* Bottom Row 1: Total No. of Healings + Is the Healing Still Continued? */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        <div className="rounded-lg border border-slate-300 bg-white p-4">
+        <div className="acph-subcard rounded-xl p-4">
           <label
             htmlFor="total-no-healings"
-            className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-2"
+            className="block text-xs font-bold uppercase tracking-wider text-[#6E5410] mb-2"
           >
             Total No. of Healings
           </label>
@@ -61,12 +62,12 @@ export const Section6AdditionalComments: React.FC<Section6AdditionalCommentsProp
             value={data.totalNoOfHealings}
             onChange={(e) => updateField('totalNoOfHealings', e.target.value)}
             placeholder="Enter total number of healings"
-            className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+            className="w-full rounded-lg border border-[#D3C5A6] px-3 py-2 text-sm text-[#181510]"
           />
         </div>
 
-        <div className="rounded-lg border border-slate-300 bg-white p-4">
-          <span className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">
+        <div className="acph-subcard rounded-xl p-4">
+          <span className="block text-xs font-bold uppercase tracking-wider text-[#6E5410] mb-2">
             Is the Healing Still Continued?
           </span>
           <div className="flex items-center gap-3">
@@ -78,10 +79,10 @@ export const Section6AdditionalComments: React.FC<Section6AdditionalCommentsProp
                   type="button"
                   onClick={() => updateField('isHealingStillContinued', selected ? '' : opt)}
                   aria-pressed={selected}
-                  className={`min-w-[84px] rounded-md border px-5 py-2 text-xs font-bold tracking-wider transition-colors ${
+                  className={`acph-btn min-w-[88px] rounded-xl border px-5 py-2 text-xs font-bold tracking-wider ${
                     selected
-                      ? 'border-blue-700 bg-blue-50 text-blue-800'
-                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                      ? 'acph-pill-active'
+                      : 'border-[#D3C5A6] bg-white text-[#4A4335] hover:border-[#BF9B30] hover:bg-[#FFFDF7]'
                   }`}
                 >
                   {opt}
@@ -92,7 +93,7 @@ export const Section6AdditionalComments: React.FC<Section6AdditionalCommentsProp
               <button
                 type="button"
                 onClick={() => updateField('isHealingStillContinued', '')}
-                className="text-xs text-slate-500 underline hover:text-slate-700 ml-1"
+                className="text-xs font-medium text-[#786E5C] underline hover:text-[#181510] ml-1"
               >
                 Clear
               </button>
@@ -102,11 +103,11 @@ export const Section6AdditionalComments: React.FC<Section6AdditionalCommentsProp
       </div>
 
       {/* Bottom Row 2: Last Healing Date, Last Feedback Date, Signature of the Healer */}
-      <div className="rounded-lg border border-slate-300 bg-white p-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="acph-subcard rounded-xl p-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div>
           <label
             htmlFor="last-healing-date"
-            className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5"
+            className="block text-xs font-bold uppercase tracking-wider text-[#6E5410] mb-1.5"
           >
             Last Healing Date
           </label>
@@ -115,14 +116,14 @@ export const Section6AdditionalComments: React.FC<Section6AdditionalCommentsProp
             type="date"
             value={data.lastHealingDate}
             onChange={(e) => updateField('lastHealingDate', e.target.value)}
-            className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+            className="w-full rounded-lg border border-[#D3C5A6] px-3 py-2 text-sm text-[#181510]"
           />
         </div>
 
         <div>
           <label
             htmlFor="last-feedback-date"
-            className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5"
+            className="block text-xs font-bold uppercase tracking-wider text-[#6E5410] mb-1.5"
           >
             Last Feedback Date
           </label>
@@ -131,27 +132,27 @@ export const Section6AdditionalComments: React.FC<Section6AdditionalCommentsProp
             type="date"
             value={data.lastFeedbackDate}
             onChange={(e) => updateField('lastFeedbackDate', e.target.value)}
-            className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+            className="w-full rounded-lg border border-[#D3C5A6] px-3 py-2 text-sm text-[#181510]"
           />
         </div>
 
         <div>
           <label
             htmlFor="signature-healer-final"
-            className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5"
+            className="block text-xs font-bold uppercase tracking-wider text-[#6E5410] mb-1.5"
           >
             Signature of the Healer
           </label>
           {healerSignatureImage ? (
             <div className="space-y-1.5">
-              <div className="rounded-md border border-emerald-200 bg-slate-50 px-3 py-2 flex items-center justify-center min-h-[60px]">
+              <div className="rounded-xl border border-[#BF9B30]/50 bg-gradient-to-b from-white to-[#FFF9E6] px-3 py-2 flex items-center justify-center min-h-[60px] shadow-xs">
                 <img
                   src={healerSignatureImage}
                   alt="Healer profile signature"
                   className="max-h-12 max-w-full object-contain grayscale contrast-125"
                 />
               </div>
-              <p className="text-[11px] text-emerald-800">
+              <p className="text-[11px] font-medium text-[#6E5410]">
                 Applied automatically from your profile signature.
               </p>
             </div>
@@ -163,9 +164,9 @@ export const Section6AdditionalComments: React.FC<Section6AdditionalCommentsProp
                 value={data.signatureOfHealer}
                 onChange={(e) => updateField('signatureOfHealer', e.target.value)}
                 placeholder="Healer signature / full name"
-                className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                className="w-full rounded-lg border border-[#D3C5A6] px-3 py-2 text-sm text-[#181510]"
               />
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-[#786E5C]">
                 Upload once via <strong>Upload Signature</strong> in the top bar in home dashboard page to apply automatically.
               </p>
             </div>
@@ -175,4 +176,3 @@ export const Section6AdditionalComments: React.FC<Section6AdditionalCommentsProp
     </div>
   );
 };
-

@@ -93,43 +93,45 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/50 p-3 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="share-patient-title">
-      <div className="w-full max-w-lg rounded-xl bg-white p-5 shadow-2xl space-y-4 max-h-[92dvh] overflow-y-auto">
+    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-[#12100C]/60 p-3 sm:p-4 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-labelledby="share-patient-title">
+      <div className="acph-card-luxe acph-enter relative w-full max-w-lg overflow-hidden rounded-2xl p-5 shadow-2xl space-y-4 max-h-[92dvh] overflow-y-auto">
+        <div className="acph-gold-rule absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 id="share-patient-title" className="text-base font-bold text-slate-900">Share with Patient</h2>
-            <p className="text-xs text-slate-600 mt-0.5">
-              Record: <strong>{patientName || 'Unnamed Patient'}</strong>
+            <p className="acph-eyebrow">Patient Portal Access</p>
+            <h2 id="share-patient-title" className="acph-heading text-base font-bold text-[#181510]">Share with Patient</h2>
+            <p className="text-xs text-[#786E5C] mt-0.5">
+              Record: <strong className="text-[#181510]">{patientName || 'Unnamed Patient'}</strong>
             </p>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" className="rounded p-1.5 text-slate-500 hover:bg-slate-100">
+          <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1.5 text-[#786E5C] hover:bg-[#F3EDE0] hover:text-[#181510]">
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="flex gap-2 border-b border-slate-200 pb-2">
+        <div className="flex flex-wrap gap-1.5 border-b border-[#E5DCC8] pb-2.5">
           <button
             type="button"
             onClick={() => { setTab('invite'); setError(''); setNotice(''); }}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold ${tab === 'invite' ? 'bg-blue-50 text-blue-800 border border-blue-200' : 'text-slate-600 hover:bg-slate-50'}`}
+            className={`acph-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${tab === 'invite' ? 'acph-pill-active font-bold' : 'text-[#5C5343] hover:bg-[#FAF6EC]'}`}
           >
-            <Link2 className="h-3.5 w-3.5" />
+            <Link2 className="h-3.5 w-3.5 text-[#8E6E1B]" />
             Invitation Code
           </button>
           <button
             type="button"
             onClick={() => { setTab('credentials'); setError(''); setNotice(''); }}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold ${tab === 'credentials' ? 'bg-blue-50 text-blue-800 border border-blue-200' : 'text-slate-600 hover:bg-slate-50'}`}
+            className={`acph-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${tab === 'credentials' ? 'acph-pill-active font-bold' : 'text-[#5C5343] hover:bg-[#FAF6EC]'}`}
           >
-            <KeyRound className="h-3.5 w-3.5" />
+            <KeyRound className="h-3.5 w-3.5 text-[#8E6E1B]" />
             Patient Login Credentials
           </button>
           <button
             type="button"
             onClick={() => { setTab('audit'); setError(''); setNotice(''); }}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold ${tab === 'audit' ? 'bg-blue-50 text-blue-800 border border-blue-200' : 'text-slate-600 hover:bg-slate-50'}`}
+            className={`acph-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${tab === 'audit' ? 'acph-pill-active font-bold' : 'text-[#5C5343] hover:bg-[#FAF6EC]'}`}
           >
-            <History className="h-3.5 w-3.5" />
+            <History className="h-3.5 w-3.5 text-[#8E6E1B]" />
             History ({auditLogs.length})
           </button>
         </div>
@@ -137,16 +139,16 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
         {tab === 'invite' ? (
           <div className="space-y-3.5">
             {meta?.hasPatientAccount ? (
-              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
                 This patient already has an active portal login (<strong>{meta.patientAccount?.username}</strong>). Use the <strong>Patient Login Credentials</strong> tab to reset their password or disable access.
               </div>
             ) : (
               <>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Generate a secure, single-use invitation code linked <strong>only</strong> to this patient record. The patient must enter their exact full name (<strong>{patientName || 'save name first'}</strong>) and this code to activate their own portal account.
+                <p className="text-xs text-[#4A4335] leading-relaxed">
+                  Generate a secure, single-use invitation code linked <strong className="text-[#181510]">only</strong> to this patient record. The patient must enter their exact full name (<strong className="text-[#181510]">{patientName || 'save name first'}</strong>) and this code to activate their own portal account.
                 </p>
                 {!patientName.trim() && (
-                  <p className="rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
+                  <p className="rounded-xl bg-[#FFF5CE] border border-[#F1B501]/45 px-3 py-2 text-xs text-[#6E5410]">
                     Please enter and save the patient&apos;s full name first.
                   </p>
                 )}
@@ -154,31 +156,31 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
                   type="button"
                   disabled={busy || !patientName.trim()}
                   onClick={handleGenerateInvite}
-                  className="w-full rounded-md bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                  className="acph-btn acph-btn-gold w-full rounded-xl px-4 py-2.5 text-xs font-bold disabled:opacity-50"
                 >
                   {busy ? 'Generating…' : invite ? 'Generate New Invitation Code' : 'Generate Invitation Code'}
                 </button>
 
                 {invite && (
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 space-y-3">
+                  <div className="rounded-xl border border-[#D8CAAE] bg-[#FAF6EC] p-3.5 space-y-3">
                     <div>
-                      <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">Invitation Code</span>
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-[#6E5410]">Invitation Code</span>
                       <div className="mt-1 flex items-center gap-2">
-                        <code className="flex-1 rounded border border-slate-300 bg-white px-3 py-2 font-mono text-base font-bold tracking-widest text-slate-900 text-center">
+                        <code className="flex-1 rounded-xl border border-[#BF9B30]/50 bg-white px-3 py-2 font-mono text-base font-bold tracking-widest text-[#181510] text-center">
                           {invite.code}
                         </code>
-                        <button type="button" onClick={() => void copyText(invite.code, 'code')} className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100">
-                          {copied === 'code' ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                        <button type="button" onClick={() => void copyText(invite.code, 'code')} className="acph-btn acph-btn-secondary inline-flex items-center gap-1 rounded-xl px-3 py-2 text-xs font-semibold">
+                          {copied === 'code' ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5 text-[#8E6E1B]" />}
                           {copied === 'code' ? 'Copied' : 'Copy'}
                         </button>
                       </div>
                     </div>
                     <div>
-                      <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">Direct Activation Link</span>
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-[#6E5410]">Direct Activation Link</span>
                       <div className="mt-1 flex items-center gap-2">
-                        <input readOnly value={inviteUrl} className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700" />
-                        <button type="button" onClick={() => void copyText(inviteUrl, 'link')} className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">
-                          {copied === 'link' ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                        <input readOnly value={inviteUrl} className="min-w-0 flex-1 rounded-xl border border-[#D3C5A6] bg-white px-2.5 py-1.5 text-xs text-[#4A4335]" />
+                        <button type="button" onClick={() => void copyText(inviteUrl, 'link')} className="acph-btn acph-btn-secondary inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold">
+                          {copied === 'link' ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5 text-[#8E6E1B]" />}
                           {copied === 'link' ? 'Copied' : 'Copy'}
                         </button>
                       </div>
@@ -186,12 +188,12 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
                     <button
                       type="button"
                       onClick={openWhatsAppInvite}
-                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-md bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                      className="acph-btn w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
                     >
                       <MessageCircle className="h-4 w-4" />
                       Share Invitation via WhatsApp
                     </button>
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-[11px] text-[#786E5C]">
                       Expires: {new Date(invite.expiresAt).toLocaleString()}
                     </p>
                   </div>
@@ -201,37 +203,37 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
           </div>
         ) : tab === 'credentials' ? (
           <form onSubmit={handleSaveCredentials} className="space-y-3">
-            <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px] text-slate-600">
-              <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-700 mt-0.5" />
+            <div className="flex items-start gap-2 rounded-xl border border-[#E5DCC8] bg-[#FAF6EC] p-2.5 text-[11px] text-[#4A4335]">
+              <ShieldCheck className="h-4 w-4 shrink-0 text-[#8E6E1B] mt-0.5" />
               <span>Only you (the responsible owner of this record) can create, change, reset, or disable this patient&apos;s username and password. The patient, other healers, and the Admin cannot edit it.</span>
             </div>
             {existingAccount && (
-              <div className="rounded-lg border border-blue-100 bg-blue-50/50 p-3 space-y-2">
-                <span className="block text-[10px] font-bold uppercase tracking-wider text-blue-900">Saved Patient Login (Visible Only to You)</span>
+              <div className="rounded-xl border border-[#BF9B30]/40 bg-gradient-to-r from-[#FFFDF7] to-[#FFF6D6]/70 p-3 space-y-2">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-[#6E5410]">Saved Patient Login (Visible Only to You)</span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <div className="flex items-center justify-between gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5">
+                  <div className="flex items-center justify-between gap-1.5 rounded-xl border border-[#E5DCC8] bg-white px-2.5 py-1.5">
                     <div className="min-w-0">
-                      <span className="block text-[10px] text-slate-500">Username</span>
-                      <span className="block truncate font-mono text-xs font-semibold text-slate-900">{existingAccount.username}</span>
+                      <span className="block text-[10px] text-[#786E5C]">Username</span>
+                      <span className="block truncate font-mono text-xs font-semibold text-[#181510]">{existingAccount.username}</span>
                     </div>
                     <button
                       type="button"
                       onClick={() => void copyText(existingAccount.username, 'username')}
                       title="Copy username"
-                      className="shrink-0 rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                      className="shrink-0 rounded p-1 text-[#786E5C] hover:bg-[#F3EDE0] hover:text-[#181510]"
                     >
                       {copied === 'username' ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
                     </button>
                   </div>
-                  <div className="flex items-center justify-between gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5">
+                  <div className="flex items-center justify-between gap-1.5 rounded-xl border border-[#E5DCC8] bg-white px-2.5 py-1.5">
                     <div className="min-w-0">
-                      <span className="block text-[10px] text-slate-500">Password</span>
+                      <span className="block text-[10px] text-[#786E5C]">Password</span>
                       {existingAccount.password ? (
-                        <span className="block truncate font-mono text-xs font-semibold text-slate-900">
+                        <span className="block truncate font-mono text-xs font-semibold text-[#181510]">
                           {showSavedPassword ? existingAccount.password : '••••••••'}
                         </span>
                       ) : (
-                        <span className="block text-[11px] italic text-slate-400">Set below to save</span>
+                        <span className="block text-[11px] italic text-[#9A8F7A]">Set below to save</span>
                       )}
                     </div>
                     {existingAccount.password && (
@@ -241,7 +243,7 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
                           onClick={() => setShowSavedPassword((v) => !v)}
                           title={showSavedPassword ? 'Hide password' : 'Show password'}
                           aria-label={showSavedPassword ? 'Hide password' : 'Show password'}
-                          className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                          className="rounded p-1 text-[#786E5C] hover:bg-[#F3EDE0] hover:text-[#181510]"
                         >
                           {showSavedPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                         </button>
@@ -249,7 +251,7 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
                           type="button"
                           onClick={() => void copyText(existingAccount.password ?? '', 'password')}
                           title="Copy password"
-                          className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                          className="rounded p-1 text-[#786E5C] hover:bg-[#F3EDE0] hover:text-[#181510]"
                         >
                           {copied === 'password' ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
                         </button>
@@ -258,18 +260,18 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
                   </div>
                 </div>
                 {existingAccount.password === null && (
-                  <p className="text-[11px] text-slate-600">
+                  <p className="text-[11px] text-[#5C5343]">
                     This login was created before encrypted password viewing was enabled. Enter a new password below once to store and view it here.
                   </p>
                 )}
               </div>
             )}
             <div>
-              <label htmlFor="pt-cred-user" className="block text-xs font-semibold text-slate-700 mb-1">Patient Username</label>
-              <input id="pt-cred-user" type="text" required minLength={3} value={username} onChange={(e) => setUsername(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+              <label htmlFor="pt-cred-user" className="block text-xs font-semibold text-[#4A4335] mb-1">Patient Username</label>
+              <input id="pt-cred-user" type="text" required minLength={3} value={username} onChange={(e) => setUsername(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
             </div>
             <div>
-              <label htmlFor="pt-cred-pass" className="block text-xs font-semibold text-slate-700 mb-1">
+              <label htmlFor="pt-cred-pass" className="block text-xs font-semibold text-[#4A4335] mb-1">
                 {existingAccount ? 'New Password (leave blank to keep current)' : 'Password (min 6 chars)'}
               </label>
               <div className="relative">
@@ -280,51 +282,51 @@ export const ShareWithPatientModal: React.FC<ShareWithPatientModalProps> = ({
                   minLength={6}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full rounded-md border border-slate-300 px-3 py-2 pr-9 text-sm"
+                  className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 pr-9 text-sm"
                 />
                 <button
                   type="button"
                   onClick={() => setShowInputPassword((v) => !v)}
                   title={showInputPassword ? 'Hide password' : 'Show password'}
                   aria-label={showInputPassword ? 'Hide password' : 'Show password'}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-[#786E5C] hover:bg-[#F3EDE0] hover:text-[#181510]"
                 >
                   {showInputPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
             </div>
             {existingAccount && (
-              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700">
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-[#4A4335]">
                 <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
                 Account active (uncheck to disable patient login)
               </label>
             )}
-            <button type="submit" disabled={busy} className="w-full rounded-md bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50">
+            <button type="submit" disabled={busy} className="acph-btn acph-btn-gold w-full rounded-xl px-4 py-2.5 text-xs font-bold disabled:opacity-50">
               {busy ? 'Saving…' : existingAccount ? 'Update Patient Credentials' : 'Create Patient Login'}
             </button>
           </form>
         ) : (
           <div className="space-y-2 max-h-72 overflow-y-auto">
             {auditLogs.length === 0 ? (
-              <p className="text-xs text-slate-500 py-4 text-center">No activity logged yet.</p>
+              <p className="text-xs text-[#786E5C] py-4 text-center">No activity logged yet.</p>
             ) : (
               auditLogs.map((log) => (
-                <div key={log.id} className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs flex items-start justify-between gap-2">
+                <div key={log.id} className="rounded-xl border border-[#E5DCC8] bg-[#FAF6EC] px-3 py-2 text-xs flex items-start justify-between gap-2">
                   <div>
-                    <span className="font-semibold text-slate-800">{log.actor_name || log.actor_role}</span>{' '}
-                    <span className="text-slate-600">({log.actor_role})</span> ·{' '}
-                    <span className="font-mono text-[11px] text-blue-800">{log.action}</span>
-                    {log.details && <span className="text-slate-500"> · {log.details}</span>}
+                    <span className="font-semibold text-[#181510]">{log.actor_name || log.actor_role}</span>{' '}
+                    <span className="text-[#5C5343]">({log.actor_role})</span> ·{' '}
+                    <span className="font-mono text-[11px] font-semibold text-[#6E5410]">{log.action}</span>
+                    {log.details && <span className="text-[#786E5C]"> · {log.details}</span>}
                   </div>
-                  <span className="shrink-0 text-[10px] text-slate-500">{new Date(log.created_at).toLocaleString()}</span>
+                  <span className="shrink-0 text-[10px] text-[#786E5C]">{new Date(log.created_at).toLocaleString()}</span>
                 </div>
               ))
             )}
           </div>
         )}
 
-        {notice && <p role="status" className="rounded-md bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-900">{notice}</p>}
-        {error && <p role="alert" className="rounded-md bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-800">{error}</p>}
+        {notice && <p role="status" className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-900">{notice}</p>}
+        {error && <p role="alert" className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-800">{error}</p>}
       </div>
     </div>
   );

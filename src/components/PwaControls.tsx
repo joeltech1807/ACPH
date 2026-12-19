@@ -56,7 +56,6 @@ export function PwaControls({ blockUpdate }: PwaControlsProps) {
       if (sawInitialController) {
         triggerReload();
       } else {
-        // First-ever SW claim on a fresh visit; subsequent claims will trigger mandatory reload
         sawInitialController = true;
       }
     };
@@ -86,7 +85,6 @@ export function PwaControls({ blockUpdate }: PwaControlsProps) {
       updateSW.current = registerSW({
         immediate: true,
         onNeedRefresh: () => {
-          // Mandatory automatic update: activate immediately without prompting the user
           setUpdating(true);
           if (blockUpdateRef.current) {
             pendingReloadRef.current = true;
@@ -171,55 +169,55 @@ export function PwaControls({ blockUpdate }: PwaControlsProps) {
 
   return (
     <>
-      {/* Desktop: subtle bottom-left status & install pill. Mobile (< md): only show when offline or installable, with dismiss button so it never obstructs buttons or inputs. */}
       <div
-        className={`no-print fixed bottom-2 left-2 z-[60] max-w-[calc(100vw-16px)] items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-2.5 py-1 shadow-md backdrop-blur sm:bottom-3 sm:left-3 md:flex md:rounded-lg md:p-2 ${showMobileBanner ? 'flex' : 'hidden md:flex'}`}
+        className={`no-print fixed bottom-2 left-2 z-[60] max-w-[calc(100vw-16px)] items-center gap-1.5 rounded-full border border-[#D8CAAE] bg-[#FFFDF8]/95 px-2.5 py-1 shadow-md backdrop-blur sm:bottom-3 sm:left-3 md:flex md:rounded-xl md:p-2 ${showMobileBanner ? 'flex' : 'hidden md:flex'}`}
         style={{ bottom: 'max(0.5rem, env(safe-area-inset-bottom))', left: 'max(0.5rem, env(safe-area-inset-left))' }}
       >
-        <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${online ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900'}`} role="status" aria-live="polite">
+        <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${online ? 'border border-emerald-200 bg-emerald-50 text-emerald-800' : 'border border-[#F1B501]/40 bg-[#FFF5CE] text-[#6E5410]'}`} role="status" aria-live="polite">
           {online ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
           {online ? 'Online' : 'Offline'}
         </span>
         {online
-          ? <span className="hidden md:inline px-1 text-[11px] text-slate-600">Records stay on this device.</span>
-          : <span className="max-w-[180px] sm:max-w-[260px] truncate sm:whitespace-normal px-1 text-[11px] leading-4 text-slate-700">Cached offline mode</span>}
+          ? <span className="hidden md:inline px-1 text-[11px] text-[#5C5343]">Records stay on this device.</span>
+          : <span className="max-w-[180px] sm:max-w-[260px] truncate sm:whitespace-normal px-1 text-[11px] leading-4 text-[#4A4335]">Cached offline mode</span>}
         {installed
-          ? <span className="hidden md:inline-flex items-center gap-1 px-2 text-[11px] font-semibold text-slate-600"><Download className="h-3.5 w-3.5" />Installed</span>
-          : <button type="button" onClick={() => void install()} className="inline-flex shrink-0 items-center justify-center gap-1 rounded-full md:rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800"><Download className="h-3 w-3 md:h-3.5 md:w-3.5" /><span>Install</span><span className="hidden md:inline"> App</span></button>}
+          ? <span className="hidden md:inline-flex items-center gap-1 px-2 text-[11px] font-semibold text-[#6E5410]"><Download className="h-3.5 w-3.5 text-[#BF9B30]" />Installed</span>
+          : <button type="button" onClick={() => void install()} className="acph-btn acph-btn-dark inline-flex shrink-0 items-center justify-center gap-1 rounded-full md:rounded-lg px-2.5 py-1 text-[11px] font-semibold"><Download className="h-3 w-3 md:h-3.5 md:w-3.5 text-[#FFE28A]" /><span>Install</span><span className="hidden md:inline"> App</span></button>}
         <button
           type="button"
           onClick={() => setMobilePillDismissed(true)}
           aria-label="Dismiss status bar"
-          className="md:hidden inline-flex items-center justify-center rounded-full p-1 text-slate-500 hover:bg-slate-100"
+          className="md:hidden inline-flex items-center justify-center rounded-full p-1 text-[#786E5C] hover:bg-[#F3EDE0]"
         >
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
 
       {(updating || offlineReady) && (
-        <div className="no-print fixed bottom-16 left-3 z-[75] w-[min(22rem,calc(100vw-24px))] rounded-lg border border-blue-200 bg-white px-4 py-3 shadow-xl" role="status" aria-live="polite">
+        <div className="no-print fixed bottom-16 left-3 z-[75] w-[min(22rem,calc(100vw-24px))] rounded-xl border border-[#BF9B30]/45 bg-[#FFFDF8] px-4 py-3 shadow-xl" role="status" aria-live="polite">
           <div className="flex items-center gap-2.5">
             {updating ? (
               <>
-                <RefreshCw className="h-4 w-4 shrink-0 animate-spin text-blue-700" />
-                <p className="text-xs font-semibold text-slate-900">
+                <RefreshCw className="h-4 w-4 shrink-0 animate-spin text-[#BF9B30]" />
+                <p className="text-xs font-semibold text-[#181510]">
                   {blockUpdate ? 'Saving changes and updating to the latest version…' : 'Updating to the latest version…'}
                 </p>
               </>
             ) : (
               <>
-                <p className="flex-1 text-xs font-semibold text-slate-900">ACPH is ready to work offline.</p>
-                <button type="button" onClick={() => setOfflineReady(false)} aria-label="Dismiss" className="rounded p-1 text-slate-500 hover:bg-slate-100"><X className="h-3.5 w-3.5" /></button>
+                <p className="flex-1 text-xs font-semibold text-[#181510]">ACPH is ready to work offline.</p>
+                <button type="button" onClick={() => setOfflineReady(false)} aria-label="Dismiss" className="rounded p-1 text-[#786E5C] hover:bg-[#F3EDE0]"><X className="h-3.5 w-3.5" /></button>
               </>
             )}
           </div>
         </div>
       )}
 
-      {installHelp && <div className="no-print fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/40 p-4" role="dialog" aria-modal="true" aria-labelledby="install-help-title">
-        <div className="w-full max-w-sm rounded-xl bg-white p-5 shadow-2xl">
-          <div className="flex items-start justify-between gap-3"><div><h2 id="install-help-title" className="text-base font-bold text-slate-900">Install ACPH Healing</h2><p className="mt-2 text-sm leading-5 text-slate-600">{isAppleMobile ? 'In Safari, tap Share, then choose “Add to Home Screen”.' : 'Open your browser menu and choose “Install app” or “Add to Home Screen”. The exact wording depends on your browser.'}</p></div><button type="button" onClick={() => setInstallHelp(false)} aria-label="Close instructions" className="rounded p-1 text-slate-500 hover:bg-slate-100"><X className="h-4 w-4" /></button></div>
-          <button type="button" onClick={() => setInstallHelp(false)} className="mt-4 w-full rounded-md bg-slate-900 px-3 py-2 text-sm font-semibold text-white">Got it</button>
+      {installHelp && <div className="no-print fixed inset-0 z-[100] flex items-center justify-center bg-[#12100C]/55 p-4 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-labelledby="install-help-title">
+        <div className="acph-card-luxe relative w-full max-w-sm overflow-hidden rounded-2xl p-5 shadow-2xl">
+          <div className="acph-gold-rule absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
+          <div className="flex items-start justify-between gap-3"><div><h2 id="install-help-title" className="acph-heading text-base font-bold text-[#181510]">Install ACPH Healing</h2><p className="mt-2 text-sm leading-5 text-[#4A4335]">{isAppleMobile ? 'In Safari, tap Share, then choose “Add to Home Screen”.' : 'Open your browser menu and choose “Install app” or “Add to Home Screen”. The exact wording depends on your browser.'}</p></div><button type="button" onClick={() => setInstallHelp(false)} aria-label="Close instructions" className="rounded-lg p-1 text-[#786E5C] hover:bg-[#F3EDE0]"><X className="h-4 w-4" /></button></div>
+          <button type="button" onClick={() => setInstallHelp(false)} className="acph-btn acph-btn-gold mt-4 w-full rounded-xl px-3 py-2 text-sm font-bold">Got it</button>
         </div>
       </div>}
     </>

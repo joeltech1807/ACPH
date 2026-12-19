@@ -1030,73 +1030,73 @@ export function FloatingTextToolbar() {
     {target && (
       <div ref={toolbarRef} data-floating-toolbar data-revision={revision}
         style={{ position: 'fixed', top: position.top, left: position.left, zIndex: 80 }}
-        className="flex max-w-[calc(100vw-16px)] flex-wrap items-center gap-1 rounded-md border border-blue-400 bg-sky-50 p-1 shadow-md">
+        className="flex max-w-[calc(100vw-16px)] flex-wrap items-center gap-1 rounded-xl border border-[#BF9B30]/65 bg-gradient-to-r from-[#FFFDF8] via-[#FFF7DA] to-[#FFFDF8] p-1 shadow-[0_12px_30px_-8px_rgba(24,21,16,0.22),0_2px_8px_rgba(191,155,48,0.2)]">
 
         {recPhase === 'idle' || recPhase === 'setup' ? (
           <>
             <button type="button" disabled={enhanceOpen || recPhase === 'setup'} onClick={() => void handleDictateClick()}
-              className="inline-flex items-center gap-1 rounded px-2 py-1.5 text-xs font-semibold text-slate-800 hover:bg-sky-100 focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-40"
+              className="acph-btn inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-[#181510] hover:bg-[#FFE28A]/65 focus:outline-none focus:ring-2 focus:ring-[#BF9B30] disabled:opacity-40"
               aria-label="Dictate">
-              <Mic className="h-3.5 w-3.5 text-blue-700" />Dictate
+              <Mic className="h-3.5 w-3.5 text-[#8E6E1B]" />Dictate
             </button>
             <button type="button" disabled={enhanceOpen} onClick={() => { void refreshModelAvailability(); setSettingsOpen(true); }}
-              className="rounded p-1.5 text-slate-600 hover:bg-sky-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="acph-btn rounded-lg p-1.5 text-[#5C5343] hover:bg-[#FFE28A]/65 focus:outline-none focus:ring-2 focus:ring-[#BF9B30]"
               aria-label="Local speech model settings"
               title={useMoonshine ? `Moonshine Voice (${MOONSHINE_MODELS[moonshineKey].label})` : `Local Whisper (${WHISPER_MODELS[modelKey].label})`}>
               <SlidersHorizontal className="h-3.5 w-3.5" />
             </button>
           </>
         ) : recPhase === 'loading_model' ? (
-          <div className="inline-flex items-center gap-1.5 px-2 py-1 text-xs font-semibold text-blue-800" role="status">
-            <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+          <div className="inline-flex items-center gap-1.5 px-2 py-1 text-xs font-semibold text-[#6E5410]" role="status">
+            <LoaderCircle className="h-3.5 w-3.5 animate-spin text-[#BF9B30]" />
             {engineStatus === 'downloading'
               ? `Downloading model${modelProgress?.percent ? ` (${modelProgress.percent}%)` : '…'}`
               : 'Loading model…'}
-            <button type="button" onClick={cancelDictation} className="ml-1 text-slate-600 underline hover:text-slate-900">
+            <button type="button" onClick={cancelDictation} className="ml-1 text-[#5C5343] underline hover:text-[#181510]">
               Cancel
             </button>
           </div>
         ) : isActiveRecording ? (
           <>
-            <span className="inline-flex items-center gap-1.5 px-2 text-xs font-semibold text-red-700" aria-live="polite">
-              <span className={`h-2 w-2 rounded-full ${recPhase === 'recording' ? 'bg-red-600 animate-pulse' : 'bg-amber-500'}`} />
+            <span className="inline-flex items-center gap-1.5 px-2 text-xs font-semibold text-rose-700" aria-live="polite">
+              <span className={`h-2 w-2 rounded-full ${recPhase === 'recording' ? 'bg-rose-600 animate-pulse' : 'bg-[#F1B501]'}`} />
               {recPhase === 'recording' ? 'Recording' : 'Paused'} {formatElapsedTime(elapsedSec)}
             </span>
             {recPhase === 'recording' ? (
               <button type="button" onClick={pauseRecording}
-                className="inline-flex items-center gap-1 rounded px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-sky-100"
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold text-[#4A4335] hover:bg-[#FFE28A]/60"
                 aria-label="Pause dictation">
                 <Pause className="h-3.5 w-3.5" />Pause
               </button>
             ) : (
               <button type="button" onClick={resumeRecording}
-                className="inline-flex items-center gap-1 rounded px-2 py-1.5 text-xs font-semibold text-blue-700 hover:bg-sky-100"
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold text-[#6E5410] hover:bg-[#FFE28A]/60"
                 aria-label="Resume dictation">
                 <Play className="h-3.5 w-3.5" />Resume
               </button>
             )}
             <button type="button" onClick={stopAndTranscribe}
-              className="inline-flex items-center gap-1 rounded bg-red-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
+              className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
               aria-label="Stop and transcribe">
               <Square className="h-3 w-3 fill-current" />Stop
             </button>
             <button type="button" onClick={cancelDictation}
-              className="inline-flex items-center gap-1 rounded px-2 py-1.5 text-xs font-semibold text-slate-600 hover:bg-sky-100"
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold text-[#5C5343] hover:bg-[#FFE28A]/60"
               aria-label="Cancel dictation">
               Cancel
             </button>
             {liveInterim && (
-              <span className="max-w-[260px] truncate rounded bg-white/90 px-2 py-0.5 text-[11px] italic text-slate-700 border border-blue-200" aria-live="polite" title={liveInterim}>
+              <span className="max-w-[260px] truncate rounded-lg bg-white/95 px-2 py-0.5 text-[11px] italic text-[#4A4335] border border-[#D8CAAE]" aria-live="polite" title={liveInterim}>
                 “{liveInterim}…”
               </span>
             )}
-            {statusBanner && <span className="px-1.5 text-[11px] font-medium text-amber-800" role="status">{statusBanner}</span>}
+            {statusBanner && <span className="px-1.5 text-[11px] font-medium text-[#6E5410]" role="status">{statusBanner}</span>}
           </>
         ) : (
-          <div className="inline-flex items-center gap-1.5 px-2 py-1 text-xs font-semibold text-blue-800" role="status">
-            <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+          <div className="inline-flex items-center gap-1.5 px-2 py-1 text-xs font-semibold text-[#6E5410]" role="status">
+            <LoaderCircle className="h-3.5 w-3.5 animate-spin text-[#BF9B30]" />
             {engineMessage || 'Transcribing locally…'}
-            <button type="button" onClick={cancelDictation} className="ml-1 text-slate-600 underline hover:text-slate-900">
+            <button type="button" onClick={cancelDictation} className="ml-1 text-[#5C5343] underline hover:text-[#181510]">
               Cancel
             </button>
           </div>
@@ -1105,19 +1105,19 @@ export function FloatingTextToolbar() {
         {recPhase === 'idle' && (
           <>
             <button type="button" disabled={!text.trim() || !context || identity || enhanceOpen} onClick={handleEnhanceClick}
-              className="inline-flex items-center gap-1 rounded px-2 py-1.5 text-xs font-semibold text-blue-800 hover:bg-sky-100 focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
+              className="acph-btn acph-btn-gold inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-40"
               aria-label="Enhance with AI" title={identity ? 'AI rewriting is disabled for personal identity fields.' : 'Quick grammar fix or local AI rewrite in your browser'}>
-              <Sparkles className="h-3.5 w-3.5 text-blue-700" />Enhance with AI
+              <Sparkles className="h-3.5 w-3.5 text-[#181510]" />Enhance with AI
             </button>
             {canRestoreTarget && (
               <button type="button" onClick={handleRestoreOriginal}
-                className="inline-flex items-center gap-1 rounded px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-sky-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold text-[#4A4335] hover:bg-[#FFE28A]/60"
                 aria-label="Restore original text" title="Revert last enhancement">
                 <RotateCcw className="h-3 w-3" />Restore
               </button>
             )}
             {statusBanner && <span className="px-1.5 text-[11px] font-medium text-emerald-700" role="status">{statusBanner}</span>}
-            <button type="button" onClick={() => { if (enhanceOpen) return; restoreTargetSpacing(); targetRef.current = null; setTarget(null); }} className="rounded p-1 text-slate-500 hover:bg-sky-100" aria-label="Close toolbar"><X className="h-3.5 w-3.5" /></button>
+            <button type="button" onClick={() => { if (enhanceOpen) return; restoreTargetSpacing(); targetRef.current = null; setTarget(null); }} className="rounded-lg p-1 text-[#786E5C] hover:bg-[#FFE28A]/60 hover:text-[#181510]" aria-label="Close toolbar"><X className="h-3.5 w-3.5" /></button>
           </>
         )}
       </div>

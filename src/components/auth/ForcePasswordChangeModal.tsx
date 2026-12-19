@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
-import { ShieldAlert } from 'lucide-react';
+import { KeyRound, ShieldAlert } from 'lucide-react';
 import { authApi, type AuthUser } from '../../api/client';
+import { AcphLogo } from '../AcphLogo';
+import { AmbientLotusBackdrop } from '../Illustrations';
 
 interface ForcePasswordChangeModalProps {
   user: AuthUser;
@@ -31,40 +33,48 @@ export const ForcePasswordChangeModal: React.FC<ForcePasswordChangeModalProps> =
   };
 
   return (
-    <div className="min-h-[100dvh] bg-slate-50 flex items-center justify-center p-4">
-      <div className="w-full max-w-md rounded-xl border border-amber-200 bg-white p-6 shadow-md space-y-4">
-        <div className="flex items-start gap-3">
-          <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-amber-50 text-amber-700">
-            <ShieldAlert className="h-5 w-5" />
+    <div className="acph-canvas relative min-h-[100dvh] flex items-center justify-center overflow-hidden p-4">
+      <AmbientLotusBackdrop className="absolute inset-0 h-full w-full object-cover opacity-85" />
+      <div className="acph-card-luxe acph-enter relative z-10 w-full max-w-md overflow-hidden rounded-3xl p-6 sm:p-7 shadow-xl space-y-5">
+        <div className="acph-shimmer-bar absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl border border-[#BF9B30]/40 bg-gradient-to-br from-[#FFF6D6] to-[#FFE28A] text-[#6E5410] shadow-xs">
+              <ShieldAlert className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="acph-eyebrow">Security Verification</p>
+              <h1 className="acph-heading text-base sm:text-lg font-bold text-[#181510]">Password Change Required</h1>
+            </div>
           </div>
-          <div>
-            <h1 className="text-base font-bold text-slate-900">Password Change Required</h1>
-            <p className="text-xs text-slate-600 mt-1">
-              Signed in as <strong>{user.username}</strong> ({user.role}). You must set a new permanent password before accessing the portal.
-            </p>
-          </div>
+          <AcphLogo size="sm" />
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-3">
+        <p className="rounded-xl border border-[#E5DCC8] bg-[#FAF6EC] px-3.5 py-2.5 text-xs leading-relaxed text-[#4A4335]">
+          Signed in as <strong className="text-[#181510]">{user.username}</strong> ({user.role}). Please establish a permanent personal password before entering your workspace.
+        </p>
+
+        <form onSubmit={handleSubmit} className="space-y-3.5">
           <div>
-            <label htmlFor="fp-current" className="block text-xs font-semibold text-slate-700 mb-1">Current / Temporary Password</label>
-            <input id="fp-current" type="password" required value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+            <label htmlFor="fp-current" className="block text-xs font-semibold text-[#4A4335] mb-1">Current / Temporary Password</label>
+            <input id="fp-current" type="password" required value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] bg-white px-3.5 py-2.5 text-sm" />
           </div>
           <div>
-            <label htmlFor="fp-new" className="block text-xs font-semibold text-slate-700 mb-1">New Password (min 6 characters)</label>
-            <input id="fp-new" type="password" required minLength={6} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+            <label htmlFor="fp-new" className="block text-xs font-semibold text-[#4A4335] mb-1">New Password (min 6 characters)</label>
+            <input id="fp-new" type="password" required minLength={6} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] bg-white px-3.5 py-2.5 text-sm" />
           </div>
           <div>
-            <label htmlFor="fp-confirm" className="block text-xs font-semibold text-slate-700 mb-1">Confirm New Password</label>
-            <input id="fp-confirm" type="password" required minLength={6} value={confirm} onChange={(e) => setConfirm(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+            <label htmlFor="fp-confirm" className="block text-xs font-semibold text-[#4A4335] mb-1">Confirm New Password</label>
+            <input id="fp-confirm" type="password" required minLength={6} value={confirm} onChange={(e) => setConfirm(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] bg-white px-3.5 py-2.5 text-sm" />
           </div>
-          {error && <p role="alert" className="rounded-md bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</p>}
-          <button type="submit" disabled={busy} className="w-full rounded-md bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50">
+          {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800">{error}</p>}
+          <button type="submit" disabled={busy} className="acph-btn acph-btn-gold w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold disabled:opacity-50">
+            <KeyRound className="h-4 w-4" />
             {busy ? 'Updating…' : 'Update Password & Continue'}
           </button>
         </form>
 
-        <button type="button" onClick={onLogout} className="w-full text-center text-xs text-slate-500 hover:underline">
+        <button type="button" onClick={onLogout} className="w-full text-center text-xs font-semibold text-[#786E5C] hover:text-[#181510] hover:underline">
           Sign out
         </button>
       </div>

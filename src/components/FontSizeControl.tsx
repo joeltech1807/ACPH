@@ -47,14 +47,14 @@ export function FontSizeControl({ compact = false, dark = false }: FontSizeContr
     <div
       role="group"
       aria-label="Text size"
-      className={`inline-flex items-center gap-1 rounded-lg border p-0.5 ${
+      className={`inline-flex items-center gap-0.5 rounded-xl border p-0.5 ${
         dark
-          ? 'border-slate-700 bg-slate-800/80 text-slate-200'
-          : 'border-slate-200 bg-slate-50 text-slate-700'
+          ? 'border-[#3A3224] bg-[#1C1812]/90 text-[#E8DFC8]'
+          : 'border-[#E5DCC8] bg-[#F8F4EA] text-[#4A4335]'
       }`}
     >
       {!compact && (
-        <span className={`inline-flex items-center gap-1 pl-2 pr-1 text-[11px] font-semibold ${dark ? 'text-slate-300' : 'text-slate-500'}`}>
+        <span className={`inline-flex items-center gap-1 pl-2 pr-1 text-[11px] font-semibold ${dark ? 'text-[#FFE28A]' : 'text-[#786E5C]'}`}>
           <Type className="h-3.5 w-3.5" />
           Text
         </span>
@@ -68,14 +68,12 @@ export function FontSizeControl({ compact = false, dark = false }: FontSizeContr
             aria-pressed={active}
             title={opt.title}
             onClick={() => setScale(opt.id)}
-            className={`rounded-md px-2 py-1 text-xs font-bold transition-colors ${
+            className={`rounded-lg px-2 py-1 text-xs font-bold transition-all ${
               active
-                ? dark
-                  ? 'bg-teal-600 text-white'
-                  : 'bg-[#0c1b2e] text-white'
+                ? 'acph-btn-gold text-[#181510]'
                 : dark
-                  ? 'text-slate-300 hover:bg-slate-700'
-                  : 'text-slate-700 hover:bg-white'
+                  ? 'text-[#D6CCB8] hover:bg-[#2A241A] hover:text-white'
+                  : 'text-[#4A4335] hover:bg-white hover:text-[#181510]'
             }`}
           >
             {opt.label}

@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Check, CheckCircle2, Copy, Eye, EyeOff, KeyRound, LogOut, Menu, PenLine, ShieldCheck, Stethoscope, UserPlus, Users, X, XCircle } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Check, CheckCircle2, Copy, Eye, EyeOff, FileText, KeyRound, LogOut, Menu, PenLine, ShieldCheck, Stethoscope, UserPlus, Users, X, XCircle } from 'lucide-react';
 import { adminApi, authApi, type AuthUser, type HealerSummary, type RecordEnvelope } from '../../api/client';
 import type { HealingRecord } from '../../types/healingRecord';
 import { Dashboard } from '../Dashboard';
 import { AcphLogo } from '../AcphLogo';
 import { FontSizeControl } from '../FontSizeControl';
+import { WellnessBannerAccent } from '../Illustrations';
 
 interface AdminDashboardProps {
   user: AuthUser;
@@ -96,6 +97,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     void loadHealers();
   }, [loadHealers]);
 
+  const adminStats = useMemo(() => {
+    const activeHealers = healers.filter((h) => h.active).length;
+    const totalHealerPatients = healers.reduce((acc, h) => acc + (h.patientCount || 0), 0);
+    return {
+      totalHealers: healers.length,
+      activeHealers,
+      totalHealerPatients,
+      myAdminPatients: envelopes.length,
+    };
+  }, [healers, envelopes.length]);
+
   const handleCreateHealer = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(''); setNotice(''); setCreating(true);
@@ -175,54 +187,90 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   return (
     <div className="acph-canvas min-h-[100dvh] pb-16">
-      <header className="acph-header-glass border-b border-slate-200/80 sticky top-0 z-30 shadow-xs safe-top">
+      <header className="acph-dark-nav sticky top-0 z-30 shadow-md safe-top">
+        <div className="acph-shimmer-bar h-[2px] w-full" aria-hidden="true" />
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-2.5 px-3 sm:px-6 py-2.5 sm:py-3">
           <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open Admin navigation menu"
-              className="md:hidden inline-flex shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white p-2 text-slate-700 hover:bg-slate-50"
+              className="md:hidden inline-flex shrink-0 items-center justify-center rounded-xl border border-[#BF9B30]/45 bg-[#241E15] p-2 text-[#FFE28A] hover:bg-[#31291D]"
             >
               <Menu className="h-5 w-5" />
             </button>
-            <AcphLogo size="sm" className="shrink-0 ring-1 ring-amber-700/15" />
+            <AcphLogo size="sm" className="shrink-0 border-[#BF9B30]/50" />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 sm:gap-2">
-                <span className="acph-heading truncate text-sm font-bold text-[#0c1b2e]">ACPH Admin Portal</span>
-                <span className="shrink-0 rounded-full bg-[#0c1b2e] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-teal-200">Admin</span>
+                <span className="acph-heading truncate text-sm font-bold text-[#FAF6EC]">ACPH Admin Portal</span>
+                <span className="shrink-0 rounded-full border border-[#BF9B30]/60 bg-gradient-to-r from-[#FFE28A] via-[#FFC004] to-[#F1B501] px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[#181510]">
+                  Admin
+                </span>
               </div>
-              <p className="truncate text-xs text-slate-500">{user.displayName} (@{user.username})</p>
+              <p className="truncate text-xs text-[#C7BC9F]">{user.displayName} (@{user.username})</p>
             </div>
           </div>
 
           {/* Desktop navigation */}
           <div className="hidden md:flex flex-wrap items-center gap-1.5">
-            <button type="button" onClick={() => setTab('healers')} className={`acph-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${tab === 'healers' ? 'bg-[#0c1b2e] text-white shadow-xs' : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}>
+            <button
+              type="button"
+              onClick={() => setTab('healers')}
+              className={`acph-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${
+                tab === 'healers'
+                  ? 'acph-btn-gold font-bold'
+                  : 'border border-[#3A3224] bg-[#1F1A13] text-[#E8DFC8] hover:border-[#BF9B30]/60 hover:text-white'
+              }`}
+            >
               <Stethoscope className="h-3.5 w-3.5" /> Healers ({healers.length})
             </button>
-            <button type="button" onClick={() => setTab('patients')} className={`acph-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${tab === 'patients' ? 'bg-[#0c1b2e] text-white shadow-xs' : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}>
+            <button
+              type="button"
+              onClick={() => setTab('patients')}
+              className={`acph-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${
+                tab === 'patients'
+                  ? 'acph-btn-gold font-bold'
+                  : 'border border-[#3A3224] bg-[#1F1A13] text-[#E8DFC8] hover:border-[#BF9B30]/60 hover:text-white'
+              }`}
+            >
               <Users className="h-3.5 w-3.5" /> My Patients ({envelopes.length})
             </button>
-            <button type="button" onClick={() => setTab('profile')} className={`acph-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${tab === 'profile' ? 'bg-[#0c1b2e] text-white shadow-xs' : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}>
+            <button
+              type="button"
+              onClick={() => setTab('profile')}
+              className={`acph-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${
+                tab === 'profile'
+                  ? 'acph-btn-gold font-bold'
+                  : 'border border-[#3A3224] bg-[#1F1A13] text-[#E8DFC8] hover:border-[#BF9B30]/60 hover:text-white'
+              }`}
+            >
               <KeyRound className="h-3.5 w-3.5" /> Profile
             </button>
-            <button type="button" onClick={onOpenSignature} className="acph-btn inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+            <button
+              type="button"
+              onClick={onOpenSignature}
+              className="acph-btn inline-flex items-center gap-1.5 rounded-xl border border-[#BF9B30]/45 bg-[#251F16] px-3 py-1.5 text-xs font-semibold text-[#FAF6EC] hover:border-[#FFE28A] hover:bg-[#31291D]"
+            >
+              <PenLine className="h-3.5 w-3.5 text-[#FFC004]" />
               {user.signatureImage ? 'My Signature ✓' : 'Upload Signature'}
             </button>
-            <FontSizeControl compact />
-            <button type="button" onClick={onLogout} className="acph-btn inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100">
+            <FontSizeControl compact dark />
+            <button
+              type="button"
+              onClick={onLogout}
+              className="acph-btn inline-flex items-center gap-1.5 rounded-xl border border-rose-400/35 bg-rose-950/35 px-3 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-900/50"
+            >
               <LogOut className="h-3.5 w-3.5" /> Sign Out
             </button>
           </div>
 
-          {/* Mobile quick tab pill */}
+          {/* Mobile quick sign-out pill */}
           <div className="flex md:hidden shrink-0 items-center gap-1">
             <button
               type="button"
               onClick={onLogout}
               aria-label="Sign Out"
-              className="inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 p-2 text-rose-800 hover:bg-rose-100"
+              className="inline-flex items-center justify-center rounded-xl border border-rose-400/35 bg-rose-950/40 p-2 text-rose-200 hover:bg-rose-900/60"
             >
               <LogOut className="h-4 w-4" />
             </button>
@@ -233,45 +281,46 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* Mobile slide-in navigation drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 md:hidden flex" role="dialog" aria-modal="true" aria-label="Admin Navigation">
-          <div className="fixed inset-0 bg-slate-950/45 backdrop-blur-[1px]" onClick={() => setMobileMenuOpen(false)} />
-          <div className="acph-drawer-enter relative z-10 flex h-full w-[min(20rem,86vw)] flex-col bg-white shadow-2xl safe-top safe-bottom">
-            <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3.5">
+          <div className="fixed inset-0 bg-[#12100C]/60 backdrop-blur-[2px]" onClick={() => setMobileMenuOpen(false)} />
+          <div className="acph-drawer-enter acph-dark-hero relative z-10 flex h-full w-[min(20rem,86vw)] flex-col border-r border-[#BF9B30]/35 text-white shadow-2xl safe-top safe-bottom">
+            <div className="acph-shimmer-bar h-[3px] w-full shrink-0" aria-hidden="true" />
+            <div className="flex items-center justify-between gap-2 border-b border-[#3A3224] px-4 py-3.5">
               <div className="flex min-w-0 items-center gap-2.5">
-                <AcphLogo size="sm" />
+                <AcphLogo size="sm" className="border-[#BF9B30]/50" />
                 <div className="min-w-0">
-                  <div className="truncate text-sm font-bold text-[#0c1b2e]">{user.displayName}</div>
-                  <div className="truncate text-xs text-slate-500">Admin · @{user.username}</div>
+                  <div className="truncate text-sm font-bold text-white">{user.displayName}</div>
+                  <div className="truncate text-xs text-[#FFE28A]">Admin · @{user.username}</div>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
                 aria-label="Close navigation menu"
-                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
+                className="rounded-lg p-2 text-[#D8CEB8] hover:bg-[#2A2319]"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
             <nav className="flex-1 overflow-y-auto p-3 space-y-1.5" aria-label="Admin sections">
-              <button type="button" onClick={() => { setTab('healers'); setMobileMenuOpen(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-semibold ${tab === 'healers' ? 'bg-[#0c1b2e] text-white' : 'text-slate-700 hover:bg-slate-100'}`}>
+              <button type="button" onClick={() => { setTab('healers'); setMobileMenuOpen(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-semibold ${tab === 'healers' ? 'acph-btn-gold font-bold' : 'text-[#E8DFC8] hover:bg-[#262017]'}`}>
                 <Stethoscope className="h-4 w-4 shrink-0" /> Healers ({healers.length})
               </button>
-              <button type="button" onClick={() => { setTab('patients'); setMobileMenuOpen(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-semibold ${tab === 'patients' ? 'bg-[#0c1b2e] text-white' : 'text-slate-700 hover:bg-slate-100'}`}>
+              <button type="button" onClick={() => { setTab('patients'); setMobileMenuOpen(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-semibold ${tab === 'patients' ? 'acph-btn-gold font-bold' : 'text-[#E8DFC8] hover:bg-[#262017]'}`}>
                 <Users className="h-4 w-4 shrink-0" /> My Patients ({envelopes.length})
               </button>
-              <button type="button" onClick={() => { setTab('profile'); setMobileMenuOpen(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-semibold ${tab === 'profile' ? 'bg-[#0c1b2e] text-white' : 'text-slate-700 hover:bg-slate-100'}`}>
+              <button type="button" onClick={() => { setTab('profile'); setMobileMenuOpen(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-semibold ${tab === 'profile' ? 'acph-btn-gold font-bold' : 'text-[#E8DFC8] hover:bg-[#262017]'}`}>
                 <KeyRound className="h-4 w-4 shrink-0" /> Profile &amp; Security
               </button>
-              <button type="button" onClick={() => { setMobileMenuOpen(false); onOpenSignature(); }} className="flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-100">
-                <PenLine className="h-4 w-4 shrink-0 text-teal-700" /> {user.signatureImage ? 'My Signature ✓' : 'Upload Signature'}
+              <button type="button" onClick={() => { setMobileMenuOpen(false); onOpenSignature(); }} className="flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-semibold text-[#E8DFC8] hover:bg-[#262017]">
+                <PenLine className="h-4 w-4 shrink-0 text-[#FFC004]" /> {user.signatureImage ? 'My Signature ✓' : 'Upload Signature'}
               </button>
             </nav>
-            <div className="border-t border-slate-200 p-4 space-y-3">
+            <div className="border-t border-[#3A3224] p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-600">Display Text Size</span>
-                <FontSizeControl compact />
+                <span className="text-xs font-semibold text-[#D8CEB8]">Display Text Size</span>
+                <FontSizeControl compact dark />
               </div>
-              <button type="button" onClick={() => { setMobileMenuOpen(false); onLogout(); }} className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-semibold text-rose-800 hover:bg-rose-100">
+              <button type="button" onClick={() => { setMobileMenuOpen(false); onLogout(); }} className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 py-2.5 text-sm font-semibold text-rose-200 hover:bg-rose-500/25">
                 <LogOut className="h-4 w-4" /> Sign Out
               </button>
             </div>
@@ -294,96 +343,151 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           onDeleteRecord={onDeleteRecord}
         />
       ) : (
-        <main className="mx-auto max-w-7xl px-4 sm:px-6 py-6 space-y-6">
-          <div className="flex items-start gap-2.5 rounded-lg border border-indigo-200 bg-indigo-50/70 px-4 py-3 text-xs text-indigo-950">
-            <ShieldCheck className="h-4 w-4 shrink-0 text-indigo-700 mt-0.5" />
-            <span>
-              <strong>Patient Privacy Boundary:</strong> As Admin, you manage healer accounts and your own Admin-owned patients. Patient records and patient credentials belonging to individual healers are strictly isolated on the backend and cannot be viewed or edited here.
-            </span>
+        <main className="mx-auto max-w-7xl px-4 sm:px-6 py-6 space-y-6 acph-enter">
+          {/* Enterprise Hero & KPI Summary Strip */}
+          <div className="acph-card-luxe relative overflow-hidden rounded-2xl p-5 sm:p-6">
+            <div className="acph-gold-rule absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
+            <WellnessBannerAccent className="pointer-events-none absolute right-0 top-0 h-36 w-52 opacity-85" />
+            <div className="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+              <div className="space-y-1 max-w-2xl">
+                <p className="acph-eyebrow">Enterprise Administration</p>
+                <h1 className="acph-heading text-lg sm:text-xl font-extrabold text-[#181510]">
+                  Practitioner Governance &amp; Clinical Directory
+                </h1>
+                <p className="text-xs leading-relaxed text-[#5C5343]">
+                  <strong className="text-[#181510]">Patient Privacy Boundary:</strong> As Admin, you manage healer accounts and your own Admin-owned patients. Patient records and patient credentials belonging to individual healers are strictly isolated on the backend and cannot be viewed or edited here.
+                </p>
+              </div>
+              <div className="inline-flex items-center gap-2 self-start rounded-xl border border-[#BF9B30]/40 bg-[#FFF6D6]/80 px-3.5 py-2 text-xs font-semibold text-[#6E5410]">
+                <ShieldCheck className="h-4 w-4 shrink-0 text-[#8E6E1B]" />
+                <span>Zero Cross-Practitioner Exposure</span>
+              </div>
+            </div>
+
+            <div className="relative z-10 mt-5 grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="rounded-xl border border-[#E5DCC8] bg-white/95 p-3.5 shadow-xs">
+                <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#786E5C]">
+                  <span>Healer Accounts</span>
+                  <Stethoscope className="h-3.5 w-3.5 text-[#BF9B30]" />
+                </div>
+                <div className="mt-1.5 text-2xl font-extrabold tabular-nums text-[#181510]">{adminStats.totalHealers}</div>
+                <div className="mt-0.5 text-[11px] text-[#786E5C]">Registered practitioners</div>
+              </div>
+              <div className="rounded-xl border border-[#E5DCC8] bg-white/95 p-3.5 shadow-xs">
+                <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#786E5C]">
+                  <span>Active Licences</span>
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                </div>
+                <div className="mt-1.5 text-2xl font-extrabold tabular-nums text-emerald-700">{adminStats.activeHealers}</div>
+                <div className="mt-0.5 text-[11px] text-[#786E5C]">Currently enabled logins</div>
+              </div>
+              <div className="rounded-xl border border-[#E5DCC8] bg-white/95 p-3.5 shadow-xs">
+                <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#786E5C]">
+                  <span>Isolated Records</span>
+                  <ShieldCheck className="h-3.5 w-3.5 text-[#8E6E1B]" />
+                </div>
+                <div className="mt-1.5 text-2xl font-extrabold tabular-nums text-[#6E5410]">{adminStats.totalHealerPatients}</div>
+                <div className="mt-0.5 text-[11px] text-[#786E5C]">Private healer patient files</div>
+              </div>
+              <div className="rounded-xl border border-[#E5DCC8] bg-white/95 p-3.5 shadow-xs">
+                <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#786E5C]">
+                  <span>Admin Patients</span>
+                  <FileText className="h-3.5 w-3.5 text-[#BF9B30]" />
+                </div>
+                <div className="mt-1.5 text-2xl font-extrabold tabular-nums text-[#181510]">{adminStats.myAdminPatients}</div>
+                <div className="mt-0.5 text-[11px] text-[#786E5C]">Owned directly by you</div>
+              </div>
+            </div>
           </div>
 
-          {notice && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900">{notice}</p>}
-          {error && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-800">{error}</p>}
+          {notice && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-900">{notice}</p>}
+          {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-800">{error}</p>}
 
           {tab === 'healers' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              <div className="lg:col-span-4 acph-card relative overflow-hidden rounded-2xl p-5 space-y-4 self-start">
-                <div className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-[#0c1b2e] to-teal-700" aria-hidden="true" />
-                <h2 className="acph-heading flex items-center gap-2 text-sm font-bold text-[#0c1b2e]">
-                  <UserPlus className="h-4 w-4 text-teal-700" /> Create Healer Account
+              <div className="lg:col-span-4 acph-card-luxe relative overflow-hidden rounded-2xl p-5 space-y-4 self-start">
+                <div className="acph-gold-rule absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
+                <h2 className="acph-heading flex items-center gap-2 text-sm font-bold text-[#181510]">
+                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[#FFF5CE] text-[#6E5410] border border-[#BF9B30]/35">
+                    <UserPlus className="h-4 w-4" />
+                  </span>
+                  Create Healer Account
                 </h2>
                 <form onSubmit={handleCreateHealer} className="space-y-3">
                   <div>
-                    <label htmlFor="h-name" className="block text-xs font-semibold text-slate-700 mb-1">Full Name</label>
-                    <input id="h-name" required value={newName} onChange={(e) => setNewName(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                    <label htmlFor="h-name" className="block text-xs font-semibold text-[#4A4335] mb-1">Full Name</label>
+                    <input id="h-name" required value={newName} onChange={(e) => setNewName(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
                   </div>
                   <div>
-                    <label htmlFor="h-user" className="block text-xs font-semibold text-slate-700 mb-1">Username</label>
-                    <input id="h-user" required minLength={3} value={newUser} onChange={(e) => setNewUser(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                    <label htmlFor="h-user" className="block text-xs font-semibold text-[#4A4335] mb-1">Username</label>
+                    <input id="h-user" required minLength={3} value={newUser} onChange={(e) => setNewUser(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
                   </div>
                   <div>
-                    <label htmlFor="h-pass" className="block text-xs font-semibold text-slate-700 mb-1">Temporary Password (min 6)</label>
-                    <input id="h-pass" type="password" required minLength={6} value={newPass} onChange={(e) => setNewPass(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                    <label htmlFor="h-pass" className="block text-xs font-semibold text-[#4A4335] mb-1">Temporary Password (min 6)</label>
+                    <input id="h-pass" type="password" required minLength={6} value={newPass} onChange={(e) => setNewPass(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
                   </div>
                   <div>
-                    <label htmlFor="h-email" className="block text-xs font-semibold text-slate-700 mb-1">Email (optional)</label>
-                    <input id="h-email" type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                    <label htmlFor="h-email" className="block text-xs font-semibold text-[#4A4335] mb-1">Email (optional)</label>
+                    <input id="h-email" type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
                   </div>
                   <div>
-                    <label htmlFor="h-phone" className="block text-xs font-semibold text-slate-700 mb-1">Phone (optional)</label>
-                    <input id="h-phone" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                    <label htmlFor="h-phone" className="block text-xs font-semibold text-[#4A4335] mb-1">Phone (optional)</label>
+                    <input id="h-phone" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
                   </div>
-                  <button type="submit" disabled={creating} className="acph-btn w-full rounded-xl bg-[#0c1b2e] px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-[#152942] disabled:opacity-50">
+                  <button type="submit" disabled={creating} className="acph-btn acph-btn-gold w-full rounded-xl px-4 py-2.5 text-xs font-bold disabled:opacity-50">
                     {creating ? 'Creating…' : 'Create Healer'}
                   </button>
                 </form>
               </div>
 
-              <div className="lg:col-span-8 acph-card rounded-2xl overflow-hidden">
-                <div className="border-b border-slate-200/80 bg-[#fbfaf7] px-5 py-3.5 flex items-center justify-between">
-                  <h2 className="acph-heading text-sm font-bold text-[#0c1b2e]">Registered Healers</h2>
-                  <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 tabular-nums">{healers.filter((h) => h.active).length} active</span>
+              <div className="lg:col-span-8 acph-card relative overflow-hidden rounded-2xl">
+                <div className="acph-gold-rule h-[3px] w-full" aria-hidden="true" />
+                <div className="border-b border-[#E5DCC8] bg-gradient-to-r from-[#FAF6EB] to-[#FFFDF8] px-5 py-3.5 flex items-center justify-between">
+                  <h2 className="acph-heading text-sm font-bold text-[#181510]">Registered Healers</h2>
+                  <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 tabular-nums">
+                    {healers.filter((h) => h.active).length} active
+                  </span>
                 </div>
                 {healersLoading ? (
-                  <p className="p-8 text-center text-xs text-slate-500">Loading healers…</p>
+                  <p className="p-8 text-center text-xs text-[#786E5C]">Loading healers…</p>
                 ) : healers.length === 0 ? (
-                  <p className="p-8 text-center text-xs text-slate-500">No healers registered yet.</p>
+                  <p className="p-8 text-center text-xs text-[#786E5C]">No healers registered yet.</p>
                 ) : (
-                  <div className="divide-y divide-slate-200">
+                  <div className="divide-y divide-[#ECE3D0]">
                     {healers.map((h) => (
-                      <div key={h.id} className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                      <div key={h.id} className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 transition-colors hover:bg-[#FFFDF7]">
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-semibold text-sm text-slate-900">{h.displayName}</span>
-                            <span className="text-xs text-slate-500">@{h.username}</span>
+                            <span className="font-bold text-sm text-[#181510]">{h.displayName}</span>
+                            <span className="text-xs font-medium text-[#786E5C]">@{h.username}</span>
                             {h.active ? (
                               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-800"><CheckCircle2 className="h-3 w-3" />Active</span>
                             ) : (
                               <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 border border-rose-200 px-2 py-0.5 text-[10px] font-semibold text-rose-800"><XCircle className="h-3 w-3" />Disabled</span>
                             )}
                           </div>
-                          <p className="text-xs text-slate-500 mt-0.5">
-                            {h.email || 'No email'} · {h.phone || 'No phone'} · {h.patientCount} private patient record(s)
+                          <p className="text-xs text-[#786E5C] mt-0.5">
+                            {h.email || 'No email'} · {h.phone || 'No phone'} · <strong className="text-[#4A4335]">{h.patientCount}</strong> private patient record(s)
                           </p>
-                          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-700">
+                          <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-[#E5DCC8] bg-[#FAF6EC] px-3 py-1.5 text-[11px] text-[#4A4335]">
                             <span className="inline-flex items-center gap-1">
-                              <span className="font-semibold text-slate-500">Username:</span>
-                              <code className="rounded bg-white border border-slate-200 px-1.5 py-0.5 font-mono text-slate-900">{h.username}</code>
+                              <span className="font-semibold text-[#786E5C]">Username:</span>
+                              <code className="rounded-md bg-white border border-[#D8CAAE] px-1.5 py-0.5 font-mono text-[#181510]">{h.username}</code>
                               <button
                                 type="button"
                                 onClick={() => void handleCopy(`u:${h.id}`, h.username)}
                                 title="Copy username"
                                 aria-label={`Copy username for ${h.displayName}`}
-                                className="rounded p-0.5 text-slate-500 hover:bg-slate-200 hover:text-slate-900"
+                                className="rounded p-0.5 text-[#786E5C] hover:bg-[#EFE6D2] hover:text-[#181510]"
                               >
                                 {copiedKey === `u:${h.id}` ? <Check className="h-3 w-3 text-emerald-700" /> : <Copy className="h-3 w-3" />}
                               </button>
                             </span>
                             <span className="inline-flex items-center gap-1">
-                              <span className="font-semibold text-slate-500">Password:</span>
+                              <span className="font-semibold text-[#786E5C]">Password:</span>
                               {h.password ? (
                                 <>
-                                  <code className="rounded bg-white border border-slate-200 px-1.5 py-0.5 font-mono text-slate-900">
+                                  <code className="rounded-md bg-white border border-[#D8CAAE] px-1.5 py-0.5 font-mono text-[#181510]">
                                     {revealedIds[h.id] ? h.password : '••••••••'}
                                   </code>
                                   <button
@@ -391,7 +495,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     onClick={() => setRevealedIds((prev) => ({ ...prev, [h.id]: !prev[h.id] }))}
                                     title={revealedIds[h.id] ? 'Hide password' : 'Show password'}
                                     aria-label={revealedIds[h.id] ? `Hide password for ${h.displayName}` : `Show password for ${h.displayName}`}
-                                    className="rounded p-0.5 text-slate-500 hover:bg-slate-200 hover:text-slate-900"
+                                    className="rounded p-0.5 text-[#786E5C] hover:bg-[#EFE6D2] hover:text-[#181510]"
                                   >
                                     {revealedIds[h.id] ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
                                   </button>
@@ -400,13 +504,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     onClick={() => void handleCopy(`p:${h.id}`, h.password!)}
                                     title="Copy password"
                                     aria-label={`Copy password for ${h.displayName}`}
-                                    className="rounded p-0.5 text-slate-500 hover:bg-slate-200 hover:text-slate-900"
+                                    className="rounded p-0.5 text-[#786E5C] hover:bg-[#EFE6D2] hover:text-[#181510]"
                                   >
                                     {copiedKey === `p:${h.id}` ? <Check className="h-3 w-3 text-emerald-700" /> : <Copy className="h-3 w-3" />}
                                   </button>
                                 </>
                               ) : (
-                                <span className="italic text-slate-400">Not saved — use Edit / Reset PW</span>
+                                <span className="italic text-[#9A8F7A]">Not saved — use Edit / Reset PW</span>
                               )}
                             </span>
                           </div>
@@ -415,14 +519,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <button
                             type="button"
                             onClick={() => { setEditingHealer(h); setEditName(h.displayName); setEditEmail(h.email); setEditPhone(h.phone); setEditPassword(''); }}
-                            className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                            className="acph-btn acph-btn-secondary rounded-xl px-3 py-1.5 text-xs font-semibold"
                           >
                             Edit / Reset PW
                           </button>
                           <button
                             type="button"
                             onClick={() => void toggleHealerActive(h)}
-                            className={`rounded-md border px-2.5 py-1.5 text-xs font-semibold ${h.active ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100' : 'border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'}`}
+                            className={`acph-btn rounded-xl border px-3 py-1.5 text-xs font-semibold ${
+                              h.active
+                                ? 'border-[#F1B501]/50 bg-[#FFF5CE] text-[#6E5410] hover:bg-[#FFE28A]/65'
+                                : 'border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
+                            }`}
                           >
                             {h.active ? 'Deactivate' : 'Activate'}
                           </button>
@@ -437,34 +545,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
           {tab === 'profile' && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl">
-              <form onSubmit={handleSaveProfile} className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
-                <h2 className="text-sm font-bold text-slate-900">Admin Profile</h2>
+              <form onSubmit={handleSaveProfile} className="acph-card-luxe relative overflow-hidden rounded-2xl p-5 space-y-3.5">
+                <div className="acph-gold-rule absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
+                <h2 className="acph-heading text-sm font-bold text-[#181510]">Admin Profile</h2>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Display Name</label>
-                  <input required value={profileName} onChange={(e) => setProfileName(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                  <label className="block text-xs font-semibold text-[#4A4335] mb-1">Display Name</label>
+                  <input required value={profileName} onChange={(e) => setProfileName(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Email</label>
-                  <input type="email" value={profileEmail} onChange={(e) => setProfileEmail(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                  <label className="block text-xs font-semibold text-[#4A4335] mb-1">Email</label>
+                  <input type="email" value={profileEmail} onChange={(e) => setProfileEmail(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Phone</label>
-                  <input value={profilePhone} onChange={(e) => setProfilePhone(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                  <label className="block text-xs font-semibold text-[#4A4335] mb-1">Phone</label>
+                  <input value={profilePhone} onChange={(e) => setProfilePhone(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
                 </div>
-                <button type="submit" className="rounded-md bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800">Save Profile</button>
+                <button type="submit" className="acph-btn acph-btn-gold rounded-xl px-4 py-2 text-xs font-bold">Save Profile</button>
               </form>
 
-              <form onSubmit={handleChangePassword} className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
-                <h2 className="text-sm font-bold text-slate-900">Change Password</h2>
+              <form onSubmit={handleChangePassword} className="acph-card relative overflow-hidden rounded-2xl p-5 space-y-3.5">
+                <div className="acph-gold-rule absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
+                <h2 className="acph-heading text-sm font-bold text-[#181510]">Change Password</h2>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Current Password</label>
-                  <input type="password" required value={curPw} onChange={(e) => setCurPw(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                  <label className="block text-xs font-semibold text-[#4A4335] mb-1">Current Password</label>
+                  <input type="password" required value={curPw} onChange={(e) => setCurPw(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">New Password (min 6)</label>
-                  <input type="password" required minLength={6} value={nxtPw} onChange={(e) => setNxtPw(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                  <label className="block text-xs font-semibold text-[#4A4335] mb-1">New Password (min 6)</label>
+                  <input type="password" required minLength={6} value={nxtPw} onChange={(e) => setNxtPw(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
                 </div>
-                <button type="submit" className="rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800">Update Password</button>
+                <button type="submit" className="acph-btn acph-btn-dark rounded-xl px-4 py-2 text-xs font-semibold">Update Password</button>
               </form>
             </div>
           )}
@@ -472,28 +582,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       )}
 
       {editingHealer && (
-        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/50 p-4" role="dialog" aria-modal="true">
-          <form onSubmit={handleSaveHealerEdit} className="w-full max-w-md rounded-xl bg-white p-5 shadow-2xl space-y-3">
-            <h3 className="text-sm font-bold text-slate-900">Edit Healer: @{editingHealer.username}</h3>
+        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-[#12100C]/60 p-4 backdrop-blur-[2px]" role="dialog" aria-modal="true">
+          <form onSubmit={handleSaveHealerEdit} className="acph-card-luxe acph-enter relative w-full max-w-md overflow-hidden rounded-2xl p-5 shadow-2xl space-y-3.5">
+            <div className="acph-gold-rule absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
+            <h3 className="acph-heading text-base font-bold text-[#181510]">Edit Healer: @{editingHealer.username}</h3>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Full Name</label>
-              <input required value={editName} onChange={(e) => setEditName(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+              <label className="block text-xs font-semibold text-[#4A4335] mb-1">Full Name</label>
+              <input required value={editName} onChange={(e) => setEditName(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Email</label>
-              <input type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+              <label className="block text-xs font-semibold text-[#4A4335] mb-1">Email</label>
+              <input type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Phone</label>
-              <input value={editPhone} onChange={(e) => setEditPhone(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+              <label className="block text-xs font-semibold text-[#4A4335] mb-1">Phone</label>
+              <input value={editPhone} onChange={(e) => setEditPhone(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Reset Password (leave blank to keep)</label>
-              <input type="password" minLength={6} value={editPassword} onChange={(e) => setEditPassword(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+              <label className="block text-xs font-semibold text-[#4A4335] mb-1">Reset Password (leave blank to keep)</label>
+              <input type="password" minLength={6} value={editPassword} onChange={(e) => setEditPassword(e.target.value)} className="w-full rounded-xl border border-[#D3C5A6] px-3 py-2 text-sm" />
             </div>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setEditingHealer(null)} className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700">Cancel</button>
-              <button type="submit" className="rounded-md bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white">Save Changes</button>
+              <button type="button" onClick={() => setEditingHealer(null)} className="acph-btn acph-btn-secondary rounded-xl px-3.5 py-1.5 text-xs font-semibold">Cancel</button>
+              <button type="submit" className="acph-btn acph-btn-gold rounded-xl px-4 py-1.5 text-xs font-bold">Save Changes</button>
             </div>
           </form>
         </div>

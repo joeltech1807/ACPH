@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, CheckCircle2, ClipboardList, FileText, Home, LogOut, Menu, RefreshCw, Save, User, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2, ClipboardList, FileText, Home, LogOut, Menu, RefreshCw, Save, Sparkles, User, X } from 'lucide-react';
 import { ApiError, recordsApi, type AuthUser, type RecordEnvelope } from '../../api/client';
 import type { HealingRecord } from '../../types/healingRecord';
 import { getRecordProgress } from '../../utils/recordFactory';
@@ -112,7 +112,6 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
         latestRecordRef.current = saved.record;
         setSaveState('saved');
       } else {
-        // Newer edits arrived while the previous PUT was in flight; schedule a follow-up save without clobbering user input.
         dirtyRef.current = true;
         saveTimerRef.current = window.setTimeout(() => void flushSave(), 600);
       }
@@ -147,11 +146,12 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
 
   if (loadError || !record || !envelope) {
     return (
-      <div className="min-h-[100dvh] grid place-items-center bg-slate-50 p-4">
-        <div className="max-w-md rounded-xl border border-slate-200 bg-white p-6 text-center space-y-3">
-          <p className="text-sm font-semibold text-slate-900">{loadError || 'No patient record is linked to this account yet.'}</p>
-          <p className="text-xs text-slate-600">Please contact your assigned healer for assistance.</p>
-          <button type="button" onClick={onLogout} className="rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white">Sign Out</button>
+      <div className="acph-canvas min-h-[100dvh] grid place-items-center p-4">
+        <div className="acph-card-luxe relative max-w-md overflow-hidden rounded-2xl p-6 text-center space-y-3">
+          <div className="acph-gold-rule absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
+          <p className="text-sm font-bold text-[#181510]">{loadError || 'No patient record is linked to this account yet.'}</p>
+          <p className="text-xs text-[#786E5C]">Please contact your assigned healer for assistance.</p>
+          <button type="button" onClick={onLogout} className="acph-btn acph-btn-gold rounded-xl px-4 py-2 text-xs font-bold">Sign Out</button>
         </div>
       </div>
     );
@@ -166,40 +166,43 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
 
   return (
     <div className="acph-canvas min-h-[100dvh] flex flex-col pb-20">
-      <header className="acph-header-glass sticky top-0 z-30 border-b border-slate-200/80 safe-x py-2.5 shadow-xs" style={{ paddingTop: 'max(0.625rem, env(safe-area-inset-top))' }}>
+      <header className="acph-dark-nav sticky top-0 z-30 safe-x py-2.5 shadow-md" style={{ paddingTop: 'max(0.625rem, env(safe-area-inset-top))' }}>
+        <div className="acph-shimmer-bar absolute inset-x-0 top-0 h-[2px]" aria-hidden="true" />
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open Patient navigation menu"
-              className="sm:hidden inline-flex shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white p-2 text-slate-700 hover:bg-slate-50"
+              className="sm:hidden inline-flex shrink-0 items-center justify-center rounded-xl border border-[#BF9B30]/45 bg-[#241E15] p-2 text-[#FFE28A] hover:bg-[#31291D]"
             >
               <Menu className="h-4 w-4" />
             </button>
-            <AcphLogo size="sm" className="shrink-0" />
+            <AcphLogo size="sm" className="shrink-0 border-[#BF9B30]/50" />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
-                <span className="truncate text-sm font-bold text-slate-900">{record.patientSection.patientName || user.displayName}</span>
-                <span className="hidden min-[360px]:inline-block shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-800">Patient</span>
+                <span className="acph-heading truncate text-sm font-bold text-[#FAF6EC]">{record.patientSection.patientName || user.displayName}</span>
+                <span className="hidden min-[360px]:inline-block shrink-0 rounded-full border border-[#BF9B30]/60 bg-gradient-to-r from-[#FFE28A] to-[#FFC004] px-2 py-0.5 text-[10px] font-extrabold uppercase text-[#181510]">
+                  Patient
+                </span>
               </div>
-              <p className="truncate text-[11px] text-slate-500">
+              <p className="truncate text-[11px] text-[#C7BC9F]">
                 Healer: {envelope.meta.ownerDisplayName} ·{' '}
-                {saveState === 'pending' && <span className="font-semibold text-amber-700">Unsaved changes…</span>}
-                {saveState === 'saving' && <span className="font-semibold text-blue-700">Saving…</span>}
-                {saveState === 'saved' && <span className="font-semibold text-emerald-700">Saved successfully.</span>}
+                {saveState === 'pending' && <span className="font-semibold text-[#FFE28A]">Unsaved changes…</span>}
+                {saveState === 'saving' && <span className="font-semibold text-[#FFC004]">Saving…</span>}
+                {saveState === 'saved' && <span className="font-semibold text-emerald-300">Saved successfully.</span>}
                 {saveState === 'error' && (
-                  <button type="button" onClick={() => void flushSave()} className="font-semibold text-rose-700 underline">
+                  <button type="button" onClick={() => void flushSave()} className="font-semibold text-rose-300 underline">
                     Save failed – Retry ({saveError})
                   </button>
                 )}
-                {saveState === 'idle' && <span className="inline">Synced</span>}
+                {saveState === 'idle' && <span className="inline text-[#D8CEB8]">Synced</span>}
               </p>
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
             <div className="hidden md:block">
-              <FontSizeControl compact />
+              <FontSizeControl compact dark />
             </div>
             <button
               type="button"
@@ -207,15 +210,15 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
               disabled={saveState === 'saving' || (saveState !== 'pending' && saveState !== 'error')}
               title="Save changes now"
               aria-label="Save"
-              className="inline-flex items-center justify-center gap-1 rounded-md bg-blue-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+              className="acph-btn acph-btn-gold inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold disabled:opacity-45"
             >
               <Save className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">{saveState === 'saving' ? 'Saving…' : 'Save'}</span>
             </button>
-            <button type="button" onClick={() => void loadMyRecord(true)} title="Refresh latest" aria-label="Refresh latest" className="hidden min-[360px]:inline-flex items-center justify-center rounded-md border border-slate-300 bg-white p-2 text-slate-700 hover:bg-slate-50">
+            <button type="button" onClick={() => void loadMyRecord(true)} title="Refresh latest" aria-label="Refresh latest" className="acph-btn hidden min-[360px]:inline-flex items-center justify-center rounded-lg border border-[#3A3224] bg-[#211C14] p-2 text-[#FFE28A] hover:border-[#BF9B30]/60 hover:bg-[#2C251A]">
               <RefreshCw className="h-4 w-4" />
             </button>
-            <button type="button" onClick={onLogout} aria-label="Sign Out" className="inline-flex items-center justify-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100">
+            <button type="button" onClick={onLogout} aria-label="Sign Out" className="acph-btn inline-flex items-center justify-center gap-1 rounded-lg border border-rose-400/35 bg-rose-950/40 px-2.5 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-900/60">
               <LogOut className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Sign Out</span>
             </button>
@@ -231,8 +234,10 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
                 key={t.id}
                 type="button"
                 onClick={() => setTab(t.id)}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  active ? 'border-blue-700 bg-blue-50 text-blue-900' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                className={`acph-btn inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${
+                  active
+                    ? 'acph-btn-gold font-bold'
+                    : 'border border-[#3A3224] bg-[#1F1A13] text-[#E8DFC8] hover:border-[#BF9B30]/60 hover:text-white'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -246,17 +251,18 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
       {/* Mobile slide-in navigation drawer for Patient Portal */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 sm:hidden flex" role="dialog" aria-modal="true" aria-label="Patient Navigation">
-          <div className="fixed inset-0 bg-slate-950/45 backdrop-blur-[1px]" onClick={() => setMobileMenuOpen(false)} />
-          <div className="acph-drawer-enter relative z-10 flex h-full w-[min(20rem,86vw)] flex-col bg-white shadow-2xl safe-top safe-bottom">
-            <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3.5">
+          <div className="fixed inset-0 bg-[#12100C]/60 backdrop-blur-[2px]" onClick={() => setMobileMenuOpen(false)} />
+          <div className="acph-drawer-enter acph-dark-hero relative z-10 flex h-full w-[min(20rem,86vw)] flex-col border-r border-[#BF9B30]/35 text-white shadow-2xl safe-top safe-bottom">
+            <div className="acph-shimmer-bar h-[3px] w-full shrink-0" aria-hidden="true" />
+            <div className="flex items-center justify-between gap-2 border-b border-[#3A3224] px-4 py-3.5">
               <div className="flex min-w-0 items-center gap-2.5">
-                <AcphLogo size="sm" />
+                <AcphLogo size="sm" className="border-[#BF9B30]/50" />
                 <div className="min-w-0">
-                  <div className="truncate text-sm font-bold text-[#0c1b2e]">{record.patientSection.patientName || user.displayName}</div>
-                  <div className="truncate text-xs text-slate-500">Patient · Healer: {envelope.meta.ownerDisplayName}</div>
+                  <div className="truncate text-sm font-bold text-white">{record.patientSection.patientName || user.displayName}</div>
+                  <div className="truncate text-xs text-[#FFE28A]">Patient · Healer: {envelope.meta.ownerDisplayName}</div>
                 </div>
               </div>
-              <button type="button" onClick={() => setMobileMenuOpen(false)} aria-label="Close navigation menu" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100">
+              <button type="button" onClick={() => setMobileMenuOpen(false)} aria-label="Close navigation menu" className="rounded-lg p-2 text-[#D8CEB8] hover:bg-[#2A2319]">
                 <X className="h-5 w-5" />
               </button>
             </div>
@@ -269,7 +275,7 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
                     key={t.id}
                     type="button"
                     onClick={() => { setTab(t.id); setMobileMenuOpen(false); }}
-                    className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-semibold ${active ? 'bg-[#0c1b2e] text-white' : 'text-slate-700 hover:bg-slate-100'}`}
+                    className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-semibold ${active ? 'acph-btn-gold font-bold' : 'text-[#E8DFC8] hover:bg-[#262017]'}`}
                   >
                     <Icon className="h-4 w-4 shrink-0" />
                     {t.label}
@@ -277,15 +283,15 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
                 );
               })}
             </nav>
-            <div className="border-t border-slate-200 p-4 space-y-3">
+            <div className="border-t border-[#3A3224] p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-600">Text Size</span>
-                <FontSizeControl compact />
+                <span className="text-xs font-semibold text-[#D8CEB8]">Text Size</span>
+                <FontSizeControl compact dark />
               </div>
-              <button type="button" onClick={() => { setMobileMenuOpen(false); void loadMyRecord(true); }} className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">
-                <RefreshCw className="h-4 w-4" /> Refresh Latest
+              <button type="button" onClick={() => { setMobileMenuOpen(false); void loadMyRecord(true); }} className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#BF9B30]/45 bg-[#251F16] px-4 py-2.5 text-sm font-semibold text-[#FAF6EC] hover:bg-[#31291D]">
+                <RefreshCw className="h-4 w-4 text-[#FFE28A]" /> Refresh Latest
               </button>
-              <button type="button" onClick={() => { setMobileMenuOpen(false); onLogout(); }} className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-semibold text-rose-800 hover:bg-rose-100">
+              <button type="button" onClick={() => { setMobileMenuOpen(false); onLogout(); }} className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 py-2.5 text-sm font-semibold text-rose-200 hover:bg-rose-500/25">
                 <LogOut className="h-4 w-4" /> Sign Out
               </button>
             </div>
@@ -293,77 +299,103 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
         </div>
       )}
 
-      <main className="mx-auto w-full max-w-5xl flex-1 safe-x py-4 sm:px-6">
+      <main className="mx-auto w-full max-w-5xl flex-1 safe-x py-5 sm:px-6">
         {tab === 'home' && progress && (
           <div className="space-y-4">
-            <div className="acph-card relative overflow-hidden rounded-2xl p-6 space-y-3 acph-enter">
-              <div className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-teal-700 via-emerald-600 to-[#c7a96b]" aria-hidden="true" />
-              <WellnessBannerAccent className="pointer-events-none absolute right-0 top-0 h-32 w-40 opacity-70 sm:h-36 sm:w-52" />
+            <div className="acph-card-luxe relative overflow-hidden rounded-2xl p-6 space-y-3.5 acph-enter">
+              <div className="acph-gold-rule absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
+              <WellnessBannerAccent className="pointer-events-none absolute right-0 top-0 h-32 w-40 opacity-80 sm:h-36 sm:w-52" />
               <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-teal-800/80">Patient Wellness Portal</p>
-                  <h1 className="acph-heading text-lg font-bold text-[#0c1b2e] mt-0.5">Welcome, {record.patientSection.patientName || user.displayName}</h1>
-                  <p className="text-xs text-slate-600 mt-0.5">Assigned Healer: <strong className="text-[#0c1b2e]">{envelope.meta.ownerDisplayName}</strong> · Overall profile completion: <strong className="text-teal-800 tabular-nums">{progress.percent}%</strong></p>
+                  <p className="acph-eyebrow">Patient Wellness Portal</p>
+                  <h1 className="acph-heading text-lg sm:text-xl font-extrabold text-[#181510] mt-0.5">
+                    Welcome, {record.patientSection.patientName || user.displayName}
+                  </h1>
+                  <p className="text-xs text-[#5C5343] mt-0.5">
+                    Assigned Healer: <strong className="text-[#181510]">{envelope.meta.ownerDisplayName}</strong> · Overall profile completion:{' '}
+                    <strong className="text-[#6E5410] tabular-nums">{progress.percent}%</strong>
+                  </p>
                 </div>
-                <span className={`rounded-full border px-2.5 py-1 text-xs font-semibold uppercase ${envelope.meta.status === 'completed' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>
+                <span className={`rounded-full border px-2.5 py-1 text-xs font-bold uppercase ${envelope.meta.status === 'completed' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-[#F1B501]/45 bg-[#FFF5CE] text-[#6E5410]'}`}>
                   {envelope.meta.status === 'completed' ? 'Completed' : 'Draft'}
                 </span>
               </div>
-              <p className="text-xs text-slate-500">Last updated: {new Date(envelope.meta.updatedAt).toLocaleString()}</p>
-              <p className="rounded-lg border border-blue-100 bg-blue-50/70 px-3.5 py-2.5 text-xs text-blue-950 leading-relaxed">
+
+              <div className="acph-progress-track h-2 w-full rounded-full overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-300 ${progress.percent === 100 ? 'bg-emerald-600' : 'acph-progress-fill-gold'}`}
+                  style={{ width: `${progress.percent}%` }}
+                />
+              </div>
+
+              <p className="text-xs text-[#786E5C]">Last updated: {new Date(envelope.meta.updatedAt).toLocaleString()}</p>
+              <p className="rounded-xl border border-[#E5DCC8] bg-gradient-to-r from-[#FFFDF7] to-[#FFF6D6]/70 px-3.5 py-2.5 text-xs text-[#4A4335] leading-relaxed">
                 Your changes are automatically saved to the single shared record for your healer. Use the tabs above to complete your details, upload medical reports, sign the declaration, and fill in your feedback sheets.
               </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <button type="button" onClick={() => setTab('details')} className="rounded-xl border border-slate-200 bg-white p-4 text-left hover:border-blue-300 space-y-1.5">
+              <button type="button" onClick={() => setTab('details')} className="acph-card acph-card-hover rounded-2xl p-4 text-left space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold uppercase text-slate-700">1. Patient Details</span>
-                  <span className={`inline-flex items-center gap-1 text-xs font-extrabold tabular-nums ${progress.sections[1].percent === 100 ? 'text-emerald-700' : progress.sections[1].percent >= 70 ? 'text-blue-700' : progress.sections[1].percent >= 30 ? 'text-amber-700' : 'text-slate-600'}`}>
+                  <span className="text-xs font-bold uppercase text-[#181510]">1. Patient Details</span>
+                  <span className={`inline-flex items-center gap-1 text-xs font-extrabold tabular-nums ${progress.sections[1].percent === 100 ? 'text-emerald-700' : 'text-[#6E5410]'}`}>
                     {progress.sections[1].percent === 100 && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />}
                     {progress.sections[1].percent}%
                   </span>
                 </div>
-                <p className="text-xs text-slate-500">Personal info, symptoms, declarations &amp; signature (Page 1)</p>
+                <div className="acph-progress-track h-1.5 w-full rounded-full overflow-hidden">
+                  <div className={`h-full ${progress.sections[1].percent === 100 ? 'bg-emerald-600' : 'acph-progress-fill-gold'}`} style={{ width: `${progress.sections[1].percent}%` }} />
+                </div>
+                <p className="text-xs text-[#786E5C]">Personal info, symptoms, declarations &amp; signature (Page 1)</p>
               </button>
 
-              <button type="button" onClick={() => setTab('feedback1')} className="rounded-xl border border-slate-200 bg-white p-4 text-left hover:border-blue-300 space-y-1.5">
+              <button type="button" onClick={() => setTab('feedback1')} className="acph-card acph-card-hover rounded-2xl p-4 text-left space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold uppercase text-slate-700">2. Feedback Sheet 1</span>
-                  <span className={`inline-flex items-center gap-1 text-xs font-extrabold tabular-nums ${progress.sections[3].percent === 100 ? 'text-emerald-700' : progress.sections[3].percent >= 70 ? 'text-blue-700' : progress.sections[3].percent >= 30 ? 'text-amber-700' : 'text-slate-600'}`}>
+                  <span className="text-xs font-bold uppercase text-[#181510]">2. Feedback Sheet 1</span>
+                  <span className={`inline-flex items-center gap-1 text-xs font-extrabold tabular-nums ${progress.sections[3].percent === 100 ? 'text-emerald-700' : 'text-[#6E5410]'}`}>
                     {progress.sections[3].percent === 100 && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />}
                     {progress.sections[3].percent}%
                   </span>
                 </div>
-                <p className="text-xs text-slate-500">3 qualitative feedback boxes (Page 3)</p>
+                <div className="acph-progress-track h-1.5 w-full rounded-full overflow-hidden">
+                  <div className={`h-full ${progress.sections[3].percent === 100 ? 'bg-emerald-600' : 'acph-progress-fill-gold'}`} style={{ width: `${progress.sections[3].percent}%` }} />
+                </div>
+                <p className="text-xs text-[#786E5C]">3 qualitative feedback boxes (Page 3)</p>
               </button>
 
-              <button type="button" onClick={() => setTab('feedback2')} className="rounded-xl border border-slate-200 bg-white p-4 text-left hover:border-blue-300 space-y-1.5">
+              <button type="button" onClick={() => setTab('feedback2')} className="acph-card acph-card-hover rounded-2xl p-4 text-left space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold uppercase text-slate-700">3. Feedback Sheet 2</span>
-                  <span className={`inline-flex items-center gap-1 text-xs font-extrabold tabular-nums ${progress.sections[4].percent === 100 ? 'text-emerald-700' : progress.sections[4].percent >= 70 ? 'text-blue-700' : progress.sections[4].percent >= 30 ? 'text-amber-700' : 'text-slate-600'}`}>
+                  <span className="text-xs font-bold uppercase text-[#181510]">3. Feedback Sheet 2</span>
+                  <span className={`inline-flex items-center gap-1 text-xs font-extrabold tabular-nums ${progress.sections[4].percent === 100 ? 'text-emerald-700' : 'text-[#6E5410]'}`}>
                     {progress.sections[4].percent === 100 && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />}
                     {progress.sections[4].percent}%
                   </span>
                 </div>
-                <p className="text-xs text-slate-500">Continuation qualitative feedback boxes (Page 4)</p>
+                <div className="acph-progress-track h-1.5 w-full rounded-full overflow-hidden">
+                  <div className={`h-full ${progress.sections[4].percent === 100 ? 'bg-emerald-600' : 'acph-progress-fill-gold'}`} style={{ width: `${progress.sections[4].percent}%` }} />
+                </div>
+                <p className="text-xs text-[#786E5C]">Continuation qualitative feedback boxes (Page 4)</p>
               </button>
             </div>
 
-            <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 space-y-2 text-xs text-indigo-950">
-              <p className="font-bold text-indigo-900">Quick Form Guidance</p>
-              <ul className="list-disc pl-4 space-y-1 text-indigo-900/90 leading-relaxed">
-                <li><strong>Auto-Save:</strong> All changes you type or upload are automatically saved and synced with your assigned healer.</li>
-                <li><strong>Patient Feedback:</strong> Share your qualitative feedback in the three feedback boxes on each feedback sheet, along with the Healing No. and Date.</li>
-                <li><strong>Healer-Only Sections:</strong> Scanning Results (Page 2), the 0–10 improvement measurement table, Protocol Understanding (Page 5), and Additional Comments (Page 6) are completed by your healer and are not editable here.</li>
+            <div className="acph-card rounded-2xl p-4 space-y-2 text-xs text-[#4A4335]">
+              <p className="inline-flex items-center gap-1.5 font-bold text-[#181510]">
+                <Sparkles className="h-3.5 w-3.5 text-[#BF9B30]" />
+                Quick Form Guidance
+              </p>
+              <ul className="list-disc pl-4 space-y-1 text-[#5C5343] leading-relaxed">
+                <li><strong className="text-[#181510]">Auto-Save:</strong> All changes you type or upload are automatically saved and synced with your assigned healer.</li>
+                <li><strong className="text-[#181510]">Patient Feedback:</strong> Share your qualitative feedback in the three feedback boxes on each feedback sheet, along with the Healing No. and Date.</li>
+                <li><strong className="text-[#181510]">Healer-Only Sections:</strong> Scanning Results (Page 2), the 0–10 improvement measurement table, Protocol Understanding (Page 5), and Additional Comments (Page 6) are completed by your healer and are not editable here.</li>
               </ul>
             </div>
           </div>
         )}
 
         {tab === 'details' && (
-          <div className="space-y-4">
-            <div className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-6">
+          <div className="space-y-4 acph-enter">
+            <div className="acph-card relative overflow-hidden rounded-2xl p-4 sm:p-6">
+              <div className="acph-gold-rule absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
               <Section1PatientDetails
                 recordId={envelope.meta.id}
                 data={record.patientSection}
@@ -372,10 +404,10 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
               />
             </div>
             <div className="flex items-center justify-between gap-3">
-              <button type="button" onClick={() => { setTab('home'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                <ArrowLeft className="h-4 w-4" /> Back to Overview
+              <button type="button" onClick={() => { setTab('home'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="acph-btn acph-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold">
+                <ArrowLeft className="h-4 w-4 text-[#8E6E1B]" /> Back to Overview
               </button>
-              <button type="button" onClick={() => { setTab('feedback1'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="inline-flex items-center gap-1.5 rounded-xl bg-[#0c1b2e] px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800">
+              <button type="button" onClick={() => { setTab('feedback1'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="acph-btn acph-btn-gold inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold">
                 Next: Feedback 1 <ArrowRight className="h-4 w-4" />
               </button>
             </div>
@@ -383,8 +415,9 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
         )}
 
         {tab === 'feedback1' && (
-          <div className="space-y-4">
-            <div className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-6">
+          <div className="space-y-4 acph-enter">
+            <div className="acph-card relative overflow-hidden rounded-2xl p-4 sm:p-6">
+              <div className="acph-gold-rule absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
               <FeedbackSheetEditor
                 sheet={record.primaryFeedback}
                 pageLabel="ACPH Guidebook – Page 24 (PDF Page 3)"
@@ -394,10 +427,10 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
               />
             </div>
             <div className="flex items-center justify-between gap-3">
-              <button type="button" onClick={() => { setTab('details'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                <ArrowLeft className="h-4 w-4" /> Back: My Details
+              <button type="button" onClick={() => { setTab('details'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="acph-btn acph-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold">
+                <ArrowLeft className="h-4 w-4 text-[#8E6E1B]" /> Back: My Details
               </button>
-              <button type="button" onClick={() => { setTab('feedback2'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="inline-flex items-center gap-1.5 rounded-xl bg-[#0c1b2e] px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800">
+              <button type="button" onClick={() => { setTab('feedback2'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="acph-btn acph-btn-gold inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold">
                 Next: Feedback 2 <ArrowRight className="h-4 w-4" />
               </button>
             </div>
@@ -405,8 +438,9 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
         )}
 
         {tab === 'feedback2' && (
-          <div className="space-y-4">
-            <div className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-6">
+          <div className="space-y-4 acph-enter">
+            <div className="acph-card relative overflow-hidden rounded-2xl p-4 sm:p-6">
+              <div className="acph-gold-rule absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
               <Section4ContinuationSheets
                 sheets={record.continuationSheets}
                 patientMode
@@ -414,10 +448,10 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
               />
             </div>
             <div className="flex items-center justify-between gap-3">
-              <button type="button" onClick={() => { setTab('feedback1'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                <ArrowLeft className="h-4 w-4" /> Back: Feedback 1
+              <button type="button" onClick={() => { setTab('feedback1'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="acph-btn acph-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold">
+                <ArrowLeft className="h-4 w-4 text-[#8E6E1B]" /> Back: Feedback 1
               </button>
-              <button type="button" onClick={() => { setTab('home'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-teal-800">
+              <button type="button" onClick={() => { setTab('home'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="acph-btn acph-btn-gold inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold">
                 Done · Back to Overview
               </button>
             </div>

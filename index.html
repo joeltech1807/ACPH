@@ -3,34 +3,37 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
-    <meta name="theme-color" content="#0c1b2e" />
+    <meta name="theme-color" content="#14120e" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="ACPH Healing" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
     <link rel="icon" href="/icons/favicon.ico" sizes="any" />
     <link rel="icon" type="image/png" sizes="48x48" href="/icons/favicon-48.png" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <link rel="preload" as="image" href="/acph-logo.png" />
     <title>ACPH Healing Data Management System</title>
     <style>
-      @keyframes acphSplashPulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.035); opacity: 0.9; } }
-      @keyframes acphSplashBar { 0% { transform: translateX(-120%); } 100% { transform: translateX(300%); } }
+      @keyframes acphSplashPulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.03); opacity: 0.94; } }
+      @keyframes acphSplashBar { 0% { transform: translateX(-120%); } 100% { transform: translateX(280%); } }
     </style>
   </head>
-  <body class="bg-slate-50 text-slate-900 antialiased">
+  <body class="antialiased">
     <div id="root">
-      <div style="min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:2.5rem 1.5rem;text-align:center;background:linear-gradient(180deg,#f8fafc 0%,#ffffff 50%,#f1f5f9 100%);font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
-        <div style="display:inline-flex;align-items:center;justify-content:center;width:6.5rem;height:6.5rem;padding:0.375rem;border-radius:1rem;background:#ffffff;border:1px solid #e2e8f0;box-shadow:0 4px 12px rgba(15,23,42,0.08);overflow:hidden;animation:acphSplashPulse 2.2s ease-in-out infinite;">
+      <div style="min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:2.5rem 1.5rem;text-align:center;background:radial-gradient(ellipse 70% 45% at 50% 0%,rgba(255,226,138,0.34),transparent 70%),linear-gradient(180deg,#fdfcf9 0%,#f8f4ea 55%,#f3ede0 100%);font-family:'Plus Jakarta Sans',Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+        <div style="display:inline-flex;align-items:center;justify-content:center;width:6.75rem;height:6.75rem;padding:0.45rem;border-radius:1.25rem;background:linear-gradient(180deg,#ffffff 0%,#fdfaf2 100%);border:1px solid rgba(191,155,48,0.38);box-shadow:0 18px 40px -14px rgba(191,155,48,0.28),0 2px 8px rgba(20,18,14,0.06);overflow:hidden;animation:acphSplashPulse 2.4s ease-in-out infinite;">
           <img src="/acph-logo.png" alt="ACPH Healing Data Management System logo" style="width:100%;height:100%;object-fit:contain;" />
         </div>
-        <div style="margin-top:1.25rem;font-size:1.0625rem;font-weight:700;letter-spacing:-0.01em;color:#0f172a;">
+        <div style="margin-top:1.1rem;font-size:0.65rem;font-weight:700;letter-spacing:0.24em;text-transform:uppercase;color:#8f701e;">
+          Clinical Wellness Suite
+        </div>
+        <div style="margin-top:0.35rem;font-size:1.125rem;font-weight:700;letter-spacing:-0.015em;color:#181510;">
           ACPH Healing Data Management System
         </div>
-        <div style="margin-top:0.375rem;font-size:0.75rem;color:#64748b;">Initialising application…</div>
-        <div style="margin-top:1.25rem;width:11rem;height:0.25rem;border-radius:9999px;background:#e2e8f0;overflow:hidden;">
-          <div style="width:40%;height:100%;border-radius:9999px;background:#1e293b;animation:acphSplashBar 1.3s ease-in-out infinite;"></div>
+        <div style="margin-top:0.375rem;font-size:0.75rem;color:#786f5e;">Initialising application…</div>
+        <div style="margin-top:1.35rem;width:12rem;height:0.275rem;border-radius:9999px;background:#ebe3cf;overflow:hidden;">
+          <div style="width:42%;height:100%;border-radius:9999px;background:linear-gradient(90deg,#BF9B30,#F1B501,#FFC004,#FFE28A);animation:acphSplashBar 1.35s ease-in-out infinite;"></div>
         </div>
       </div>
     </div>

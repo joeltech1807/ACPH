@@ -842,32 +842,33 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
         ? { label: 'Stopped', cls: 'border-rose-300 bg-rose-50 text-rose-800' }
         : status === 'completed'
           ? { label: 'Completed', cls: 'border-emerald-300 bg-emerald-50 text-emerald-800' }
-          : { label: 'Active', cls: 'border-blue-200 bg-blue-50 text-blue-800' };
+          : { label: 'Active', cls: 'border-[#BF9B30]/50 bg-[#FFF5CE] text-[#6E5410]' };
 
   return (
     <section
       aria-label="Guided Feedback Assistant"
-      className="no-print acph-card acph-enter scroll-mb-28 rounded-2xl border-indigo-200/80 bg-gradient-to-b from-indigo-50/50 to-white p-3.5 sm:p-4 space-y-3"
+      className="no-print acph-card-luxe acph-enter relative overflow-hidden scroll-mb-28 rounded-2xl p-3.5 sm:p-4 space-y-3"
     >
+      <div className="acph-shimmer-bar absolute inset-x-0 top-0 h-[3px]" aria-hidden="true" />
       {/* Header & Controls */}
-      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-indigo-100 pb-2.5">
+      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#E5DCC8] pb-2.5">
         <div className="min-w-0 space-y-0.5">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs font-bold uppercase tracking-wider text-indigo-950">
+            <span className="text-xs font-extrabold uppercase tracking-wider text-[#181510]">
               Feedback Assistant
             </span>
-            <span className="rounded-full border border-indigo-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-indigo-800">
+            <span className="rounded-full border border-[#BF9B30]/45 bg-white px-2.5 py-0.5 text-[10px] font-bold text-[#6E5410]">
               {sheetLabel}
             </span>
             <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${statusBadge.cls}`}>
               {statusBadge.label}
             </span>
             {loadingRemote && (
-              <span className="text-[10px] text-slate-500">Syncing history…</span>
+              <span className="text-[10px] text-[#786E5C]">Syncing history…</span>
             )}
           </div>
-          <p className="text-xs font-semibold text-slate-900">{locationLabel}</p>
-          <p className="text-[11px] text-slate-600">
+          <p className="text-xs font-semibold text-[#181510]">{locationLabel}</p>
+          <p className="text-[11px] text-[#5C5343]">
             Progress: <strong>{progress.completedRows} of {progress.totalRows}</strong> rows completed
             {history.updatedAt ? ` · Last updated ${formatTimeShort(history.updatedAt)}` : ''}
           </p>
@@ -883,17 +884,17 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
             }}
             title={voiceEnabled ? 'Mute spoken questions' : 'Speak questions aloud'}
             aria-label={voiceEnabled ? 'Mute spoken questions' : 'Speak questions aloud'}
-            className="rounded-md border border-slate-300 bg-white p-1.5 text-slate-700 hover:bg-slate-50"
+            className="acph-btn acph-btn-secondary rounded-lg p-1.5"
           >
-            {voiceEnabled ? <Volume2 className="h-3.5 w-3.5 text-indigo-700" /> : <VolumeX className="h-3.5 w-3.5 text-slate-400" />}
+            {voiceEnabled ? <Volume2 className="h-3.5 w-3.5 text-[#8E6E1B]" /> : <VolumeX className="h-3.5 w-3.5 text-[#9A8F7A]" />}
           </button>
           <button
             type="button"
             onClick={() => setShowHistoryDrawer((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-[11px] font-semibold ${
+            className={`acph-btn inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold ${
               showHistoryDrawer
-                ? 'border-indigo-600 bg-indigo-600 text-white'
-                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                ? 'acph-btn-dark'
+                : 'acph-btn-secondary'
             }`}
           >
             <History className="h-3 w-3" />
@@ -903,15 +904,15 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
           <button
             type="button"
             onClick={() => (isPausedOrStopped ? handleResume() : handlePause())}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+            className="acph-btn acph-btn-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold"
           >
-            {isPausedOrStopped ? <Play className="h-3 w-3 text-emerald-700" /> : <Pause className="h-3 w-3 text-amber-700" />}
+            {isPausedOrStopped ? <Play className="h-3 w-3 text-emerald-700" /> : <Pause className="h-3 w-3 text-[#8E6E1B]" />}
             {isPausedOrStopped ? 'Resume' : 'Pause'}
           </button>
           <button
             type="button"
             onClick={() => handleStop()}
-            className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+            className="acph-btn inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
           >
             <Square className="h-3 w-3" />
             Stop
@@ -919,7 +920,7 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
           <button
             type="button"
             onClick={() => handleFinish()}
-            className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+            className="acph-btn inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
           >
             <CheckCircle2 className="h-3 w-3" />
             Finish
@@ -936,7 +937,7 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
             }}
             aria-label="Close Feedback Assistant"
             title="Close Feedback Assistant"
-            className="rounded-md border border-slate-300 bg-white p-1.5 text-slate-600 hover:bg-slate-50"
+            className="acph-btn acph-btn-secondary rounded-lg p-1.5"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -944,9 +945,9 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
       </div>
 
       {/* Progress bar */}
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+      <div className="acph-progress-track h-1.5 w-full overflow-hidden rounded-full">
         <div
-          className="h-full bg-indigo-600 transition-all duration-300"
+          className="acph-progress-fill-gold h-full transition-all duration-300"
           style={{ width: `${progress.totalRows > 0 ? Math.round((progress.completedRows / progress.totalRows) * 100) : 0}%` }}
         />
       </div>
@@ -1046,17 +1047,17 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
       {/* Active Conversation Transcript */}
       <div
         ref={messagesBoxRef}
-        className="max-h-48 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2.5 space-y-2 text-xs"
+        className="max-h-48 overflow-y-auto rounded-xl border border-[#E5DCC8] bg-white p-2.5 space-y-2 text-xs"
       >
         {(currentSession?.messages ?? []).map((m) => (
           <div key={m.id} className={`acph-bubble-in flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
             <div
-              className={`max-w-[90%] rounded-lg px-2.5 py-1.5 leading-relaxed ${
+              className={`max-w-[90%] rounded-xl px-3 py-1.5 leading-relaxed ${
                 m.role === 'user'
-                  ? 'bg-indigo-700 text-white font-medium'
+                  ? 'acph-btn-dark text-[#FAF6EC] font-semibold'
                   : m.role === 'warning'
-                    ? 'border border-amber-300 bg-amber-50 text-amber-950 font-medium'
-                    : 'border border-slate-200 bg-slate-50 text-slate-900'
+                    ? 'border border-[#F1B501]/55 bg-[#FFF5CE] text-[#6E5410] font-medium'
+                    : 'border border-[#E5DCC8] bg-[#FAF6EC] text-[#181510]'
               }`}
             >
               {m.text}
@@ -1071,7 +1072,7 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
           <button
             type="button"
             onClick={() => handleSubmit('Yes')}
-            className="rounded-md border border-indigo-700 bg-indigo-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-800"
+            className="acph-btn acph-btn-gold rounded-xl px-3 py-1.5 text-xs font-bold"
           >
             Yes, {step.ambiguous ? `${step.spoken} (${step.dmy})` : `Correct (${step.dmy})`}
           </button>
@@ -1079,7 +1080,7 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
             <button
               type="button"
               onClick={() => handleSubmit('other')}
-              className="rounded-md border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-900 hover:bg-indigo-100"
+              className="acph-btn rounded-xl border border-[#BF9B30]/45 bg-[#FFF6D6] px-3 py-1.5 text-xs font-semibold text-[#6E5410] hover:bg-[#FFE28A]"
             >
               Use {step.altSpoken} ({step.altDmy})
             </button>
@@ -1087,7 +1088,7 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
           <button
             type="button"
             onClick={() => handleSubmit('No')}
-            className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="acph-btn acph-btn-secondary rounded-xl px-3 py-1.5 text-xs font-semibold"
           >
             No, Change Date
           </button>
@@ -1099,14 +1100,14 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
           <button
             type="button"
             onClick={() => handleSubmit('Yes')}
-            className="rounded-md border border-indigo-700 bg-indigo-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-800"
+            className="acph-btn acph-btn-gold rounded-xl px-3 py-1.5 text-xs font-bold"
           >
             Yes, Continue to Row {step.completedRowIdx + 2}
           </button>
           <button
             type="button"
             onClick={() => handleSubmit('No')}
-            className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="acph-btn acph-btn-secondary rounded-xl px-3 py-1.5 text-xs font-semibold"
           >
             No, Stop Here
           </button>
@@ -1120,7 +1121,7 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
               key={num}
               type="button"
               onClick={() => handleSubmit(num)}
-              className="min-w-[32px] rounded-md border border-indigo-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-indigo-900 hover:border-indigo-500 hover:bg-indigo-50"
+              className="acph-btn min-w-[34px] rounded-lg border border-[#D3C5A6] bg-white px-2.5 py-1.5 text-xs font-bold text-[#181510] hover:border-[#BF9B30] hover:bg-[#FFF6D6]"
             >
               {num}
             </button>
@@ -1135,7 +1136,7 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
               key={num}
               type="button"
               onClick={() => handleSubmit(num)}
-              className="min-w-[32px] rounded-md border border-indigo-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-indigo-900 hover:border-indigo-500 hover:bg-indigo-50"
+              className="acph-btn min-w-[34px] rounded-lg border border-[#D3C5A6] bg-white px-2.5 py-1.5 text-xs font-bold text-[#181510] hover:border-[#BF9B30] hover:bg-[#FFF6D6]"
             >
               {num}
             </button>
@@ -1230,7 +1231,7 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
             <button
               type="submit"
               aria-label="Send feedback answer"
-              className="inline-flex shrink-0 items-center gap-1 rounded-md bg-indigo-700 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-800"
+              className="acph-btn acph-btn-gold inline-flex shrink-0 items-center gap-1 rounded-xl px-3.5 py-2 text-xs font-bold"
             >
               <Send className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Send</span>
@@ -1240,14 +1241,14 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
       )}
 
       {mic.isSessionActive && mic.isSpeakingTts && (
-        <p className="text-[11px] italic text-slate-600" role="status" aria-live="polite">
+        <p className="text-[11px] italic text-[#786E5C]" role="status" aria-live="polite">
           AI speaking question — microphone paused to prevent echo…
         </p>
       )}
 
       {mic.isSessionActive && !mic.isSpeakingTts && (
-        <p className="inline-flex items-center gap-2 text-[11px] italic text-teal-800" role="status" aria-live="polite">
-          <VoiceWaveform active tone="indigo" />
+        <p className="inline-flex items-center gap-2 text-[11px] italic font-medium text-[#6E5410]" role="status" aria-live="polite">
+          <VoiceWaveform active tone="gold" />
           <span>
             {mic.interimTranscript
               ? `Hearing: “${mic.interimTranscript}”…`
