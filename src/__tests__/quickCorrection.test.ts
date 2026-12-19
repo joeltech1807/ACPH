@@ -95,6 +95,35 @@ describe('validateMedicalFactPreservation', () => {
     expect(res.ok).toBe(false);
     expect(res.warnings.some((w) => w.includes('cured') || w.includes('recovered'))).toBe(true);
   });
+
+  it('passes meaning-preserving rewrite of the first-person Los Angeles $35k example', () => {
+    const orig =
+      'For example, my first job out of college after I ran out of money as a music producer (I had a dry spell and pivoted) was working in music. While I was in that industry I started getting paid $35k/year in Los Angeles. Not enough to live.';
+    const enh =
+      "For example, my first job out of college, after I ran out of money as a music producer (I had a dry spell and pivoted), was working in music. While I was in that industry, I started earning $35k per year in Los Angeles. It wasn't enough to live on.";
+    const res = validateMedicalFactPreservation(orig, enh, { mode: 'rewrite' });
+    expect(res.ok).toBe(true);
+    expect(res.warnings).toHaveLength(0);
+  });
+
+  it('flags first-person to third-person perspective shift', () => {
+    const orig = 'I felt severe pain in my lower back after work.';
+    const shifted = 'The patient felt severe pain in their lower back after work.';
+    const res = validateMedicalFactPreservation(orig, shifted, { mode: 'rewrite' });
+    expect(res.ok).toBe(false);
+    expect(res.warnings.some((w) => w.includes('perspective'))).toBe(true);
+  });
+
+  it('flags dropped proper nouns or places and summarised outputs in rewrite mode', () => {
+    const orig =
+      'For example, my first job out of college after I ran out of money as a music producer (I had a dry spell and pivoted) was working in music. While I was in that industry I started getting paid $35k/year in Los Angeles. Not enough to live.';
+    const summarised = 'I worked in music and struggled financially.';
+    const res = validateMedicalFactPreservation(orig, summarised, { mode: 'rewrite' });
+    expect(res.ok).toBe(false);
+    expect(res.warnings.some((w) => w.includes('Missing number'))).toBe(true);
+    expect(res.warnings.some((w) => w.includes('Missing name or place'))).toBe(true);
+    expect(res.warnings.some((w) => w.includes('summarised'))).toBe(true);
+  });
 });
 
 describe('runQuickCorrection', () => {

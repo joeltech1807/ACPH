@@ -131,11 +131,39 @@ function tokenCounts(tokens: string[]): Map<string, number> {
   return map;
 }
 
+function extractProperNouns(text: string): string[] {
+  // Match capitalized words that are not at the start of a sentence
+  const matches: string[] = [];
+  const re = /(?:^|[.!?]\s+|\n)([^\n.!?]+)/g;
+  let sentMatch: RegExpExecArray | null;
+  while ((sentMatch = re.exec(text)) !== null) {
+    const sentence = sentMatch[1].trim();
+    const words = sentence.split(/\s+/);
+    for (let i = 1; i < words.length; i++) {
+      const clean = words[i].replace(/^[^a-zA-Z]+|[^a-zA-Z]+$/g, '');
+      if (clean.length >= 2 && /^[A-Z][a-z]+$/.test(clean) && clean !== 'I') {
+        matches.push(clean);
+      }
+    }
+  }
+  return Array.from(new Set(matches));
+}
+
+function hasFirstPerson(text: string): boolean {
+  return /\bI\b|\b(?:me|my|mine|myself|we|us|our|ours)\b/i.test(text);
+}
+
 /**
  * Deterministic check verifying that an enhanced clinical note preserves all
- * numbers, dates, negations, chakra/protocol terms, and does not overstate outcomes.
+ * numbers, dates, negations, names/places, perspective, chakra/protocol terms,
+ * and does not summarise or overstate outcomes.
  */
-export function validateMedicalFactPreservation(original: string, enhanced: string): FactPreservationResult {
+export function validateMedicalFactPreservation(
+  original: string,
+  enhanced: string,
+  options?: { mode?: 'quick' | 'rewrite' | 'concise' },
+): FactPreservationResult {
+  const mode = options?.mode ?? 'rewrite';
   const warnings: string[] = [];
   const origLower = original.toLowerCase();
   const enhLower = enhanced.toLowerCase();
@@ -169,7 +197,22 @@ export function validateMedicalFactPreservation(original: string, enhanced: stri
     warnings.push('The suggestion introduced a negation not present in the original text.');
   }
 
-  // 3. Chakra & protocol terms
+  // 3. Narrative perspective (preserve first-person narration)
+  if (hasFirstPerson(original) && !hasFirstPerson(enhanced)) {
+    warnings.push('Narrative perspective changed (first-person narration was removed or shifted to third-person).');
+  } else if (hasFirstPerson(original) && /\bthe patient\b/i.test(enhanced) && !/\bthe patient\b/i.test(original)) {
+    warnings.push('Narrative perspective changed ("the patient" introduced into first-person text).');
+  }
+
+  // 4. Proper nouns / names / places
+  const missingNames = extractProperNouns(original).filter(
+    (noun) => !new RegExp(`\\b${noun}\\b`, 'i').test(enhanced),
+  );
+  if (missingNames.length > 0) {
+    warnings.push(`Missing name or place from original: ${missingNames.join(', ')}.`);
+  }
+
+  // 5. Chakra & protocol terms
   const missingTerms: string[] = [];
   for (const phrase of CHAKRA_AND_PROTOCOL_PHRASES) {
     const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -182,11 +225,24 @@ export function validateMedicalFactPreservation(original: string, enhanced: stri
     warnings.push(`Missing chakra or protocol term: ${missingTerms.join(', ')}.`);
   }
 
-  // 4. Overstated clinical outcomes not in original
+  // 6. Overstated clinical outcomes not in original
   for (const { label, regex } of OVERSTATED_OUTCOME_PATTERNS) {
     if (regex.test(enhanced) && !regex.test(original)) {
       warnings.push(`Suggestion introduced outcome wording ("${label}") not in the original.`);
     }
+  }
+
+  // 7. Summarisation / accidental sentence or detail removal
+  const origWords = original.trim().split(/\s+/).filter(Boolean).length;
+  const enhWords = enhanced.trim().split(/\s+/).filter(Boolean).length;
+  const origSentences = original.split(/(?<=[.!?])\s+/).filter((s) => s.trim().length > 0).length;
+  const enhSentences = enhanced.split(/(?<=[.!?])\s+/).filter((s) => s.trim().length > 0).length;
+  if (mode !== 'concise') {
+    if ((origSentences >= 3 && enhSentences <= Math.floor(origSentences * 0.5)) || (origWords >= 12 && enhWords < Math.floor(origWords * 0.65))) {
+      warnings.push('Output appears summarised or missing original sentences/details.');
+    }
+  } else if (origWords >= 12 && enhWords < Math.floor(origWords * 0.35)) {
+    warnings.push('Output appears overly shortened and may have dropped important details.');
   }
 
   return { ok: warnings.length === 0, warnings };
@@ -290,7 +346,7 @@ export async function runQuickCorrection(text: string): Promise<QuickCorrectionR
         worker.postMessage({ type: 'correct', requestId, text: trimmed });
       });
       const totalMs = Math.round(performance.now() - started);
-      const factCheck = validateMedicalFactPreservation(trimmed, res.text);
+      const factCheck = validateMedicalFactPreservation(trimmed, res.text, { mode: 'quick' });
       return {
         ...res,
         changed: res.text !== trimmed,
@@ -313,7 +369,7 @@ export async function runQuickCorrection(text: string): Promise<QuickCorrectionR
     lintMs: totalMs,
     totalMs,
     wasCached: true,
-    factCheck: validateMedicalFactPreservation(trimmed, cleaned),
+    factCheck: validateMedicalFactPreservation(trimmed, cleaned, { mode: 'quick' }),
     note: 'Used built-in formatting rules (Harper WASM unavailable in this environment).',
   };
 }

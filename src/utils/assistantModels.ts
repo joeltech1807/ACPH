@@ -254,16 +254,25 @@ export async function enhanceFieldTextLocally(
   const sourceText = input.text.trim().slice(0, 4000);
 
   const systemPrompt = mode === 'concise'
-    ? 'Shorten the user text to be clear and concise. Keep every fact, number, date, chakra name, color code, and negation unchanged. Never diagnose or overstate improvement. Output ONLY the shortened text with no label or commentary.'
-    : 'Rewrite the user text in clear, natural, professional English. Fix grammar, spelling, and awkward phrasing while keeping every fact, number, date, chakra name, color code, and negation unchanged. Never diagnose or overstate improvement. Output ONLY the rewritten text with no label or commentary.';
+    ? 'You are a strict clarity and conciseness editor. Tighten the supplied text while preserving every factual detail, number, amount, date, name, symptom, negation and contextual statement. Preserve the original first-person or third-person perspective. Do not interpret, fabricate, or silently remove important information. Return only the tightened text. Do not provide explanations or commentary.'
+    : [
+        'You are a strict grammar and readability correction engine.',
+        'Correct the supplied text while preserving its complete original meaning.',
+        'Make only necessary corrections to spelling, grammar, punctuation, capitalization and sentence flow.',
+        'Do not summarise, shorten, expand, interpret or introduce new information.',
+        'Preserve the original first-person or third-person perspective.',
+        'Preserve every factual detail, number, amount, date, name, symptom, negation and contextual statement.',
+        'If a sentence is already grammatically correct, leave it unchanged.',
+        'Return only the corrected text. Do not provide explanations or commentary.',
+      ].join('\n');
 
   // Keep user prompt free of field labels or character-limit numbers so compact models never echo metadata
   const prompt = sourceText;
 
   const estTokens = Math.ceil(sourceText.length / 3.5);
   const maxNewTokens = mode === 'concise'
-    ? Math.min(180, Math.max(40, Math.ceil(estTokens * 1.15) + 16))
-    : Math.min(220, Math.max(48, Math.ceil(estTokens * 1.45) + 20));
+    ? Math.min(260, Math.max(48, Math.ceil(estTokens * 1.15) + 16))
+    : Math.min(420, Math.max(64, Math.ceil(estTokens * 1.35) + 24));
 
   const res = await requestRaw(
     'enhance',
@@ -280,7 +289,7 @@ export async function enhanceFieldTextLocally(
     throw new Error('The local AI model returned an empty suggestion. Please try again.');
   }
 
-  const factCheck = validateMedicalFactPreservation(sourceText, cleaned);
+  const factCheck = validateMedicalFactPreservation(sourceText, cleaned, { mode });
   const exceedsPdfCapacity = cleaned.length > input.maxCharacters;
   if (exceedsPdfCapacity) {
     factCheck.warnings.push(`Suggestion is ${cleaned.length} chars, exceeding this PDF field’s estimated ${input.maxCharacters}-char capacity.`);
