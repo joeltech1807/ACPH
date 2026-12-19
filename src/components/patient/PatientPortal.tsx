@@ -187,9 +187,9 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
               </div>
               <p className="truncate text-[11px] text-slate-500">
                 Healer: {envelope.meta.ownerDisplayName} ·{' '}
-                {saveState === 'pending' && <span className="font-semibold text-amber-700">Unsaved…</span>}
+                {saveState === 'pending' && <span className="font-semibold text-amber-700">Unsaved changes…</span>}
                 {saveState === 'saving' && <span className="font-semibold text-blue-700">Saving…</span>}
-                {saveState === 'saved' && <span className="font-semibold text-emerald-700">Saved</span>}
+                {saveState === 'saved' && <span className="font-semibold text-emerald-700">Saved successfully.</span>}
                 {saveState === 'error' && (
                   <button type="button" onClick={() => void flushSave()} className="font-semibold text-rose-700 underline">
                     Save failed – Retry ({saveError})
@@ -208,7 +208,7 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ user, onLogout }) 
               onClick={() => void flushSave()}
               disabled={saveState === 'saving' || (saveState !== 'pending' && saveState !== 'error')}
               title="Save changes now"
-              aria-label="Save changes now"
+              aria-label="Save"
               className="inline-flex items-center justify-center gap-1 rounded-md bg-blue-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
             >
               <Save className="h-3.5 w-3.5" />
