@@ -253,7 +253,7 @@ export function useContinuousMicrophone({
       consecutiveErrorsRef.current = 0;
       noSpeechStreakRef.current = 0;
 
-      const startIdx = typeof ev.resultIndex === 'number' && ev.resultIndex >= 0 ? ev.resultIndex : 0;
+      const startIdx = 0;
       let interim = '';
       const interimAlts: string[] = [];
       let finalText = '';
@@ -443,8 +443,6 @@ export function useContinuousMicrophone({
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: {
             echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
           },
         });
         if (!mountedRef.current || startAttemptIdRef.current !== attemptId) {

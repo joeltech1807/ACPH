@@ -440,18 +440,39 @@ export function parseSpokenOrTypedDate(rawInput: string): ParsedDateResult | { o
   };
 }
 
+const DEVANAGARI_DIGITS: Record<string, string> = {
+  '०': '0', '१': '1', '२': '2', '३': '3', '४': '4',
+  '५': '5', '६': '6', '७': '7', '८': '8', '९': '9',
+};
+
+const HINDI_NUMBERS: Record<string, number> = {
+  shunya: 0, 'शून्य': 0,
+  ek: 1, 'एक': 1,
+  do: 2, 'दो': 2,
+  teen: 3, 'तीन': 3,
+  char: 4, chaar: 4, 'चार': 4,
+  paanch: 5, panch: 5, 'पांच': 5, 'पाँच': 5,
+  chhe: 6, che: 6, chhah: 6, 'छह': 6, 'छे': 6,
+  saat: 7, sat: 7, 'सात': 7,
+  aath: 8, ath: 8, 'आठ': 8,
+  nau: 9, 'नौ': 9,
+  das: 10, dus: 10, 'दस': 10,
+};
+
 /**
- * Normalises spoken English number words or numeric digits (0–9999) into an integer.
+ * Normalises spoken English (and en-IN Devanagari/Hindi) number words or numeric digits (0–9999) into an integer.
  * Returns null if the string is not a clean single integer (does not guess).
  */
 export function normalizeSpokenNumber(raw: string): number | null {
   const norm = raw
+    .replace(/[०-९]/g, (d) => DEVANAGARI_DIGITS[d] ?? d)
     .toLowerCase()
     .replace(/-/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   if (!norm) return null;
   if (/^\d{1,4}$/.test(norm)) return Number(norm);
+  if (norm in HINDI_NUMBERS) return HINDI_NUMBERS[norm];
   if (norm === 'a hundred' || norm === 'hundred' || norm === 'hundredth') return 100;
   if (norm === 'a thousand' || norm === 'thousand' || norm === 'thousandth') return 1000;
   if (norm in ONES && norm !== 'o' && norm !== 'oh') return ONES[norm];
@@ -526,7 +547,7 @@ export function parseRatingResponse(rawInput: string): { ok: true; value: string
     .replace(/[.,!?;:'"()[\]]+/g, (m) => (m === '.' ? '.' : ' '))
     .replace(/\s+/g, ' ')
     .trim()
-    .replace(/^(?:a\s+)?(?:rating|score|level|scale|discomfort|pain|value)\s+(?:of|is|was)?\s*/i, '')
+    .replace(/^(?:a\s+)?(?:rating|score|level|scale|discomfort|pain|value|number|no)\s+(?:of|is|was)?\s*/i, '')
     .replace(/^(?:it\s+is|it's|around|about|rate\s+it|give\s+it|is)\s+/i, '')
     .replace(/\s*(?:\/\s*10|out\s+of\s+(?:10|ten))\.?$/i, '')
     .replace(/\.$/, '')

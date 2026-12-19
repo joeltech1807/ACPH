@@ -1105,6 +1105,21 @@ export const FeedbackAssistantPanel: React.FC<FeedbackAssistantPanelProps> = ({
         </div>
       )}
 
+      {!isPausedOrStopped && currentFieldKey === 'healingNo' && (
+        <div className="flex flex-wrap items-center gap-1" aria-label="Quick healing number selector 1 to 12">
+          {['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'].map((num) => (
+            <button
+              key={num}
+              type="button"
+              onClick={() => handleSubmit(num)}
+              className="min-w-[32px] rounded-md border border-indigo-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-indigo-900 hover:border-indigo-500 hover:bg-indigo-50"
+            >
+              {num}
+            </button>
+          ))}
+        </div>
+      )}
+
       {!isPausedOrStopped && currentFieldKey && currentFieldKey.startsWith('scale') && !isEmptySymptomStep && (
         <div className="flex flex-wrap items-center gap-1" aria-label="Quick rating selector 0 to 10">
           {SCALE_BUTTONS.map((num) => (
