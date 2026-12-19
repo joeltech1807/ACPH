@@ -145,6 +145,10 @@ function fieldContext(target: Target): FieldContext {
     const s = PAGE1.medicalCondition;
     return { key: 'medical_condition', label: 'Medical Condition / Diagnosis', ...computePdfBoxFit(s.maxWidth, s.maxHeight ?? 120, s.minFontSize ?? 4.5) };
   }
+  if (id === 'healing-details') {
+    const s = PAGE1.healingDetails;
+    return { key: 'healing_details', label: 'Healing Details / Protocol', ...computePdfBoxFit(s.maxWidth, s.maxHeight ?? 104, s.minFontSize ?? 4.5) };
+  }
   if (id === 'healers-additional-comments') {
     const s = PAGE6.additionalComments;
     return { key: 'additional_comments', label: "Healer's Additional Comments", ...computePdfBoxFit(s.maxWidth, s.maxHeight ?? 622, s.minFontSize ?? 4.5) };
