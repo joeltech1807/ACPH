@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Check, CheckCircle2, Copy, Eye, EyeOff, KeyRound, LogOut, ShieldCheck, Stethoscope, UserPlus, Users, XCircle } from 'lucide-react';
+import { Check, CheckCircle2, Copy, Eye, EyeOff, KeyRound, LogOut, Menu, PenLine, ShieldCheck, Stethoscope, UserPlus, Users, X, XCircle } from 'lucide-react';
 import { adminApi, authApi, type AuthUser, type HealerSummary, type RecordEnvelope } from '../../api/client';
 import type { HealingRecord } from '../../types/healingRecord';
 import { Dashboard } from '../Dashboard';
 import { AcphLogo } from '../AcphLogo';
+import { FontSizeControl } from '../FontSizeControl';
 
 interface AdminDashboardProps {
   user: AuthUser;
@@ -39,6 +40,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onOpenSignature,
 }) => {
   const [tab, setTab] = useState<'healers' | 'patients' | 'profile'>('healers');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [healers, setHealers] = useState<HealerSummary[]>([]);
   const [healersLoading, setHealersLoading] = useState(true);
   const [error, setError] = useState('');
@@ -173,20 +175,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   return (
     <div className="acph-canvas min-h-[100dvh] pb-16">
-      <header className="acph-header-glass border-b border-slate-200/80 sticky top-0 z-30 shadow-xs">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3">
-          <div className="flex items-center gap-3">
-            <AcphLogo size="sm" className="ring-1 ring-amber-700/15" />
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="acph-heading text-sm font-bold text-[#0c1b2e]">ACPH Admin Portal</span>
-                <span className="rounded-full bg-[#0c1b2e] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-teal-200">Admin</span>
+      <header className="acph-header-glass border-b border-slate-200/80 sticky top-0 z-30 shadow-xs safe-top">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-2.5 px-3 sm:px-6 py-2.5 sm:py-3">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open Admin navigation menu"
+              className="md:hidden inline-flex shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white p-2 text-slate-700 hover:bg-slate-50"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <AcphLogo size="sm" className="shrink-0 ring-1 ring-amber-700/15" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <span className="acph-heading truncate text-sm font-bold text-[#0c1b2e]">ACPH Admin Portal</span>
+                <span className="shrink-0 rounded-full bg-[#0c1b2e] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-teal-200">Admin</span>
               </div>
-              <p className="text-xs text-slate-500">{user.displayName} (@{user.username})</p>
+              <p className="truncate text-xs text-slate-500">{user.displayName} (@{user.username})</p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          {/* Desktop navigation */}
+          <div className="hidden md:flex flex-wrap items-center gap-1.5">
             <button type="button" onClick={() => setTab('healers')} className={`acph-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${tab === 'healers' ? 'bg-[#0c1b2e] text-white shadow-xs' : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}>
               <Stethoscope className="h-3.5 w-3.5" /> Healers ({healers.length})
             </button>
@@ -199,12 +210,74 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <button type="button" onClick={onOpenSignature} className="acph-btn inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
               {user.signatureImage ? 'My Signature ✓' : 'Upload Signature'}
             </button>
+            <FontSizeControl compact />
             <button type="button" onClick={onLogout} className="acph-btn inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100">
               <LogOut className="h-3.5 w-3.5" /> Sign Out
             </button>
           </div>
+
+          {/* Mobile quick tab pill */}
+          <div className="flex md:hidden shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={onLogout}
+              aria-label="Sign Out"
+              className="inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 p-2 text-rose-800 hover:bg-rose-100"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       </header>
+
+      {/* Mobile slide-in navigation drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 md:hidden flex" role="dialog" aria-modal="true" aria-label="Admin Navigation">
+          <div className="fixed inset-0 bg-slate-950/45 backdrop-blur-[1px]" onClick={() => setMobileMenuOpen(false)} />
+          <div className="acph-drawer-enter relative z-10 flex h-full w-[min(20rem,86vw)] flex-col bg-white shadow-2xl safe-top safe-bottom">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <AcphLogo size="sm" />
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-bold text-[#0c1b2e]">{user.displayName}</div>
+                  <div className="truncate text-xs text-slate-500">Admin · @{user.username}</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Close navigation menu"
+                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <nav className="flex-1 overflow-y-auto p-3 space-y-1.5" aria-label="Admin sections">
+              <button type="button" onClick={() => { setTab('healers'); setMobileMenuOpen(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-semibold ${tab === 'healers' ? 'bg-[#0c1b2e] text-white' : 'text-slate-700 hover:bg-slate-100'}`}>
+                <Stethoscope className="h-4 w-4 shrink-0" /> Healers ({healers.length})
+              </button>
+              <button type="button" onClick={() => { setTab('patients'); setMobileMenuOpen(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-semibold ${tab === 'patients' ? 'bg-[#0c1b2e] text-white' : 'text-slate-700 hover:bg-slate-100'}`}>
+                <Users className="h-4 w-4 shrink-0" /> My Patients ({envelopes.length})
+              </button>
+              <button type="button" onClick={() => { setTab('profile'); setMobileMenuOpen(false); }} className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-semibold ${tab === 'profile' ? 'bg-[#0c1b2e] text-white' : 'text-slate-700 hover:bg-slate-100'}`}>
+                <KeyRound className="h-4 w-4 shrink-0" /> Profile &amp; Security
+              </button>
+              <button type="button" onClick={() => { setMobileMenuOpen(false); onOpenSignature(); }} className="flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-100">
+                <PenLine className="h-4 w-4 shrink-0 text-teal-700" /> {user.signatureImage ? 'My Signature ✓' : 'Upload Signature'}
+              </button>
+            </nav>
+            <div className="border-t border-slate-200 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-600">Display Text Size</span>
+                <FontSizeControl compact />
+              </div>
+              <button type="button" onClick={() => { setMobileMenuOpen(false); onLogout(); }} className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-semibold text-rose-800 hover:bg-rose-100">
+                <LogOut className="h-4 w-4" /> Sign Out
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {tab === 'patients' ? (
         <Dashboard

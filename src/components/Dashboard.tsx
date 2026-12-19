@@ -107,44 +107,44 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
 
         {/* Summary Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="acph-card acph-card-hover acph-enter acph-stagger-1 relative overflow-hidden rounded-2xl p-5">
+        <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
+          <div className="acph-card acph-card-hover acph-enter acph-stagger-1 relative overflow-hidden rounded-2xl p-3.5 sm:p-5">
             <div className="absolute inset-x-0 top-0 h-[3px] bg-[#0c1b2e]" aria-hidden="true" />
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 Saved Records
               </div>
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-[#0c1b2e]">
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-[#0c1b2e]">
                 <FileText className="h-4 w-4" />
               </span>
             </div>
-            <div className="mt-2 text-3xl font-extrabold tabular-nums text-[#0c1b2e]">{stats.total}</div>
+            <div className="mt-1.5 sm:mt-2 text-2xl sm:text-3xl font-extrabold tabular-nums text-[#0c1b2e]">{stats.total}</div>
             <p className="mt-1 text-[11px] text-slate-500">Total active &amp; completed sheets</p>
           </div>
-          <div className="acph-card acph-card-hover acph-enter acph-stagger-2 relative overflow-hidden rounded-2xl p-5">
+          <div className="acph-card acph-card-hover acph-enter acph-stagger-2 relative overflow-hidden rounded-2xl p-3.5 sm:p-5">
             <div className="absolute inset-x-0 top-0 h-[3px] bg-amber-500" aria-hidden="true" />
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 Draft Records
               </div>
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-amber-50 text-amber-700">
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-700">
                 <Clock className="h-4 w-4" />
               </span>
             </div>
-            <div className="mt-2 text-3xl font-extrabold tabular-nums text-amber-700">{stats.drafts}</div>
+            <div className="mt-1.5 sm:mt-2 text-2xl sm:text-3xl font-extrabold tabular-nums text-amber-700">{stats.drafts}</div>
             <p className="mt-1 text-[11px] text-slate-500">In progress documentation</p>
           </div>
-          <div className="acph-card acph-card-hover acph-enter acph-stagger-3 relative overflow-hidden rounded-2xl p-5">
+          <div className="acph-card acph-card-hover acph-enter acph-stagger-3 relative overflow-hidden rounded-2xl p-3.5 sm:p-5 min-[360px]:col-span-2 sm:col-span-1">
             <div className="absolute inset-x-0 top-0 h-[3px] bg-teal-600" aria-hidden="true" />
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 Completed Records
               </div>
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-teal-50 text-teal-700">
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700">
                 <CheckCircle2 className="h-4 w-4" />
               </span>
             </div>
-            <div className="mt-2 text-3xl font-extrabold tabular-nums text-teal-700">{stats.completed}</div>
+            <div className="mt-1.5 sm:mt-2 text-2xl sm:text-3xl font-extrabold tabular-nums text-teal-700">{stats.completed}</div>
             <p className="mt-1 text-[11px] text-slate-500">Ready for archive &amp; export</p>
           </div>
         </div>

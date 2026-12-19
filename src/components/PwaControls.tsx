@@ -23,6 +23,7 @@ export function PwaControls({ blockUpdate }: PwaControlsProps) {
   const [installHelp, setInstallHelp] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [offlineReady, setOfflineReady] = useState(false);
+  const [mobilePillDismissed, setMobilePillDismissed] = useState(false);
   const updateSW = useRef<((reloadPage?: boolean) => Promise<void>) | null>(null);
   const registrationStarted = useRef(false);
   const pendingReloadRef = useRef(false);
@@ -147,10 +148,13 @@ export function PwaControls({ blockUpdate }: PwaControlsProps) {
   const isAppleMobile = /iphone|ipad|ipod/i.test(navigator.userAgent)
     || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
+  const showMobileBanner = !mobilePillDismissed && (!online || (Boolean(installPrompt) && !installed));
+
   return (
     <>
+      {/* Desktop: subtle bottom-left status & install pill. Mobile (< md): only show when offline or installable, with dismiss button so it never obstructs buttons or inputs. */}
       <div
-        className="no-print fixed bottom-2 left-2 z-[60] flex max-w-[calc(100vw-16px)] items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-2.5 py-1 shadow-md backdrop-blur sm:bottom-3 sm:left-3 sm:rounded-lg sm:p-2"
+        className={`no-print fixed bottom-2 left-2 z-[60] max-w-[calc(100vw-16px)] items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-2.5 py-1 shadow-md backdrop-blur sm:bottom-3 sm:left-3 md:flex md:rounded-lg md:p-2 ${showMobileBanner ? 'flex' : 'hidden md:flex'}`}
         style={{ bottom: 'max(0.5rem, env(safe-area-inset-bottom))', left: 'max(0.5rem, env(safe-area-inset-left))' }}
       >
         <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${online ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900'}`} role="status" aria-live="polite">
@@ -158,11 +162,19 @@ export function PwaControls({ blockUpdate }: PwaControlsProps) {
           {online ? 'Online' : 'Offline'}
         </span>
         {online
-          ? <span className="hidden sm:inline px-1 text-[11px] text-slate-600">Records stay on this device.</span>
-          : <span className="max-w-[200px] sm:max-w-[260px] truncate sm:whitespace-normal px-1 text-[11px] leading-4 text-slate-700">Cached offline mode</span>}
+          ? <span className="hidden md:inline px-1 text-[11px] text-slate-600">Records stay on this device.</span>
+          : <span className="max-w-[180px] sm:max-w-[260px] truncate sm:whitespace-normal px-1 text-[11px] leading-4 text-slate-700">Cached offline mode</span>}
         {installed
-          ? <span className="hidden sm:inline-flex items-center gap-1 px-2 text-[11px] font-semibold text-slate-600"><Download className="h-3.5 w-3.5" />Installed</span>
-          : <button type="button" onClick={() => void install()} className="inline-flex shrink-0 items-center justify-center gap-1 rounded-full sm:rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800"><Download className="h-3 w-3 sm:h-3.5 sm:w-3.5" /><span>Install</span><span className="hidden sm:inline"> App</span></button>}
+          ? <span className="hidden md:inline-flex items-center gap-1 px-2 text-[11px] font-semibold text-slate-600"><Download className="h-3.5 w-3.5" />Installed</span>
+          : <button type="button" onClick={() => void install()} className="inline-flex shrink-0 items-center justify-center gap-1 rounded-full md:rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800"><Download className="h-3 w-3 md:h-3.5 md:w-3.5" /><span>Install</span><span className="hidden md:inline"> App</span></button>}
+        <button
+          type="button"
+          onClick={() => setMobilePillDismissed(true)}
+          aria-label="Dismiss status bar"
+          className="md:hidden inline-flex items-center justify-center rounded-full p-1 text-slate-500 hover:bg-slate-100"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
       </div>
 
       {(updating || offlineReady) && (

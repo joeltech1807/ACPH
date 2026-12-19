@@ -50,6 +50,15 @@
   50% { height: 15px; opacity: 1; }
 }
 
+@keyframes acphDrawerIn {
+  from { transform: translateX(-100%); opacity: 0.85; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+.acph-drawer-enter {
+  animation: acphDrawerIn 220ms var(--acph-ease) both;
+}
+
 .acph-fade-in {
   animation: acphFadeIn 220ms var(--acph-ease) both;
 }
@@ -126,6 +135,7 @@
   .acph-fade-in,
   .acph-enter,
   .acph-bubble-in,
+  .acph-drawer-enter,
   .acph-logo-pulse,
   .acph-progress-bar,
   .acph-wave-bar {
@@ -135,6 +145,14 @@
   .acph-btn:active:not(:disabled) {
     transform: none !important;
   }
+}
+
+html[data-font-scale='sm'] {
+  font-size: 14.5px;
+}
+
+html[data-font-scale='lg'] {
+  font-size: 18px;
 }
 
 @layer base {
@@ -176,7 +194,7 @@
   select {
     box-sizing: border-box;
     max-width: 100%;
-    padding: 7px 9px !important;
+    padding: 7px 9px;
     font-size: 10pt !important;
     line-height: 1.35;
     overflow-wrap: anywhere;
@@ -246,6 +264,9 @@
 
     button:has(> svg:only-child) {
       min-width: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
     }
 
     input[type='checkbox'],
@@ -271,6 +292,10 @@
       transition-duration: 0.01ms !important;
     }
   }
+}
+
+.safe-top {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
 }
 
 .safe-bottom {

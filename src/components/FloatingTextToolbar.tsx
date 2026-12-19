@@ -253,24 +253,29 @@ export function FloatingTextToolbar() {
   const reposition = useCallback(() => {
     const current = targetRef.current;
     if (!current?.isConnected) return;
+    const vv = window.visualViewport;
+    const vpWidth = vv?.width ?? window.innerWidth;
+    const vpHeight = vv?.height ?? window.innerHeight;
+    const vpTop = vv?.offsetTop ?? 0;
     let rect = current.getBoundingClientRect();
     const toolbarRect = toolbarRef.current?.getBoundingClientRect();
-    const toolbarHeight = toolbarRect?.height ?? 42;
-    const toolbarWidth = toolbarRect?.width ?? Math.min(360, window.innerWidth - 16);
-    const leftFor = (left: number) => Math.max(8, Math.min(left, window.innerWidth - toolbarWidth - 8));
+    const toolbarHeight = toolbarRect?.height ?? 44;
+    const toolbarWidth = toolbarRect?.width ?? Math.min(360, vpWidth - 16);
+    const leftFor = (left: number) => Math.max(8, Math.min(left, vpWidth - toolbarWidth - 8));
     const gap = 8;
-    if (rect.bottom + gap + toolbarHeight > window.innerHeight - 8) {
+    const maxBottom = vpTop + vpHeight - 8;
+    if (rect.bottom + gap + toolbarHeight > maxBottom) {
       current.scrollIntoView({ block: 'center', behavior: 'smooth' });
       requestAnimationFrame(() => {
         const adjusted = current.getBoundingClientRect();
-        const top = Math.min(adjusted.bottom + gap, window.innerHeight - toolbarHeight - 8);
-        setPosition({ top: Math.max(8, top), left: leftFor(adjusted.left) });
+        const top = Math.min(adjusted.bottom + gap, maxBottom - toolbarHeight);
+        setPosition({ top: Math.max(vpTop + 8, top), left: leftFor(adjusted.left) });
       });
       return;
     }
     rect = current.getBoundingClientRect();
     setPosition({
-      top: rect.bottom + gap,
+      top: Math.max(vpTop + 8, rect.bottom + gap),
       left: leftFor(rect.left),
     });
   }, []);
@@ -359,10 +364,14 @@ export function FloatingTextToolbar() {
     document.addEventListener('pointerdown', onPointer);
     window.addEventListener('resize', reposition);
     window.addEventListener('scroll', reposition, true);
+    window.visualViewport?.addEventListener('resize', reposition);
+    window.visualViewport?.addEventListener('scroll', reposition);
     return () => {
       document.removeEventListener('focusin', onFocus); document.removeEventListener('focus', onFocus, true);
       document.removeEventListener('input', onInput); document.removeEventListener('pointerdown', onPointer);
       window.removeEventListener('resize', reposition); window.removeEventListener('scroll', reposition, true);
+      window.visualViewport?.removeEventListener('resize', reposition);
+      window.visualViewport?.removeEventListener('scroll', reposition);
       releaseMediaResources();
       restoreTargetSpacing();
     };

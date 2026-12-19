@@ -67,6 +67,7 @@ import { ShareWithPatientModal } from './components/healer/ShareWithPatientModal
 import { HealerSignatureModal } from './components/healer/HealerSignatureModal';
 import { AcphLogo } from './components/AcphLogo';
 import { LoadingScreen } from './components/LoadingScreen';
+import { FontSizeControl } from './components/FontSizeControl';
 
 type ViewMode = 'dashboard' | 'editor' | 'preview';
 type ActionTone = 'neutral' | 'emerald' | 'dark' | 'blue';
@@ -138,25 +139,27 @@ export function App() {
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [healerNavOpen, setHealerNavOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
 
   // Escape closes the phone section drawer and the header "More" menu
   useEffect(() => {
-    if (!mobileNavOpen && !actionsOpen) return;
+    if (!mobileNavOpen && !actionsOpen && !healerNavOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setMobileNavOpen(false);
+        setHealerNavOpen(false);
         setActionsOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [mobileNavOpen, actionsOpen]);
+  }, [mobileNavOpen, actionsOpen, healerNavOpen]);
 
   // Close the phone drawer automatically if the viewport grows to tablet/desktop
   useEffect(() => {
     const mql = window.matchMedia('(min-width: 768px)');
-    const onChange = () => { if (mql.matches) setMobileNavOpen(false); };
+    const onChange = () => { if (mql.matches) { setMobileNavOpen(false); setHealerNavOpen(false); } };
     mql.addEventListener?.('change', onChange);
     return () => mql.removeEventListener?.('change', onChange);
   }, []);
@@ -614,26 +617,40 @@ export function App() {
           />
         ) : (
           <div>
-            <div className="no-print border-b border-slate-800 bg-[#0c1b2e] text-white px-4 sm:px-6 py-2">
-              <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="inline-flex items-center gap-2">
-                    <AcphLogo size="xs" className="border-slate-700" />
-                    <span><strong>Healer Portal</strong> · {authUser.displayName} (@{authUser.username})</span>
+            <div className="no-print border-b border-slate-800 bg-[#0c1b2e] text-white px-3 sm:px-6 py-2 safe-top">
+              <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 text-xs">
+                <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setHealerNavOpen(true)}
+                    aria-label="Open Healer navigation menu"
+                    className="md:hidden inline-flex shrink-0 items-center justify-center rounded-lg border border-slate-700 bg-slate-800/80 p-1.5 text-white hover:bg-slate-700"
+                  >
+                    <Menu className="h-4 w-4" />
+                  </button>
+                  <span className="inline-flex min-w-0 items-center gap-2">
+                    <AcphLogo size="xs" className="shrink-0 border-slate-700" />
+                    <span className="truncate"><strong>Healer Portal</strong> · {authUser.displayName} <span className="hidden sm:inline">(@{authUser.username})</span></span>
                   </span>
-                  <span className="text-slate-300">Total: <strong>{envelopes.length}</strong></span>
-                  <span className="text-emerald-300">Active Portals: <strong>{envelopes.filter((e) => e.meta.hasPatientAccount).length}</strong></span>
-                  <span className="text-amber-300">Pending Info: <strong>{envelopes.filter((e) => !getRecordProgress(e.record).sections[1].isSubstantiallyComplete).length}</strong></span>
-                  <span className="text-sky-300">Completed: <strong>{envelopes.filter((e) => e.meta.status === 'completed').length}</strong></span>
+                  <div className="hidden md:flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="text-slate-300">Total: <strong>{envelopes.length}</strong></span>
+                    <span className="text-emerald-300">Active Portals: <strong>{envelopes.filter((e) => e.meta.hasPatientAccount).length}</strong></span>
+                    <span className="text-amber-300">Pending Info: <strong>{envelopes.filter((e) => !getRecordProgress(e.record).sections[1].isSubstantiallyComplete).length}</strong></span>
+                    <span className="text-sky-300">Completed: <strong>{envelopes.filter((e) => e.meta.status === 'completed').length}</strong></span>
+                  </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+                  <div className="hidden lg:block">
+                    <FontSizeControl compact dark />
+                  </div>
                   <button
                     type="button"
                     onClick={() => setSignatureModalOpen(true)}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded border border-slate-600 bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-700"
+                    aria-label="Upload Signature"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded border border-slate-600 bg-slate-800 px-2 sm:px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-700"
                   >
-                    <PenLine className="h-3 w-3 text-emerald-300" />
-                    <span>Upload Signature</span>
+                    <PenLine className="h-3.5 w-3.5 text-emerald-300" />
+                    <span className="hidden sm:inline">Upload Signature</span>
                     {authUser.signatureImage && (
                       <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" title="Signature saved" />
                     )}
@@ -641,13 +658,77 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => void handleLogout()}
-                    className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-600 px-2.5 py-1 text-[11px] font-semibold hover:bg-slate-800"
+                    aria-label="Sign Out"
+                    className="hidden md:inline-flex shrink-0 items-center gap-1 rounded border border-slate-600 px-2.5 py-1 text-[11px] font-semibold hover:bg-slate-800"
                   >
                     <LogOut className="h-3 w-3" /> Sign Out
                   </button>
                 </div>
               </div>
             </div>
+
+            {/* Mobile slide-in navigation drawer for Healer Portal */}
+            {healerNavOpen && (
+              <div className="fixed inset-0 z-50 md:hidden flex" role="dialog" aria-modal="true" aria-label="Healer Navigation">
+                <div className="fixed inset-0 bg-slate-950/50 backdrop-blur-[1px]" onClick={() => setHealerNavOpen(false)} />
+                <div className="acph-drawer-enter relative z-10 flex h-full w-[min(20rem,86vw)] flex-col bg-[#0c1b2e] text-white shadow-2xl safe-top safe-bottom">
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-4 py-3.5">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <AcphLogo size="sm" className="border-slate-700" />
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-bold text-white">{authUser.displayName}</div>
+                        <div className="truncate text-xs text-slate-400">Healer · @{authUser.username}</div>
+                      </div>
+                    </div>
+                    <button type="button" onClick={() => setHealerNavOpen(false)} aria-label="Close navigation menu" className="rounded-lg p-2 text-slate-300 hover:bg-slate-800">
+                      <X className="h-5 w-5" />
+                    </button>
+                  </div>
+                  <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                    <div className="grid grid-cols-2 gap-2.5 text-xs">
+                      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
+                        <div className="text-slate-400">Total Records</div>
+                        <div className="mt-1 text-lg font-bold tabular-nums">{envelopes.length}</div>
+                      </div>
+                      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
+                        <div className="text-emerald-300">Active Portals</div>
+                        <div className="mt-1 text-lg font-bold tabular-nums text-emerald-300">{envelopes.filter((e) => e.meta.hasPatientAccount).length}</div>
+                      </div>
+                      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
+                        <div className="text-amber-300">Pending Info</div>
+                        <div className="mt-1 text-lg font-bold tabular-nums text-amber-300">{envelopes.filter((e) => !getRecordProgress(e.record).sections[1].isSubstantiallyComplete).length}</div>
+                      </div>
+                      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
+                        <div className="text-sky-300">Completed</div>
+                        <div className="mt-1 text-lg font-bold tabular-nums text-sky-300">{envelopes.filter((e) => e.meta.status === 'completed').length}</div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => { setHealerNavOpen(false); setSignatureModalOpen(true); }}
+                      className="flex w-full items-center gap-3 rounded-xl border border-slate-700 bg-slate-800/80 px-3.5 py-3 text-sm font-semibold text-white hover:bg-slate-700"
+                    >
+                      <PenLine className="h-4 w-4 text-emerald-300" />
+                      <span>{authUser.signatureImage ? 'My Signature ✓' : 'Upload Signature'}</span>
+                    </button>
+                  </div>
+                  <div className="border-t border-slate-800 p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-300">Text Size</span>
+                      <FontSizeControl compact dark />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => { setHealerNavOpen(false); void handleLogout(); }}
+                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 py-2.5 text-sm font-semibold text-rose-200 hover:bg-rose-500/25"
+                    >
+                      <LogOut className="h-4 w-4" /> Sign Out
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
             <Dashboard
               records={records}
               isLoading={isLoading}
@@ -851,17 +932,25 @@ export function App() {
 
           {/* Main Editor Workspace: Responsive 2-Column CSS Grid (Sidebar + Document) */}
           <div className="safe-x mx-auto w-full max-w-[1600px] min-h-[calc(100dvh-5rem)] flex-1 pt-3 pb-24 sm:px-6 md:py-5 md:pb-10 grid grid-cols-1 gap-3 md:gap-5 items-start md:grid-cols-[220px_minmax(0,1fr)] lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)]">
-            {/* Phone toolbar row: Sections drawer button */}
-            <div className="md:hidden flex min-w-0 items-center">
+            {/* Phone toolbar row: Sections drawer button + quick Preview toggle */}
+            <div className="md:hidden flex min-w-0 items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(true)}
                 aria-expanded={mobileNavOpen}
                 aria-controls="acph-section-drawer"
-                className="inline-flex min-w-0 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 shadow-xs"
+                className="inline-flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 shadow-xs"
               >
                 <Menu className="h-4 w-4 shrink-0" />
                 <span className="truncate">Sections ({progress.percent}%) · {activeSection}. {SECTIONS.find((s) => s.id === activeSection)?.shortTitle}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => { setPreviewPage(activeSection); setView('preview'); }}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#0c1b2e] shadow-xs hover:bg-slate-50"
+              >
+                <Eye className="h-3.5 w-3.5 text-teal-700" />
+                Preview
               </button>
             </div>
 
@@ -878,16 +967,19 @@ export function App() {
               } fixed inset-y-0 left-0 z-50 w-[min(86vw,320px)] overflow-y-auto bg-slate-50 p-3 shadow-2xl transition-transform duration-200 safe-bottom md:visible md:sticky md:top-20 xl:top-[7.25rem] md:bottom-auto md:z-auto md:w-full md:min-w-0 md:translate-x-0 md:max-h-[calc(100dvh-7.5rem)] xl:max-h-[calc(100dvh-9rem)] md:overflow-y-auto md:bg-transparent md:p-0 md:shadow-none md:transition-none md:col-start-1 md:row-start-1 md:row-span-2`}
               style={mobileNavOpen ? { paddingTop: 'max(0.75rem, env(safe-area-inset-top))' } : undefined}
             >
-              <div className="md:hidden mb-2 flex items-center justify-between">
+              <div className="md:hidden mb-2 flex items-center justify-between gap-2">
                 <span className="text-sm font-bold text-slate-900">ACPH Form Sections</span>
-                <button
-                  type="button"
-                  onClick={() => setMobileNavOpen(false)}
-                  aria-label="Close sections menu"
-                  className="inline-flex items-center justify-center rounded-md border border-slate-300 bg-white p-2 text-slate-700"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <FontSizeControl compact />
+                  <button
+                    type="button"
+                    onClick={() => setMobileNavOpen(false)}
+                    aria-label="Close sections menu"
+                    className="inline-flex items-center justify-center rounded-md border border-slate-300 bg-white p-2 text-slate-700"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
               <div className="acph-card rounded-2xl p-4 space-y-3">
                 <div>
