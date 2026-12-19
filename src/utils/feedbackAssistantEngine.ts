@@ -566,6 +566,25 @@ export function parseRatingResponse(rawInput: string): { ok: true; value: string
     return { ok: true, value: String(n), numeric: n };
   }
 
+  // Common single-syllable speech-recognition homophones for 0–10 ratings (en-IN Chrome)
+  const RATING_HOMOPHONES: Record<string, number> = {
+    hero: 0, xero: 0,
+    won: 1, wan: 1, on: 1, van: 1,
+    to: 2, too: 2, tu: 2,
+    tree: 3, free: 3, sri: 3, tri: 3,
+    for: 4, fore: 4,
+    fine: 5,
+    sex: 6, sicks: 6,
+    heaven: 7,
+    ate: 8,
+    nigh: 9,
+    tin: 10, then: 10,
+  };
+  if (cleaned in RATING_HOMOPHONES) {
+    const n = RATING_HOMOPHONES[cleaned];
+    return { ok: true, value: String(n), numeric: n };
+  }
+
   return { ok: false, message: RATING_ERROR };
 }
 
@@ -647,9 +666,18 @@ export function parseHealingNumber(rawInput: string): { ok: true; value: string 
     return { ok: true, value: cleaned };
   }
 
-  // Common single-syllable speech-recognition homophones (e.g. en-IN Chrome hearing "three" as "tree"/"free")
+  // Common single-syllable speech-recognition homophones (e.g. en-IN Chrome hearing "one" as "won"/"on", "three" as "tree"/"free")
   const HOMOPHONES: Record<string, string> = {
-    won: '1', to: '2', too: '2', tu: '2', tree: '3', free: '3', sri: '3', tri: '3', for: '4', fore: '4', ate: '8',
+    won: '1', wan: '1', on: '1', van: '1',
+    to: '2', too: '2', tu: '2',
+    tree: '3', free: '3', sri: '3', tri: '3',
+    for: '4', fore: '4',
+    fine: '5',
+    sex: '6', sicks: '6',
+    heaven: '7',
+    ate: '8',
+    nigh: '9',
+    tin: '10', then: '10',
   };
   const lower = cleaned.toLowerCase();
   if (lower in HOMOPHONES) {

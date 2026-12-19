@@ -294,13 +294,23 @@ export function useContinuousMicrophone({
       }
 
       if (interim) {
+        const unchanged = interim.toLowerCase() === pendingInterimRef.current.toLowerCase();
         pendingInterimRef.current = interim;
         pendingInterimAltsRef.current = interimAlts;
         setInterimTranscript(interim);
-        // Reset configurable silence timer (~1.5–2s) so we don't wait indefinitely or split brief pauses
+        // Do NOT reset the silence timer when Chrome re-emits the exact same interim text
+        if (unchanged && silenceTimerRef.current !== null) {
+          return;
+        }
         if (silenceTimerRef.current !== null) {
           window.clearTimeout(silenceTimerRef.current);
         }
+        // Commit short 1–2 word utterances (e.g. "one", "3", "Normal", "Yes") briskly (~650ms)
+        // while preserving the full silence threshold (~1800ms) for multi-word dates/phrases
+        const isShortSingleAnswer = interim.split(/\s+/).length <= 2 && interim.length <= 16;
+        const commitDelayMs = isShortSingleAnswer
+          ? Math.min(650, silenceMsRef.current)
+          : silenceMsRef.current;
         silenceTimerRef.current = window.setTimeout(() => {
           silenceTimerRef.current = null;
           if (recGenRef.current !== myGen || instanceCommitted) return;
@@ -315,7 +325,7 @@ export function useContinuousMicrophone({
           pendingInterimRef.current = '';
           pendingInterimAltsRef.current = [];
           commitTranscriptOnce(buffered, bufferedAlts);
-        }, silenceMsRef.current);
+        }, commitDelayMs);
       }
     };
 
