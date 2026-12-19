@@ -393,7 +393,6 @@ try {
 
   // Install deterministic SpeechRecognition, getUserMedia (persistent stream tracking), and speechSynthesis mocks
   await page.evaluate(() => {
-    localStorage.setItem('acph_stt_engine_v1', 'browser');
     window.__mockRecs = [];
     window.__gumCalls = 0;
     window.__trackStops = 0;
